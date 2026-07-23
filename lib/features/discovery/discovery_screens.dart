@@ -13,6 +13,7 @@ import '../../data/discovery/business.dart';
 import '../../data/discovery/discovery_repository.dart';
 import '../../l10n/app_strings.dart';
 import 'amap_map_view.dart';
+import 'discovery_preferences.dart';
 
 const _cities = [
   'Шанхай',
@@ -329,7 +330,28 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
   String _query = '';
 
   @override
+  void initState() {
+    super.initState();
+    final preferences = DiscoveryPreferences.instance;
+    preferences.addListener(_syncPreferences);
+    preferences.load();
+    _city = preferences.city;
+  }
+
+  void _syncPreferences() {
+    if (!mounted || _city == DiscoveryPreferences.instance.city) return;
+    setState(() => _city = DiscoveryPreferences.instance.city);
+  }
+
+  @override
+  void dispose() {
+    DiscoveryPreferences.instance.removeListener(_syncPreferences);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    DiscoveryPreferences.instance.load();
     final theme = context.appTheme;
     final strings = AppStrings.of(context);
     final results = DemoDiscoveryRepository.instance.businesses(
@@ -504,7 +526,10 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
             ),
       ),
     );
-    if (selected != null) setState(() => _city = selected);
+    if (selected != null) {
+      setState(() => _city = selected);
+      DiscoveryPreferences.instance.setCity(selected);
+    }
   }
 }
 
@@ -844,13 +869,19 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
             placeholder: 'Название, категория, район или метро',
             onChanged: (value) => setState(() => _query = value),
           ),
-          const SizedBox(height: 16),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: <String?>[null, ..._categories].map((category) {
-                return Padding(
-                  padding: const EdgeInsets.only(right: 7),
+          const SizedBox(height: 11),
+          SizedBox(
+            height: 52,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              itemCount: _categories.length + 1,
+              separatorBuilder: (context, index) => const SizedBox(width: 7),
+              itemBuilder: (context, index) {
+                final category = index == 0 ? null : _categories[index - 1];
+                return Align(
+                  alignment: Alignment.center,
                   child: _GlassChip(
                     label: category ?? 'Все',
                     icon: category == null
@@ -860,12 +891,12 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
                     onTap: () => setState(() => _category = category),
                   ),
                 );
-              }).toList(),
+              },
             ),
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 13),
           _SectionTitle('Найдено: ${businesses.length}'),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           if (businesses.isEmpty)
             _EmptyCard(
               'Ничего не найдено',
@@ -1586,41 +1617,556 @@ class DiscoveryProfileScreen extends StatelessWidget {
   const DiscoveryProfileScreen({super.key});
   @override
   Widget build(BuildContext context) {
+    final preferences = DiscoveryPreferences.instance;
+    preferences.load();
     final theme = context.appTheme;
-    const items = [
-      'Текущий город',
-      'Предпочитаемый язык',
-      'Мои отзывы',
-      'Недавно просмотренные',
-      'Уведомления',
-      'Конфиденциальность',
-      'Поддержка',
-      'Предложить место',
+    final items = <_ProfileDestination>[
+      _ProfileDestination(
+        'Текущий город',
+        preferences.city,
+        Icons.location_city_rounded,
+      ),
+      _ProfileDestination(
+        'Язык приложения',
+        preferences.language,
+        Icons.translate_rounded,
+      ),
+      _ProfileDestination(
+        'Мои отзывы',
+        'Оценки и комментарии',
+        Icons.rate_review_rounded,
+      ),
+      _ProfileDestination(
+        'Недавно просмотренные',
+        'Вернуться к местам',
+        Icons.history_rounded,
+      ),
+      _ProfileDestination(
+        'Уведомления',
+        'Поездки и рекомендации',
+        Icons.notifications_none_rounded,
+      ),
+      _ProfileDestination(
+        'Конфиденциальность',
+        'Данные и геопозиция',
+        Icons.shield_outlined,
+      ),
+      _ProfileDestination(
+        'Поддержка',
+        'Ответы и обратная связь',
+        Icons.support_agent_rounded,
+      ),
+      _ProfileDestination(
+        'Предложить место',
+        'Помогите дополнить каталог',
+        Icons.add_business_rounded,
+      ),
     ];
-    return SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),
-        children: [
-          Text('Профиль', style: theme.text.screenTitle),
-          const SizedBox(height: 8),
-          Text(
-            'Гостевой режим · можно просматривать без регистрации',
-            style: theme.text.caption,
-          ),
-          const SizedBox(height: 22),
-          ...items.map(
-            (item) => _GlassListRow(
-              label: item,
-              onTap: () => _message(
-                context,
-                'Раздел «$item» будет подключён к профилю Firebase.',
+    return AnimatedBuilder(
+      animation: DiscoveryPreferences.instance,
+      builder: (context, child) => SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
+          children: [
+            Text('Профиль', style: theme.text.screenTitle),
+            const SizedBox(height: 16),
+            _GlassSurface(
+              radius: 34,
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 68,
+                        height: 68,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: LinearGradient(
+                            colors: [theme.accent, theme.accentAlt],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: theme.accent.withValues(alpha: .25),
+                              blurRadius: 22,
+                              offset: const Offset(0, 9),
+                            ),
+                          ],
+                        ),
+                        child: const Icon(
+                          Icons.person_rounded,
+                          color: Color(0xFFFFFFFF),
+                          size: 34,
+                        ),
+                      ),
+                      const SizedBox(width: 15),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('Путешественник', style: theme.text.title),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Гостевой профиль · Китай',
+                              style: theme.text.caption,
+                            ),
+                          ],
+                        ),
+                      ),
+                      _GlassIconButton(
+                        label: 'Настроить профиль',
+                        icon: Icons.tune_rounded,
+                        onTap: () => _message(
+                          context,
+                          'Основные настройки находятся ниже',
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  ValueListenableBuilder<Set<String>>(
+                    valueListenable: DemoDiscoveryRepository.instance.savedIds,
+                    builder: (context, saved, child) => Row(
+                      children: [
+                        _ProfileStat('${saved.length}', 'Сохранено'),
+                        const SizedBox(width: 8),
+                        const _ProfileStat('2', 'Города'),
+                        const SizedBox(width: 8),
+                        _ProfileStat('${_guides.length}', 'Гидов'),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-        ],
+            const SizedBox(height: 24),
+            _SectionTitle('Настройки и активность'),
+            const SizedBox(height: 10),
+            ...items.map(
+              (item) => _GlassListRow(
+                icon: item.icon,
+                label: item.title,
+                subtitle: item.subtitle,
+                onTap: () => Navigator.push(
+                  context,
+                  _glassPageRoute(_ProfileDetailScreen(destination: item)),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
+}
+
+class _ProfileDestination {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  const _ProfileDestination(this.title, this.subtitle, this.icon);
+}
+
+class _ProfileStat extends StatelessWidget {
+  final String value;
+  final String label;
+  const _ProfileStat(this.value, this.label);
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: _GlassSurface(
+      radius: 22,
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Column(
+        children: [
+          Text(value, style: context.appTheme.text.title),
+          const SizedBox(height: 2),
+          Text(
+            label,
+            style: context.appTheme.text.caption.copyWith(fontSize: 10),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ProfileDetailScreen extends StatelessWidget {
+  final _ProfileDestination destination;
+  const _ProfileDetailScreen({required this.destination});
+
+  @override
+  Widget build(BuildContext context) {
+    DiscoveryPreferences.instance.load();
+    final theme = context.appTheme;
+    return AnimatedBuilder(
+      animation: DiscoveryPreferences.instance,
+      builder: (context, child) => ColoredBox(
+        color: theme.background,
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              _GlassHeader(
+                title: destination.title,
+                onBack: () => Navigator.pop(context),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 40),
+                  children: _content(context),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _content(BuildContext context) {
+    final theme = context.appTheme;
+    switch (destination.title) {
+      case 'Текущий город':
+        final preferences = DiscoveryPreferences.instance;
+        return [
+          _ProfileIntro(
+            icon: destination.icon,
+            title: 'Где вы сейчас?',
+            text: 'Каталог и рекомендации будут учитывать выбранный город.',
+          ),
+          const SizedBox(height: 18),
+          ..._cities.map(
+            (city) => _ProfileChoiceRow(
+              label: city,
+              selected: city == preferences.city,
+              onTap: () {
+                preferences.setCity(city);
+                _message(context, 'Выбран город: $city');
+              },
+            ),
+          ),
+        ];
+      case 'Язык приложения':
+        final preferences = DiscoveryPreferences.instance;
+        return [
+          _ProfileIntro(
+            icon: destination.icon,
+            title: 'Язык интерфейса',
+            text: 'Китайские названия и адреса сохраняются рядом с переводом.',
+          ),
+          const SizedBox(height: 18),
+          ...['Русский', 'English', '简体中文'].map(
+            (language) => _ProfileChoiceRow(
+              label: language,
+              selected: language == preferences.language,
+              onTap: () {
+                preferences.setLanguage(language);
+                _message(context, 'Язык сохранён: $language');
+              },
+            ),
+          ),
+        ];
+      case 'Мои отзывы':
+        return [
+          _ProfileIntro(
+            icon: destination.icon,
+            title: 'Ваши впечатления',
+            text: 'Здесь будут собраны оценки мест после посещения.',
+          ),
+          const SizedBox(height: 18),
+          const _EmptyCard(
+            'Отзывов пока нет',
+            'Откройте посещённое место и поделитесь впечатлением.',
+          ),
+        ];
+      case 'Недавно просмотренные':
+        return [
+          Text('Последние места', style: theme.text.title),
+          const SizedBox(height: 12),
+          ...DemoDiscoveryRepository.instance.businesses().map(
+            (business) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: BusinessCard(business: business),
+            ),
+          ),
+        ];
+      case 'Уведомления':
+        return const [
+          _ProfileIntro(
+            icon: Icons.notifications_none_rounded,
+            title: 'Только важное',
+            text: 'Выберите, какие обновления получать во время поездки.',
+          ),
+          SizedBox(height: 18),
+          _NotificationSettings(),
+        ];
+      case 'Конфиденциальность':
+        return [
+          const _ProfileInfoCard(
+            icon: Icons.location_on_outlined,
+            title: 'Геопозиция',
+            text:
+                'Используется только для построения маршрута и поиска мест рядом.',
+          ),
+          const SizedBox(height: 12),
+          const _ProfileInfoCard(
+            icon: Icons.storage_rounded,
+            title: 'Локальные данные',
+            text:
+                'Сохранённые места и настройки гостя остаются на этом устройстве.',
+          ),
+          const SizedBox(height: 12),
+          const _ProfileInfoCard(
+            icon: Icons.delete_outline_rounded,
+            title: 'Удаление данных',
+            text:
+                'После подключения аккаунта здесь появится управление историей и удалением.',
+          ),
+          const SizedBox(height: 18),
+          _GlassButton(
+            label: 'Очистить локальные данные',
+            icon: Icons.delete_outline_rounded,
+            onTap: () async {
+              await DiscoveryPreferences.instance.clear();
+              DemoDiscoveryRepository.instance.clearSaved();
+              if (context.mounted) {
+                _message(context, 'Локальные настройки и сохранения очищены');
+              }
+            },
+          ),
+        ];
+      case 'Поддержка':
+        return [
+          const _ProfileIntro(
+            icon: Icons.support_agent_rounded,
+            title: 'Чем помочь?',
+            text: 'Популярные вопросы о картах, оплате и поездках.',
+          ),
+          const SizedBox(height: 18),
+          ...[
+            'Карта не определяет геопозицию',
+            'Как пользоваться адресом на китайском',
+            'Как сохранить место в поездку',
+            'Проблема с построением маршрута',
+          ].map(
+            (question) => _GlassListRow(
+              icon: Icons.help_outline_rounded,
+              label: question,
+              onTap: () => _message(context, 'Открыта справка: $question'),
+            ),
+          ),
+        ];
+      default:
+        return [
+          const _ProfileIntro(
+            icon: Icons.add_business_rounded,
+            title: 'Добавить место в каталог',
+            text:
+                'Подготовьте китайское название, адрес и ссылку на официальный источник.',
+          ),
+          const SizedBox(height: 18),
+          const _ProfileInfoCard(
+            icon: Icons.checklist_rounded,
+            title: 'Что понадобится',
+            text:
+                'Название на китайском · точный адрес · категория · способы оплаты · условия для иностранцев.',
+          ),
+          const SizedBox(height: 12),
+          _GlassButton(
+            label: 'Начать предложение',
+            icon: Icons.arrow_forward_rounded,
+            onTap: () => _message(
+              context,
+              'Форма предложения подготовлена к подключению',
+            ),
+          ),
+        ];
+    }
+  }
+}
+
+class _ProfileIntro extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String text;
+  const _ProfileIntro({
+    required this.icon,
+    required this.title,
+    required this.text,
+  });
+
+  @override
+  Widget build(BuildContext context) => _GlassSurface(
+    radius: _glassCardRadius,
+    padding: const EdgeInsets.all(20),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: context.appTheme.accent, size: 30),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: context.appTheme.text.title),
+              const SizedBox(height: 6),
+              Text(text, style: context.appTheme.text.body),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _ProfileInfoCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String text;
+  const _ProfileInfoCard({
+    required this.icon,
+    required this.title,
+    required this.text,
+  });
+
+  @override
+  Widget build(BuildContext context) => _GlassSurface(
+    radius: _glassCardRadius,
+    padding: const EdgeInsets.all(18),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, color: context.appTheme.accent, size: 24),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: context.appTheme.text.title),
+              const SizedBox(height: 5),
+              Text(text, style: context.appTheme.text.body),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _ProfileChoiceRow extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  const _ProfileChoiceRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 9),
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: _GlassSurface(
+        radius: 24,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            Expanded(child: Text(label, style: context.appTheme.text.label)),
+            Icon(
+              selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+              color: selected
+                  ? context.appTheme.accent
+                  : context.appTheme.textMuted,
+              size: 22,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _NotificationSettings extends StatefulWidget {
+  const _NotificationSettings();
+
+  @override
+  State<_NotificationSettings> createState() => _NotificationSettingsState();
+}
+
+class _NotificationSettingsState extends State<_NotificationSettings> {
+  @override
+  Widget build(BuildContext context) {
+    final preferences = DiscoveryPreferences.instance;
+    return AnimatedBuilder(
+      animation: preferences,
+      builder: (context, child) => Column(
+        children: preferences.notifications.entries
+            .map(
+              (entry) => Padding(
+                padding: const EdgeInsets.only(bottom: 9),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () =>
+                      preferences.setNotification(entry.key, !entry.value),
+                  child: _GlassSurface(
+                    radius: 24,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 13,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            entry.key,
+                            style: context.appTheme.text.label,
+                          ),
+                        ),
+                        _CustomToggle(value: entry.value),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            )
+            .toList(),
+      ),
+    );
+  }
+}
+
+class _CustomToggle extends StatelessWidget {
+  final bool value;
+  const _CustomToggle({required this.value});
+
+  @override
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: AppMotion.fast,
+    width: 48,
+    height: 28,
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(
+      color: value ? context.appTheme.accent : context.appTheme.textMuted,
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: AnimatedAlign(
+      duration: AppMotion.fast,
+      alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+      child: const DecoratedBox(
+        decoration: BoxDecoration(
+          color: Color(0xFFFFFFFF),
+          shape: BoxShape.circle,
+        ),
+        child: SizedBox(width: 22, height: 22),
+      ),
+    ),
+  );
 }
 
 class UsefulChinaScreen extends StatelessWidget {
@@ -2309,9 +2855,15 @@ class _GlassChip extends StatelessWidget {
 
 class _GlassListRow extends StatelessWidget {
   final String label;
+  final String? subtitle;
   final IconData? icon;
   final VoidCallback onTap;
-  const _GlassListRow({required this.label, required this.onTap, this.icon});
+  const _GlassListRow({
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.subtitle,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -2328,7 +2880,18 @@ class _GlassListRow extends StatelessWidget {
                 Icon(icon, color: theme.accent, size: 21),
                 const SizedBox(width: 12),
               ],
-              Expanded(child: Text(label, style: theme.text.label)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: theme.text.label),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: 3),
+                      Text(subtitle!, style: theme.text.caption),
+                    ],
+                  ],
+                ),
+              ),
               Icon(
                 Icons.chevron_right_rounded,
                 color: theme.textSecondary,

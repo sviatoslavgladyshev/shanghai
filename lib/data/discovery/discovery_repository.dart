@@ -6,6 +6,7 @@ abstract interface class DiscoveryRepository {
   List<Business> businesses({String? city, String query = ''});
   ValueListenable<Set<String>> get savedIds;
   void toggleSaved(String businessId);
+  void clearSaved();
 }
 
 class DemoDiscoveryRepository implements DiscoveryRepository {
@@ -146,4 +147,7 @@ class DemoDiscoveryRepository implements DiscoveryRepository {
     next.contains(businessId) ? next.remove(businessId) : next.add(businessId);
     _saved.value = next;
   }
+
+  @override
+  void clearSaved() => _saved.value = <String>{};
 }
