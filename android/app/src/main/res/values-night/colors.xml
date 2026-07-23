@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launch_splash_background">#020617</color>
+    <color name="scan_room_widget_background">#0A0A0D</color>
+    <color name="scan_room_widget_foreground">#FFFFFF</color>
+    <color name="scan_room_widget_foreground_secondary">#99FFFFFF</color>
+    <color name="scan_room_widget_accent">#FF6E64C6</color>
+    <color name="scan_room_widget_camera_button_fill">#3A6E64C6</color>
+</resources>

@@ -1,0 +1,1568 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+    <title>3D Viewer</title>
+    <style>
+        :root {
+            --bottom-inset: 0px;
+            --joystick-base: rgba(255, 255, 255, 0.14);
+            --joystick-ring: rgba(255, 255, 255, 0.3);
+            --joystick-thumb: rgba(255, 255, 255, 0.92);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: transparent;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        #container {
+            width: 100%;
+            height: 100%;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+
+        #joystick-wrapper {
+            position: fixed;
+            left: 28px;
+            bottom: calc(28px + var(--bottom-inset));
+            width: 124px;
+            height: 124px;
+            z-index: 110;
+            display: none;
+            touch-action: none;
+            pointer-events: auto;
+        }
+
+        #joystick-base {
+            width: 100%;
+            height: 100%;
+            border-radius: 999px;
+            background: radial-gradient(circle at 35% 35%, var(--joystick-base), rgba(0, 0, 0, 0.32));
+            border: 1px solid var(--joystick-ring);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            position: relative;
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 8px 20px rgba(0, 0, 0, 0.3);
+        }
+
+        #joystick-thumb {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 46px;
+            height: 46px;
+            transform: translate(-50%, -50%);
+            border-radius: 999px;
+            background: radial-gradient(circle at 30% 30%, #ffffff, var(--joystick-thumb));
+            border: 1px solid rgba(255, 255, 255, 0.58);
+            box-shadow: 0 6px 14px rgba(0, 0, 0, 0.3);
+            transition: transform 0.04s linear;
+        }
+
+        #recenter-btn {
+            position: fixed;
+            left: 50%;
+            bottom: calc(18px + var(--bottom-inset));
+            transform: translateX(-50%);
+            min-width: 116px;
+            height: 40px;
+            padding: 0 16px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.36);
+            background: rgba(15, 23, 42, 0.62);
+            color: #ffffff;
+            font: 600 14px/40px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            letter-spacing: 0.01em;
+            text-align: center;
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+            z-index: 130;
+            display: none;
+            pointer-events: auto;
+        }
+
+        #recenter-btn:active {
+            transform: translateX(-50%) scale(0.97);
+        }
+    </style>
+</head>
+<body>
+    <div id="container"></div>
+
+    <div id="joystick-wrapper" style="display: none;">
+        <div id="joystick-base">
+            <div id="joystick-thumb"></div>
+        </div>
+    </div>
+
+    <button id="recenter-btn" type="button" style="display: none;">Recenter</button>
+
+    <script src="https://cdn.jsdelivr.net/npm/babylonjs@8/babylon.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/babylonjs-loaders@8/babylonjs.loaders.min.js"></script>
+    <script>
+        (function () {
+            'use strict';
+
+            const BABYLON = window.BABYLON;
+            if (!BABYLON) {
+                if (window.Flutter) {
+                    window.Flutter.postMessage('error:Babylon.js failed to initialize');
+                }
+                return;
+            }
+
+            const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+            const RENDER_PROFILE_NORMAL = 'normal';
+            const RENDER_PROFILE_SAFE = 'safe';
+            const MOBILE_PIXEL_RATIO_DEFAULT = 0.90;
+            const MOBILE_PIXEL_RATIO_NON_SPZ_SAFE = 0.68;
+            const MOBILE_PIXEL_RATIO_SPZ_NORMAL = 0.86;
+            const MOBILE_PIXEL_RATIO_SPZ_SAFE = 0.62;
+            const MOBILE_PIXEL_RATIO_SPZ_MAX_NORMAL = 1.05;
+            const MOBILE_PIXEL_RATIO_SPZ_MAX_SAFE = 0.90;
+            const MOBILE_PIXEL_RATIO_SPZ_MIN_NORMAL = 0.54;
+            const MOBILE_PIXEL_RATIO_SPZ_MIN_SAFE = 0.42;
+            const JOYSTICK_MIN_SPEED = 0.16;
+            const JOYSTICK_MAX_SPEED = 0.85;
+            const LOOK_SENSIBILITY_MOBILE = 260;
+            const LOOK_SENSIBILITY_DESKTOP = 420;
+            const LOOK_ROTATION_PER_PIXEL_MOBILE = 0.0034;
+            const LOOK_ROTATION_PER_PIXEL_DESKTOP = 0.0025;
+            const LOOK_VELOCITY_SMOOTHING = 0.34;
+            const LOOK_ACCEL_GAIN = 2.8;
+            const LOOK_ACCEL_MAX = 4.8;
+            const LOOK_VERTICAL_SCALE = 0.92;
+            const ENABLE_DIAGNOSTICS = false;
+            const ENFORCE_NAV_BOUNDS = false;
+
+            const container = document.getElementById('container');
+            const joystickWrapper = document.getElementById('joystick-wrapper');
+            const joystickBase = document.getElementById('joystick-base');
+            const joystickThumb = document.getElementById('joystick-thumb');
+            const recenterBtn = document.getElementById('recenter-btn');
+
+            const canvas = document.createElement('canvas');
+            canvas.id = 'render-canvas';
+            container.appendChild(canvas);
+
+            BABYLON.DracoCompression.Configuration = {
+                decoder: {
+                    wasmUrl: 'https://cdn.babylonjs.com/draco_wasm_wrapper_gltf.js',
+                    wasmBinaryUrl: 'https://cdn.babylonjs.com/draco_decoder_gltf.wasm',
+                    fallbackUrl: 'https://cdn.babylonjs.com/draco_decoder_gltf.js',
+                },
+            };
+
+            const engine = new BABYLON.Engine(canvas, true, {
+                preserveDrawingBuffer: false,
+                stencil: true,
+                powerPreference: 'high-performance',
+                audioEngine: false,
+            });
+            const scene = new BABYLON.Scene(engine);
+            scene.autoClear = true;
+            scene.clearColor = new BABYLON.Color4(1, 1, 1, 1);
+
+            const camera = new BABYLON.ArcRotateCamera(
+                'camera',
+                -Math.PI / 2,
+                Math.PI / 2,
+                3,
+                new BABYLON.Vector3(0, 0, 0),
+                scene
+            );
+            camera.fov = BABYLON.Tools.ToRadians(50);
+            camera.minZ = 0.001;
+            camera.maxZ = 1000;
+            camera.lowerRadiusLimit = 0;
+            camera.upperRadiusLimit = 500;
+            camera.lowerBetaLimit = 0.0001;
+            camera.upperBetaLimit = Math.PI - 0.0001;
+            camera.wheelDeltaPercentage = 0.01;
+            camera.inertia = 0;
+            const lookSensibility = isMobileDevice
+                ? LOOK_SENSIBILITY_MOBILE
+                : LOOK_SENSIBILITY_DESKTOP;
+            camera.angularSensibilityX = lookSensibility;
+            camera.angularSensibilityY = lookSensibility;
+            camera.panningSensibility = 0;
+            const cameraPointersInput = camera.inputs && camera.inputs.attached
+                ? camera.inputs.attached.pointers
+                : null;
+            if (cameraPointersInput) {
+                if ('angularSensibilityX' in cameraPointersInput) {
+                    cameraPointersInput.angularSensibilityX = lookSensibility;
+                }
+                if ('angularSensibilityY' in cameraPointersInput) {
+                    cameraPointersInput.angularSensibilityY = lookSensibility;
+                }
+                if ('panningSensibility' in cameraPointersInput) {
+                    cameraPointersInput.panningSensibility = 0;
+                }
+                if ('multiTouchPanAndZoom' in cameraPointersInput) {
+                    cameraPointersInput.multiTouchPanAndZoom = false;
+                }
+                if ('multiTouchPanning' in cameraPointersInput) {
+                    cameraPointersInput.multiTouchPanning = false;
+                }
+                if (typeof cameraPointersInput.detachControl === 'function') {
+                    cameraPointersInput.detachControl(canvas);
+                }
+            }
+
+            const ambientLight = new BABYLON.HemisphericLight('ambient', new BABYLON.Vector3(0, 1, 0), scene);
+            ambientLight.intensity = 0.72;
+            const keyLight = new BABYLON.DirectionalLight('key', new BABYLON.Vector3(-0.4, -1, -0.6), scene);
+            keyLight.position = new BABYLON.Vector3(5, 10, 7.5);
+            keyLight.intensity = 0.92;
+
+            function enforceCameraAngleLimits() {
+                camera.lowerBetaLimit = 0.0001;
+                camera.upperBetaLimit = Math.PI - 0.0001;
+            }
+
+            enforceCameraAngleLimits();
+
+            let renderProfile = RENDER_PROFILE_NORMAL;
+            let mobilePixelRatioCap = MOBILE_PIXEL_RATIO_DEFAULT;
+            let currentModel = null;
+            let savedCamState = null;
+            let navBounds = null;
+            let lastValidNavBounds = null;
+            let navProbeTimer = 0;
+            let insideMode = false;
+            let isContextLost = false;
+            let viewerDisposed = false;
+            let hasReportedRenderedFrame = false;
+            let isSpzScene = false;
+            let sceneLikeModel = false;
+            let lastRenderTs = 0;
+            let spzFastFrameBudget = 0;
+
+            const joystickMaxRadius = 34;
+            const joystickDeadZone = 0.015;
+            let joystickActivePointer = null;
+            let joystickActive = false;
+            let joystickVecX = 0;
+            let joystickVecY = 0;
+            let joystickSmoothX = 0;
+            let joystickSmoothY = 0;
+            let lookPointerId = null;
+            let lastLookPointerX = 0;
+            let lastLookPointerY = 0;
+            let lastLookPointerTime = 0;
+            let lookVelocityX = 0;
+            let lookVelocityY = 0;
+
+            const worldUp = new BABYLON.Vector3(0, 1, 0);
+            const tempLookDir = new BABYLON.Vector3();
+            const tempForward = new BABYLON.Vector3();
+            const tempRight = new BABYLON.Vector3();
+            const tempDelta = new BABYLON.Vector3();
+            const tempZoomDir = new BABYLON.Vector3();
+
+            function resetCameraMotion() {
+                camera.inertialAlphaOffset = 0;
+                camera.inertialBetaOffset = 0;
+                camera.inertialRadiusOffset = 0;
+                if ('inertialPanningX' in camera) {
+                    camera.inertialPanningX = 0;
+                }
+                if ('inertialPanningY' in camera) {
+                    camera.inertialPanningY = 0;
+                }
+            }
+
+            function send(msg) {
+                if (window.Flutter && window.Flutter.postMessage) {
+                    window.Flutter.postMessage(msg);
+                }
+            }
+
+            function sendDiag(msg) {
+                if (!ENABLE_DIAGNOSTICS) return;
+                send('diag:' + msg);
+            }
+
+            function sendGesture(msg) {
+                send('gesture:' + msg);
+            }
+
+            window.setBottomInset = function (px) {
+                document.documentElement.style.setProperty('--bottom-inset', px + 'px');
+            };
+
+            window.forceViewerResize = function (width, height) {
+                if (Number.isFinite(width) && width > 0) {
+                    container.style.width = width + 'px';
+                    canvas.style.width = width + 'px';
+                } else {
+                    container.style.width = '100%';
+                    canvas.style.width = '100%';
+                }
+
+                if (Number.isFinite(height) && height > 0) {
+                    container.style.height = height + 'px';
+                    canvas.style.height = height + 'px';
+                } else {
+                    container.style.height = '100%';
+                    canvas.style.height = '100%';
+                }
+
+                engine.resize();
+                applyPixelRatio();
+                sendDiag(
+                    'force-resize width=' + width + ' height=' + height +
+                    ' inner=' + window.innerWidth + 'x' + window.innerHeight
+                );
+            };
+
+            window.setUiTheme = function (mode) {
+                const root = document.documentElement;
+                const dark = mode === 'dark';
+                root.style.setProperty('--joystick-base', dark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(255, 255, 255, 0.14)');
+                root.style.setProperty('--joystick-ring', dark ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.3)');
+                root.style.setProperty('--joystick-thumb', dark ? 'rgba(226, 232, 240, 0.95)' : 'rgba(255, 255, 255, 0.92)');
+            };
+
+            function applyPixelRatio() {
+                const desiredRatio = Math.min(
+                    window.devicePixelRatio || 1,
+                    isMobileDevice ? mobilePixelRatioCap : 2.0
+                );
+                const hardwareScaling = desiredRatio > 1e-4 ? 1 / desiredRatio : 1;
+                engine.setHardwareScalingLevel(hardwareScaling);
+                engine.resize();
+            }
+
+            function capForNonSpz() {
+                return renderProfile === RENDER_PROFILE_SAFE
+                    ? MOBILE_PIXEL_RATIO_NON_SPZ_SAFE
+                    : MOBILE_PIXEL_RATIO_DEFAULT;
+            }
+
+            function capForSpz() {
+                return renderProfile === RENDER_PROFILE_SAFE
+                    ? MOBILE_PIXEL_RATIO_SPZ_SAFE
+                    : MOBILE_PIXEL_RATIO_SPZ_NORMAL;
+            }
+
+            function maxCapForSpz() {
+                return renderProfile === RENDER_PROFILE_SAFE
+                    ? MOBILE_PIXEL_RATIO_SPZ_MAX_SAFE
+                    : MOBILE_PIXEL_RATIO_SPZ_MAX_NORMAL;
+            }
+
+            function minCapForSpz() {
+                return renderProfile === RENDER_PROFILE_SAFE
+                    ? MOBILE_PIXEL_RATIO_SPZ_MIN_SAFE
+                    : MOBILE_PIXEL_RATIO_SPZ_MIN_NORMAL;
+            }
+
+            function tuneSpzPixelRatio(frameDeltaMs) {
+                if (!isSpzScene || !isMobileDevice || !Number.isFinite(frameDeltaMs)) return;
+                const minCap = minCapForSpz();
+                const maxCap = maxCapForSpz();
+
+                if (frameDeltaMs > 70) {
+                    if (mobilePixelRatioCap > minCap + 0.005) {
+                        mobilePixelRatioCap = Math.max(minCap, mobilePixelRatioCap - 0.004);
+                        applyPixelRatio();
+                    }
+                    spzFastFrameBudget = 0;
+                    return;
+                }
+
+                if (frameDeltaMs < 26) {
+                    spzFastFrameBudget += 1;
+                    if (spzFastFrameBudget >= 16 && mobilePixelRatioCap < maxCap - 0.005) {
+                        mobilePixelRatioCap = Math.min(maxCap, mobilePixelRatioCap + 0.01);
+                        applyPixelRatio();
+                        spzFastFrameBudget = 0;
+                    }
+                } else {
+                    spzFastFrameBudget = Math.max(0, spzFastFrameBudget - 2);
+                }
+            }
+
+            window.setRenderProfile = function (profile) {
+                renderProfile = profile === RENDER_PROFILE_SAFE
+                    ? RENDER_PROFILE_SAFE
+                    : RENDER_PROFILE_NORMAL;
+                mobilePixelRatioCap = isSpzScene ? capForSpz() : capForNonSpz();
+                spzFastFrameBudget = 0;
+                applyPixelRatio();
+            };
+
+            function showJoystick(show) {
+                joystickWrapper.style.display = show ? 'block' : 'none';
+                if (!show) {
+                    resetJoystick();
+                }
+            }
+
+            function showRecenterButton(show) {
+                if (!recenterBtn) return;
+                recenterBtn.style.display = show ? 'block' : 'none';
+            }
+
+            function hasFiniteBounds(bounds) {
+                if (!bounds) return false;
+                return Number.isFinite(bounds.size.x) &&
+                    Number.isFinite(bounds.size.y) &&
+                    Number.isFinite(bounds.size.z) &&
+                    Math.max(bounds.size.x, bounds.size.y, bounds.size.z) > 1e-6;
+            }
+
+            function effectiveModelMeshes() {
+                if (currentModel && Array.isArray(currentModel.meshes) && currentModel.meshes.length > 0) {
+                    return currentModel.meshes;
+                }
+                return Array.isArray(scene.meshes) ? scene.meshes : [];
+            }
+
+            function getCurrentBounds() {
+                const meshes = effectiveModelMeshes();
+                if (!Array.isArray(meshes) || meshes.length === 0) {
+                    return null;
+                }
+
+                let minX = Number.POSITIVE_INFINITY;
+                let minY = Number.POSITIVE_INFINITY;
+                let minZ = Number.POSITIVE_INFINITY;
+                let maxX = Number.NEGATIVE_INFINITY;
+                let maxY = Number.NEGATIVE_INFINITY;
+                let maxZ = Number.NEGATIVE_INFINITY;
+                let found = false;
+
+                for (const mesh of meshes) {
+                    if (!mesh || mesh.isDisposed()) continue;
+                    if (typeof mesh.getBoundingInfo !== 'function') continue;
+
+                    mesh.computeWorldMatrix(true);
+                    const info = mesh.getBoundingInfo();
+                    if (!info || !info.boundingBox) continue;
+
+                    const bmin = info.boundingBox.minimumWorld;
+                    const bmax = info.boundingBox.maximumWorld;
+                    if (!bmin || !bmax) continue;
+
+                    if (
+                        !Number.isFinite(bmin.x) ||
+                        !Number.isFinite(bmin.y) ||
+                        !Number.isFinite(bmin.z) ||
+                        !Number.isFinite(bmax.x) ||
+                        !Number.isFinite(bmax.y) ||
+                        !Number.isFinite(bmax.z)
+                    ) {
+                        continue;
+                    }
+
+                    minX = Math.min(minX, bmin.x);
+                    minY = Math.min(minY, bmin.y);
+                    minZ = Math.min(minZ, bmin.z);
+                    maxX = Math.max(maxX, bmax.x);
+                    maxY = Math.max(maxY, bmax.y);
+                    maxZ = Math.max(maxZ, bmax.z);
+                    found = true;
+                }
+
+                if (!found) {
+                    return null;
+                }
+
+                const min = new BABYLON.Vector3(minX, minY, minZ);
+                const max = new BABYLON.Vector3(maxX, maxY, maxZ);
+                const size = max.subtract(min);
+                const center = min.add(max).scale(0.5);
+                const maxDim = Math.max(size.x, size.y, size.z);
+
+                if (!Number.isFinite(maxDim) || maxDim <= 1e-6) {
+                    return null;
+                }
+
+                return { min, max, size, center, maxDim };
+            }
+
+            function ensureMinSpan(min, max, axis, minSpan) {
+                const span = max[axis] - min[axis];
+                if (span >= minSpan) return;
+                const mid = (min[axis] + max[axis]) * 0.5;
+                min[axis] = mid - minSpan * 0.5;
+                max[axis] = mid + minSpan * 0.5;
+            }
+
+            function canClampToNavBounds(requireInsideMode) {
+                if (!ENFORCE_NAV_BOUNDS) return false;
+                if (requireInsideMode && !insideMode) return false;
+                if (isSpzScene) return false;
+                if (!navBounds || navBounds.kind === 'fallback') return false;
+                return true;
+            }
+
+            function computeNavigationBounds(options) {
+                const allowFallback = options && options.allowFallback !== undefined
+                    ? !!options.allowFallback
+                    : true;
+
+                const bounds = getCurrentBounds();
+                if (hasFiniteBounds(bounds)) {
+                    const size = bounds.size;
+                    const center = bounds.center;
+                    const maxDim = bounds.maxDim;
+
+                    if (
+                        !Number.isFinite(center.x) ||
+                        !Number.isFinite(center.y) ||
+                        !Number.isFinite(center.z)
+                    ) {
+                        if (allowFallback) {
+                            const fallback = lastValidNavBounds || {
+                                min: new BABYLON.Vector3(camera.position.x - 0.8, camera.position.y - 0.45, camera.position.z - 0.8),
+                                max: new BABYLON.Vector3(camera.position.x + 0.8, camera.position.y + 0.45, camera.position.z + 0.8),
+                                size: new BABYLON.Vector3(1.6, 0.9, 1.6),
+                                kind: 'fallback',
+                            };
+                            navBounds = fallback;
+                        } else {
+                            navBounds = null;
+                        }
+                        return false;
+                    }
+
+                    const min = bounds.min.clone();
+                    const max = bounds.max.clone();
+                    let kind = 'model';
+
+                    const boundsAreTiny =
+                        maxDim < 0.12 ||
+                        (size.x < 0.08 && size.z < 0.08) ||
+                        (size.y < 0.05 && maxDim < 0.4);
+
+                    if (boundsAreTiny) {
+                        const radius = Math.max(0.9, maxDim * 15);
+                        min.set(center.x - radius, center.y - 0.45, center.z - radius);
+                        max.set(center.x + radius, center.y + 0.45, center.z + radius);
+                        kind = 'synthetic';
+                    } else {
+                        const margin = new BABYLON.Vector3(
+                            Math.max(size.x * 0.025, 0.02),
+                            Math.max(size.y * 0.025, 0.02),
+                            Math.max(size.z * 0.025, 0.02)
+                        );
+                        min.addInPlace(margin);
+                        max.subtractInPlace(margin);
+                    }
+
+                    ensureMinSpan(min, max, 'x', kind === 'model' ? 0.55 : 1.2);
+                    ensureMinSpan(min, max, 'y', kind === 'model' ? 0.25 : 0.7);
+                    ensureMinSpan(min, max, 'z', kind === 'model' ? 0.55 : 1.2);
+
+                    const finalSize = max.subtract(min);
+                    navBounds = { min, max, size: finalSize, kind };
+                    lastValidNavBounds = navBounds;
+                    return kind === 'model';
+                }
+
+                if (allowFallback) {
+                    const fallback = lastValidNavBounds || {
+                        min: new BABYLON.Vector3(camera.position.x - 0.8, camera.position.y - 0.45, camera.position.z - 0.8),
+                        max: new BABYLON.Vector3(camera.position.x + 0.8, camera.position.y + 0.45, camera.position.z + 0.8),
+                        size: new BABYLON.Vector3(1.6, 0.9, 1.6),
+                        kind: 'fallback',
+                    };
+                    navBounds = fallback;
+                    return false;
+                }
+
+                navBounds = null;
+                return false;
+            }
+
+            function clampPointToBounds(point, includeFallback) {
+                if (!navBounds) return point;
+                if (!includeFallback && navBounds.kind === 'fallback') return point;
+                point.x = Math.min(navBounds.max.x, Math.max(navBounds.min.x, point.x));
+                point.y = Math.min(navBounds.max.y, Math.max(navBounds.min.y, point.y));
+                point.z = Math.min(navBounds.max.z, Math.max(navBounds.min.z, point.z));
+                return point;
+            }
+
+            function clampCameraInsideModel() {
+                if (!canClampToNavBounds(true)) return false;
+                const before = camera.position.clone();
+                const clamped = clampPointToBounds(before.clone(), false);
+                const delta = clamped.subtract(before);
+                const changed =
+                    Math.abs(delta.x) > 1e-6 ||
+                    Math.abs(delta.y) > 1e-6 ||
+                    Math.abs(delta.z) > 1e-6;
+                if (!changed) return false;
+
+                camera.target.addInPlace(delta);
+                return true;
+            }
+
+            function stopNavBoundsProbe() {
+                if (!navProbeTimer) return;
+                clearInterval(navProbeTimer);
+                navProbeTimer = 0;
+            }
+
+            function startNavBoundsProbe() {
+                stopNavBoundsProbe();
+                let attempts = 0;
+                const maxAttempts = isSpzScene ? 180 : 50;
+                navProbeTimer = setInterval(function () {
+                    attempts += 1;
+
+                    if (!currentModel) {
+                        stopNavBoundsProbe();
+                        return;
+                    }
+
+                    const gotModelBounds = computeNavigationBounds({ allowFallback: true });
+                    if (insideMode && gotModelBounds) {
+                        placeCameraInsideFromNavBounds();
+                        clampCameraInsideModel();
+                        stopNavBoundsProbe();
+                        return;
+                    }
+
+                    if (gotModelBounds || attempts >= maxAttempts) {
+                        stopNavBoundsProbe();
+                    }
+                }, 180);
+            }
+
+            function hasRenderableBounds() {
+                return hasFiniteBounds(getCurrentBounds());
+            }
+
+            function fitModelToView() {
+                const bounds = getCurrentBounds();
+                if (!hasFiniteBounds(bounds)) return false;
+
+                const size = bounds.size;
+                const center = bounds.center;
+                const maxDim = Math.max(size.x, size.y, size.z);
+                if (!Number.isFinite(maxDim) || maxDim <= 0) return false;
+
+                const fov = camera.fov;
+                const cameraDistance = (maxDim / 2) / Math.tan(fov / 2) * 1.5;
+                const eye = new BABYLON.Vector3(
+                    center.x,
+                    center.y + maxDim * 0.3,
+                    center.z + Math.max(cameraDistance, 1)
+                );
+
+                camera.setTarget(center.clone());
+                camera.setPosition(eye);
+                camera.minZ = 0.001;
+                camera.maxZ = cameraDistance * 100;
+                camera.lowerRadiusLimit = 0;
+                camera.upperRadiusLimit = cameraDistance * 20;
+                enforceCameraAngleLimits();
+
+                savedCamState = {
+                    alpha: camera.alpha,
+                    beta: camera.beta,
+                    radius: camera.radius,
+                    target: camera.target.clone(),
+                    minRadius: camera.lowerRadiusLimit,
+                    maxRadius: camera.upperRadiusLimit,
+                    minZ: camera.minZ,
+                    maxZ: camera.maxZ,
+                };
+
+                return true;
+            }
+
+            function resetCameraDefaults() {
+                camera.setTarget(new BABYLON.Vector3(0, 0, 0));
+                camera.setPosition(new BABYLON.Vector3(0, 0, 3));
+                camera.lowerRadiusLimit = 0;
+                camera.upperRadiusLimit = 500;
+                enforceCameraAngleLimits();
+                camera.minZ = 0.001;
+                camera.maxZ = 1000;
+            }
+
+            function clampScalar(value, min, max) {
+                return Math.min(max, Math.max(min, value));
+            }
+
+            function lerpScalar(min, max, t) {
+                return min + (max - min) * t;
+            }
+
+            function getSpzSpawnCandidates(bounds, eyeY) {
+                if (!bounds || !Number.isFinite(eyeY)) return [];
+
+                const centerX = (bounds.min.x + bounds.max.x) * 0.5;
+                const centerZ = (bounds.min.z + bounds.max.z) * 0.5;
+                const preferredRatios = [
+                    [0.5, 0.5],
+                    [0.35, 0.5],
+                    [0.65, 0.5],
+                    [0.5, 0.35],
+                    [0.5, 0.65],
+                    [0.35, 0.35],
+                    [0.65, 0.35],
+                    [0.35, 0.65],
+                    [0.65, 0.65],
+                ];
+
+                return preferredRatios.map(function (pair) {
+                    const x = lerpScalar(bounds.min.x, bounds.max.x, pair[0]);
+                    const z = lerpScalar(bounds.min.z, bounds.max.z, pair[1]);
+                    const clearanceX = Math.min(x - bounds.min.x, bounds.max.x - x);
+                    const clearanceZ = Math.min(z - bounds.min.z, bounds.max.z - z);
+                    return {
+                        eye: new BABYLON.Vector3(x, eyeY, z),
+                        horizontalDistanceToCenter: Math.hypot(x - centerX, z - centerZ),
+                        wallClearance: Math.min(clearanceX, clearanceZ),
+                    };
+                });
+            }
+
+            function selectBestSpzSpawnCandidate(bounds, eyeY) {
+                const candidates = getSpzSpawnCandidates(bounds, eyeY);
+                if (candidates.length === 0) return null;
+
+                const spanX = Math.max(1e-6, bounds.max.x - bounds.min.x);
+                const spanZ = Math.max(1e-6, bounds.max.z - bounds.min.z);
+                const minHorizontalSpan = Math.min(spanX, spanZ);
+                const preferredWallClearance = Math.min(Math.max(minHorizontalSpan * 0.14, 0.24), 0.8);
+                const minHorizontalDistance = Math.min(Math.max(minHorizontalSpan * 0.08, 0.18), 0.7);
+                const idealHorizontalDistance = Math.min(Math.max(minHorizontalSpan * 0.18, 0.22), 0.95);
+
+                for (const candidate of candidates) {
+                    if (
+                        candidate.wallClearance >= preferredWallClearance &&
+                        candidate.horizontalDistanceToCenter >= minHorizontalDistance
+                    ) {
+                        return candidate;
+                    }
+                }
+
+                let bestCandidate = candidates[0];
+                let bestScore = Number.NEGATIVE_INFINITY;
+
+                for (const candidate of candidates) {
+                    const clearanceScore = Math.min(
+                        candidate.wallClearance / Math.max(preferredWallClearance, 1e-6),
+                        1.5
+                    );
+                    const distancePenalty = Math.abs(
+                        candidate.horizontalDistanceToCenter - idealHorizontalDistance
+                    );
+                    const score = clearanceScore * 3 - distancePenalty;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestCandidate = candidate;
+                    }
+                }
+
+                return bestCandidate;
+            }
+
+            function placeCameraInsideFromNavBounds() {
+                if (!navBounds) return false;
+
+                const spanX = Math.max(1e-6, navBounds.max.x - navBounds.min.x);
+                const spanY = Math.max(1e-6, navBounds.max.y - navBounds.min.y);
+                const spanZ = Math.max(1e-6, navBounds.max.z - navBounds.min.z);
+
+                const centerX = (navBounds.min.x + navBounds.max.x) * 0.5;
+                const centerZ = (navBounds.min.z + navBounds.max.z) * 0.5;
+                const floorY = navBounds.min.y;
+                const ceilY = navBounds.max.y;
+                const yPadding = Math.max(spanY * 0.06, 0.012);
+                let eye;
+                let target;
+
+                if (isSpzScene) {
+                    const eyeHeight = Math.min(1.6, Math.max(1.2, spanY * 0.42));
+                    const minEyeY = floorY + Math.min(0.12, Math.max(spanY * 0.08, 0.04));
+                    const maxEyeY = ceilY - 0.15;
+                    const defaultEyeY = floorY + eyeHeight;
+                    const eyeY = maxEyeY > minEyeY
+                        ? clampScalar(defaultEyeY, minEyeY, maxEyeY)
+                        : floorY + Math.max(spanY * 0.5, 0.02);
+                    const selectedCandidate = selectBestSpzSpawnCandidate(navBounds, eyeY);
+                    eye = selectedCandidate
+                        ? selectedCandidate.eye.clone()
+                        : new BABYLON.Vector3(centerX, eyeY, centerZ);
+
+                    const targetY = maxEyeY > minEyeY
+                        ? clampScalar(
+                            eye.y - Math.min(Math.max(spanY * 0.1, 0.12), 0.4),
+                            floorY + Math.min(Math.max(spanY * 0.18, 0.45), 1.1),
+                            maxEyeY
+                        )
+                        : eye.y;
+                    target = new BABYLON.Vector3(centerX, targetY, centerZ);
+                } else {
+                    const centerY = (floorY + ceilY) * 0.5;
+                    const eyeYTarget = centerY;
+                    const eyeY = Math.min(
+                        ceilY - yPadding,
+                        Math.max(floorY + yPadding, eyeYTarget)
+                    );
+                    const forwardOffset = Math.min(Math.max(spanZ * 0.08, 0.03), 0.16);
+                    eye = new BABYLON.Vector3(centerX, eyeY, centerZ + forwardOffset);
+                    target = new BABYLON.Vector3(centerX, eyeY, centerZ - forwardOffset);
+                }
+
+                camera.setTarget(target);
+                camera.setPosition(eye);
+
+                const maxSpan = Math.max(spanX, spanY, spanZ);
+                camera.lowerRadiusLimit = 0;
+                camera.upperRadiusLimit = Math.max(maxSpan * 2.5, 2.5);
+                enforceCameraAngleLimits();
+                camera.minZ = 0.0001;
+                camera.maxZ = Math.max(maxSpan * 350, 200);
+                clampCameraInsideModel();
+                return true;
+            }
+
+            function moveCameraInsideModel() {
+                if (placeCameraInsideFromNavBounds()) {
+                    insideMode = true;
+                    return;
+                }
+
+                const bounds = getCurrentBounds();
+                if (!bounds) {
+                    insideMode = true;
+                    return;
+                }
+
+                const center = bounds.center;
+                const maxDim = bounds.maxDim;
+                const epsilon = Number.isFinite(maxDim) && maxDim > 0
+                    ? Math.max(maxDim * 0.01, 0.01)
+                    : 0.02;
+
+                const eye = new BABYLON.Vector3(center.x, center.y, center.z + epsilon);
+                const target = new BABYLON.Vector3(center.x, center.y, center.z - 1.0);
+
+                camera.setTarget(target);
+                camera.setPosition(eye);
+                camera.lowerRadiusLimit = 0;
+                camera.upperRadiusLimit = Number.isFinite(maxDim) && maxDim > 0
+                    ? Math.max(maxDim * 60, 80)
+                    : 500;
+                enforceCameraAngleLimits();
+                camera.minZ = 0.0001;
+                camera.maxZ = Number.isFinite(maxDim) && maxDim > 0
+                    ? Math.max(maxDim * 200, 200)
+                    : 1000;
+                insideMode = true;
+            }
+
+            function disposeCurrentModel() {
+                stopNavBoundsProbe();
+                if (!currentModel) return;
+
+                const disposed = new Set();
+
+                if (Array.isArray(currentModel.animationGroups)) {
+                    for (const group of currentModel.animationGroups) {
+                        if (!group || disposed.has(group)) continue;
+                        disposed.add(group);
+                        try { group.dispose(); } catch (_) {}
+                    }
+                }
+
+                if (Array.isArray(currentModel.transformNodes)) {
+                    for (const node of currentModel.transformNodes) {
+                        if (!node || disposed.has(node)) continue;
+                        disposed.add(node);
+                        try { node.dispose(); } catch (_) {}
+                    }
+                }
+
+                if (Array.isArray(currentModel.meshes)) {
+                    for (const mesh of currentModel.meshes) {
+                        if (!mesh || disposed.has(mesh)) continue;
+                        disposed.add(mesh);
+                        try { mesh.dispose(false, true); } catch (_) {}
+                    }
+                }
+
+                currentModel = null;
+                hasReportedRenderedFrame = false;
+                navBounds = null;
+                lastValidNavBounds = null;
+                showRecenterButton(false);
+            }
+
+            function isSpzUrl(url) {
+                try {
+                    return new URL(url, window.location.href).pathname.toLowerCase().endsWith('.spz');
+                } catch (_) {
+                    return url.split('?')[0].toLowerCase().endsWith('.spz');
+                }
+            }
+
+            function setupImportedMaterials(modelResult) {
+                if (!modelResult || !Array.isArray(modelResult.meshes)) return;
+                for (const mesh of modelResult.meshes) {
+                    if (!mesh || !mesh.material) continue;
+                    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+                    for (const material of materials) {
+                        if (!material) continue;
+                        if ('backFaceCulling' in material) {
+                            material.backFaceCulling = false;
+                        }
+                        if ('twoSidedLighting' in material) {
+                            material.twoSidedLighting = true;
+                        }
+                    }
+                }
+            }
+
+            function normalizeSpzOrientation(modelResult) {
+                // Rely on Babylon's SPLAT loader orientation handling.
+                if (!isSpzScene || !modelResult) return;
+            }
+
+            function snapshotSceneContent() {
+                const meshIds = new Set();
+                const transformNodeIds = new Set();
+                if (Array.isArray(scene.meshes)) {
+                    for (const mesh of scene.meshes) {
+                        if (!mesh) continue;
+                        meshIds.add(mesh.uniqueId);
+                    }
+                }
+                if (Array.isArray(scene.transformNodes)) {
+                    for (const node of scene.transformNodes) {
+                        if (!node) continue;
+                        transformNodeIds.add(node.uniqueId);
+                    }
+                }
+                return { meshIds, transformNodeIds };
+            }
+
+            function collectImportedContent(modelResult, snapshot) {
+                const collected = {
+                    meshes: Array.isArray(modelResult && modelResult.meshes) ? modelResult.meshes.slice() : [],
+                    particleSystems: Array.isArray(modelResult && modelResult.particleSystems) ? modelResult.particleSystems.slice() : [],
+                    skeletons: Array.isArray(modelResult && modelResult.skeletons) ? modelResult.skeletons.slice() : [],
+                    animationGroups: Array.isArray(modelResult && modelResult.animationGroups) ? modelResult.animationGroups.slice() : [],
+                    transformNodes: Array.isArray(modelResult && modelResult.transformNodes) ? modelResult.transformNodes.slice() : [],
+                };
+
+                if (snapshot) {
+                    if (collected.meshes.length === 0 && Array.isArray(scene.meshes)) {
+                        for (const mesh of scene.meshes) {
+                            if (!mesh || snapshot.meshIds.has(mesh.uniqueId)) continue;
+                            collected.meshes.push(mesh);
+                        }
+                    }
+                    if (collected.transformNodes.length === 0 && Array.isArray(scene.transformNodes)) {
+                        for (const node of scene.transformNodes) {
+                            if (!node || snapshot.transformNodeIds.has(node.uniqueId)) continue;
+                            collected.transformNodes.push(node);
+                        }
+                    }
+                }
+
+                return collected;
+            }
+
+            function finalizeModelLoad(modelResult, options) {
+                const opts = options || {};
+                const startInsideCenter = !!opts.startInsideCenter;
+                enforceCameraAngleLimits();
+
+                currentModel = {
+                    meshes: modelResult.meshes || [],
+                    particleSystems: modelResult.particleSystems || [],
+                    skeletons: modelResult.skeletons || [],
+                    animationGroups: modelResult.animationGroups || [],
+                    transformNodes: modelResult.transformNodes || [],
+                };
+
+                setupImportedMaterials(currentModel);
+
+                const initialBounds = getCurrentBounds();
+                const hasBounds = hasFiniteBounds(initialBounds);
+                sceneLikeModel = !!(isSpzScene && hasBounds && initialBounds.maxDim >= 4.0);
+
+                if (hasBounds && !(startInsideCenter && isSpzScene)) {
+                    fitModelToView();
+                } else {
+                    resetCameraDefaults();
+                    savedCamState = null;
+                }
+
+                const hasNavModelBounds = computeNavigationBounds({ allowFallback: true });
+                if (startInsideCenter) {
+                    if (hasNavModelBounds) {
+                        if (!placeCameraInsideFromNavBounds()) {
+                            moveCameraInsideModel();
+                        }
+                        insideMode = true;
+                    } else if (hasBounds) {
+                        moveCameraInsideModel();
+                    } else {
+                        insideMode = true;
+                    }
+                } else {
+                    insideMode = false;
+                }
+
+                clampCameraInsideModel();
+                startNavBoundsProbe();
+                showJoystick(true);
+                showRecenterButton(true);
+
+                try {
+                    const bounds = getCurrentBounds();
+                    sendDiag(
+                        'model-finalized type=' +
+                        (isSpzScene ? 'splat' : 'mesh') +
+                        ' hasBounds=' + hasBounds +
+                        ' navKind=' + (navBounds ? navBounds.kind : 'none') +
+                        ' size=' + (
+                            bounds
+                                ? [bounds.size.x, bounds.size.y, bounds.size.z]
+                                    .map(function (v) { return Number.isFinite(v) ? v.toFixed(4) : 'nan'; })
+                                    .join(',')
+                                : 'nan,nan,nan'
+                        )
+                    );
+                } catch (_) {
+                    sendDiag('model-finalized bounds=failed');
+                }
+
+                send('loaded');
+            }
+
+            function normalizeLoadError(err) {
+                if (!err) return 'Load failed';
+                if (typeof err === 'string') return err;
+                if (err.message) return err.message;
+                return String(err);
+            }
+
+            window.loadFromUrl = async function (url) {
+                if (viewerDisposed) return;
+
+                disposeCurrentModel();
+                showJoystick(false);
+                showRecenterButton(false);
+                isContextLost = false;
+                isSpzScene = isSpzUrl(url);
+                sceneLikeModel = false;
+                lastRenderTs = 0;
+                spzFastFrameBudget = 0;
+                sendDiag('load-request url=' + url + ' spz=' + isSpzScene + ' profile=' + renderProfile);
+
+                mobilePixelRatioCap = isSpzScene ? capForSpz() : capForNonSpz();
+                applyPixelRatio();
+
+                send('parsing');
+
+                try {
+                    const sceneSnapshot = snapshotSceneContent();
+                    const onProgress = function (evt) {
+                        if (!evt) return;
+                        if (evt.lengthComputable && evt.total > 0) {
+                            send('progress:' + Math.round((evt.loaded / evt.total) * 100));
+                        } else if (evt.loaded > 0) {
+                            send('progress:' + Math.min(Math.round(evt.loaded / 10000), 99));
+                        }
+                    };
+
+                    let result;
+                    if (typeof BABYLON.ImportMeshAsync === 'function') {
+                        const pluginOptions = isSpzScene
+                            ? {
+                                splat: {
+                                    // Keep Babylon default SPZ orientation handling.
+                                    flipY: false,
+                                    disableAutoCameraLimits: true,
+                                },
+                            }
+                            : undefined;
+
+                        result = await BABYLON.ImportMeshAsync(url, scene, {
+                            rootUrl: '',
+                            onProgress: onProgress,
+                            pluginOptions: pluginOptions,
+                        });
+                    } else {
+                        result = await BABYLON.SceneLoader.ImportMeshAsync(
+                            null,
+                            '',
+                            url,
+                            scene,
+                            onProgress
+                        );
+                    }
+
+                    if (viewerDisposed) return;
+                    const collectedResult = collectImportedContent(result, sceneSnapshot);
+                    normalizeSpzOrientation(collectedResult);
+                    finalizeModelLoad(collectedResult, { startInsideCenter: isSpzScene });
+                } catch (err) {
+                    send('error:' + normalizeLoadError(err));
+                }
+            };
+
+            window.setBackgroundColor = function (hex) {
+                try {
+                    const color = BABYLON.Color3.FromHexString(hex);
+                    scene.clearColor = new BABYLON.Color4(color.r, color.g, color.b, 1.0);
+                } catch (_) {
+                    scene.clearColor = new BABYLON.Color4(1, 1, 1, 1);
+                }
+            };
+
+            window.resetCamera = function () {
+                if (savedCamState) {
+                    camera.target.copyFrom(savedCamState.target);
+                    camera.alpha = savedCamState.alpha;
+                    camera.beta = savedCamState.beta;
+                    camera.radius = savedCamState.radius;
+                    camera.lowerRadiusLimit = savedCamState.minRadius;
+                    camera.upperRadiusLimit = savedCamState.maxRadius;
+                    camera.minZ = savedCamState.minZ;
+                    camera.maxZ = savedCamState.maxZ;
+                } else {
+                    resetCameraDefaults();
+                }
+                insideMode = false;
+                resetCameraMotion();
+                resetLookPointerState();
+                clampCameraInsideModel();
+            };
+
+            window.zoomBy = function (factor) {
+                if (!Number.isFinite(factor) || factor <= 0) return;
+
+                const currentRadius = Math.max(camera.radius, 1e-4);
+                const minRadius = Number.isFinite(camera.lowerRadiusLimit) ? camera.lowerRadiusLimit : 0;
+                const maxRadius = Number.isFinite(camera.upperRadiusLimit) ? camera.upperRadiusLimit : Number.POSITIVE_INFINITY;
+                camera.radius = Math.min(maxRadius, Math.max(minRadius, currentRadius * factor));
+
+                tempZoomDir.copyFrom(camera.position).subtractInPlace(camera.target);
+                if (tempZoomDir.lengthSquared() < 1e-8) {
+                    tempZoomDir.set(0, 0, 1);
+                }
+
+                clampCameraInsideModel();
+            };
+
+            window.toggleLookInside = function () {
+                if (!currentModel) return;
+                insideMode = !insideMode;
+
+                if (insideMode) {
+                    const hasBounds = computeNavigationBounds({ allowFallback: true });
+                    if (hasBounds) {
+                        if (!placeCameraInsideFromNavBounds()) {
+                            moveCameraInsideModel();
+                        }
+                    } else {
+                        moveCameraInsideModel();
+                    }
+                    clampCameraInsideModel();
+                } else {
+                    window.resetCamera();
+                }
+                resetCameraMotion();
+                resetLookPointerState();
+            };
+
+            window.recenterInside = function () {
+                if (!currentModel) return;
+                const hasBounds = computeNavigationBounds({ allowFallback: true });
+                if (hasBounds) {
+                    if (!placeCameraInsideFromNavBounds()) {
+                        moveCameraInsideModel();
+                    }
+                } else {
+                    moveCameraInsideModel();
+                }
+                insideMode = true;
+                resetCameraMotion();
+                resetLookPointerState();
+            };
+
+            function setJoystickThumb(nx, ny) {
+                const x = nx * joystickMaxRadius;
+                const y = ny * joystickMaxRadius;
+                joystickThumb.style.transform = 'translate(calc(-50% + ' + x + 'px), calc(-50% + ' + y + 'px))';
+            }
+
+            function resetLookPointerState() {
+                if (lookPointerId !== null) {
+                    try { canvas.releasePointerCapture(lookPointerId); } catch (_) {}
+                }
+                lookPointerId = null;
+                lastLookPointerX = 0;
+                lastLookPointerY = 0;
+                lastLookPointerTime = 0;
+                lookVelocityX = 0;
+                lookVelocityY = 0;
+                resetCameraMotion();
+            }
+
+            function applyDynamicLook(event) {
+                if (lookPointerId !== event.pointerId) return false;
+
+                const now = performance.now();
+                const dx = event.clientX - lastLookPointerX;
+                const dy = event.clientY - lastLookPointerY;
+                const dt = Math.max(8, now - lastLookPointerTime || 16);
+
+                lastLookPointerX = event.clientX;
+                lastLookPointerY = event.clientY;
+                lastLookPointerTime = now;
+
+                if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) {
+                    return false;
+                }
+
+                const rawVelocityX = dx / dt;
+                const rawVelocityY = dy / dt;
+                lookVelocityX +=
+                    (rawVelocityX - lookVelocityX) * LOOK_VELOCITY_SMOOTHING;
+                lookVelocityY +=
+                    (rawVelocityY - lookVelocityY) * LOOK_VELOCITY_SMOOTHING;
+
+                const velocityMagnitude = Math.hypot(lookVelocityX, lookVelocityY);
+                const velocityBoost = Math.min(
+                    LOOK_ACCEL_MAX,
+                    1 + velocityMagnitude * LOOK_ACCEL_GAIN,
+                );
+                const rotationPerPixel = isMobileDevice
+                    ? LOOK_ROTATION_PER_PIXEL_MOBILE
+                    : LOOK_ROTATION_PER_PIXEL_DESKTOP;
+
+                resetCameraMotion();
+                camera.alpha -= dx * rotationPerPixel * velocityBoost;
+                camera.beta -=
+                    dy * rotationPerPixel * LOOK_VERTICAL_SCALE * velocityBoost;
+                camera.beta = Math.min(
+                    camera.upperBetaLimit,
+                    Math.max(camera.lowerBetaLimit, camera.beta),
+                );
+                return true;
+            }
+
+            function resetJoystick() {
+                joystickActive = false;
+                joystickActivePointer = null;
+                joystickVecX = 0;
+                joystickVecY = 0;
+                joystickSmoothX = 0;
+                joystickSmoothY = 0;
+                setJoystickThumb(0, 0);
+                resetCameraMotion();
+                resetLookPointerState();
+            }
+
+            function updateJoystickFromPointer(event) {
+                const rect = joystickBase.getBoundingClientRect();
+                const cx = rect.left + rect.width / 2;
+                const cy = rect.top + rect.height / 2;
+
+                let dx = event.clientX - cx;
+                let dy = event.clientY - cy;
+
+                const mag = Math.hypot(dx, dy);
+                if (mag > joystickMaxRadius && mag > 0) {
+                    const scale = joystickMaxRadius / mag;
+                    dx *= scale;
+                    dy *= scale;
+                }
+
+                joystickVecX = dx / joystickMaxRadius;
+                joystickVecY = dy / joystickMaxRadius;
+                setJoystickThumb(joystickVecX, joystickVecY);
+            }
+
+            function applyJoystick(deltaSeconds) {
+                if (!currentModel) return;
+
+                const smoothing = 0.22;
+                joystickSmoothX += (joystickVecX - joystickSmoothX) * smoothing;
+                joystickSmoothY += (joystickVecY - joystickSmoothY) * smoothing;
+                if (Math.abs(joystickSmoothX) < joystickDeadZone && Math.abs(joystickSmoothY) < joystickDeadZone) return;
+
+                tempLookDir.copyFrom(camera.target).subtractInPlace(camera.position);
+                if (tempLookDir.lengthSquared() < 1e-8) {
+                    tempLookDir.set(0, 0, -1);
+                } else {
+                    tempLookDir.normalize();
+                }
+
+                tempForward.copyFrom(tempLookDir);
+                tempForward.y = 0;
+                if (tempForward.lengthSquared() < 1e-6) {
+                    tempForward.set(0, 0, -1);
+                } else {
+                    tempForward.normalize();
+                }
+
+                BABYLON.Vector3.CrossToRef(tempForward, worldUp, tempRight);
+                if (tempRight.lengthSquared() < 1e-6) {
+                    tempRight.set(1, 0, 0);
+                } else {
+                    tempRight.normalize();
+                }
+
+                const span = navBounds
+                    ? Math.max(navBounds.size.x, navBounds.size.y, navBounds.size.z)
+                    : Math.max(1.0, camera.position.subtract(camera.target).length(), 2.0);
+                const speed = Math.min(Math.max(span * 0.36, JOYSTICK_MIN_SPEED), JOYSTICK_MAX_SPEED);
+                const step = speed * deltaSeconds;
+                const rawInputMag = Math.min(1.0, Math.hypot(joystickSmoothX, joystickSmoothY));
+                const curvedInputMag = Math.pow(rawInputMag, 1.35);
+                const inputScale = rawInputMag > 1e-6 ? (curvedInputMag / rawInputMag) : 0;
+                // Invert horizontal translation so screen-space motion matches the thumb direction.
+                const moveX = -joystickSmoothX * inputScale;
+                const moveY = joystickSmoothY * inputScale;
+                const forwardStep = -moveY * step;
+
+                tempDelta.set(0, 0, 0);
+                // Strafe stays on flat ground plane while forward/back follows camera pitch.
+                tempDelta.addInPlace(tempRight.scale(moveX * step));
+                tempDelta.addInPlace(tempLookDir.scale(forwardStep));
+
+                camera.target.addInPlace(tempDelta);
+                clampCameraInsideModel();
+            }
+
+            function onJoystickPointerDown(event) {
+                if (joystickActivePointer !== null && joystickActivePointer !== event.pointerId) {
+                    resetJoystick();
+                }
+                joystickActivePointer = event.pointerId;
+                joystickActive = true;
+                joystickBase.setPointerCapture(event.pointerId);
+                event.preventDefault();
+                event.stopPropagation();
+                updateJoystickFromPointer(event);
+            }
+
+            function onJoystickPointerMove(event) {
+                if (!joystickActive || joystickActivePointer !== event.pointerId) return;
+                event.preventDefault();
+                event.stopPropagation();
+                updateJoystickFromPointer(event);
+            }
+
+            function onJoystickPointerUp(event) {
+                if (joystickActivePointer !== event.pointerId) return;
+                try { joystickBase.releasePointerCapture(event.pointerId); } catch (_) {}
+                event.preventDefault();
+                event.stopPropagation();
+                resetJoystick();
+            }
+
+            function onLookPointerDown(event) {
+                if (lookPointerId !== null && lookPointerId !== event.pointerId) {
+                    return;
+                }
+                lookPointerId = event.pointerId;
+                lastLookPointerX = event.clientX;
+                lastLookPointerY = event.clientY;
+                lastLookPointerTime = performance.now();
+                lookVelocityX = 0;
+                lookVelocityY = 0;
+                resetCameraMotion();
+                canvas.setPointerCapture(event.pointerId);
+                event.preventDefault();
+                event.stopPropagation();
+                sendGesture('pointerdown type=' + event.pointerType);
+            }
+
+            function onLookPointerMove(event) {
+                if (lookPointerId !== event.pointerId) return;
+                event.preventDefault();
+                event.stopPropagation();
+                applyDynamicLook(event);
+            }
+
+            function onLookPointerUp(event) {
+                if (lookPointerId !== event.pointerId) return;
+                try { canvas.releasePointerCapture(event.pointerId); } catch (_) {}
+                event.preventDefault();
+                event.stopPropagation();
+                sendGesture('pointerup type=' + event.pointerType);
+                resetLookPointerState();
+            }
+
+            function onLookPointerCancel(event) {
+                if (lookPointerId !== event.pointerId) return;
+                try { canvas.releasePointerCapture(event.pointerId); } catch (_) {}
+                event.preventDefault();
+                event.stopPropagation();
+                sendGesture('pointercancel type=' + event.pointerType);
+                resetLookPointerState();
+            }
+
+            function onLookPointerLostCapture(event) {
+                if (lookPointerId !== event.pointerId) return;
+                resetLookPointerState();
+            }
+
+            joystickBase.addEventListener('pointerdown', onJoystickPointerDown);
+            joystickBase.addEventListener('pointermove', onJoystickPointerMove);
+            joystickBase.addEventListener('pointerup', onJoystickPointerUp);
+            joystickBase.addEventListener('pointercancel', onJoystickPointerUp);
+            joystickBase.addEventListener('lostpointercapture', resetJoystick);
+            window.addEventListener('blur', resetJoystick);
+            window.addEventListener('pagehide', resetJoystick);
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) {
+                    resetJoystick();
+                }
+            });
+            if (recenterBtn) {
+                recenterBtn.addEventListener('click', function (event) {
+                    event.preventDefault();
+                    if (window.recenterInside) {
+                        window.recenterInside();
+                    }
+                });
+            }
+
+            function onResize() {
+                if (viewerDisposed) return;
+                engine.resize();
+                applyPixelRatio();
+            }
+
+            window.addEventListener('resize', onResize);
+            window.addEventListener('orientationchange', function () {
+                setTimeout(onResize, 100);
+            });
+
+            canvas.addEventListener('webglcontextlost', function (event) {
+                event.preventDefault();
+                if (viewerDisposed || isContextLost) return;
+                isContextLost = true;
+                stopNavBoundsProbe();
+                resetJoystick();
+                sendDiag('webgl-context-lost');
+                send('error:3D renderer context lost on this device. Tap Retry.');
+            }, false);
+
+            canvas.addEventListener('webglcontextrestored', function () {
+                isContextLost = false;
+                sendDiag('webgl-context-restored');
+            }, false);
+
+            canvas.addEventListener('pointerdown', onLookPointerDown);
+            canvas.addEventListener('pointermove', onLookPointerMove);
+            canvas.addEventListener('pointerup', onLookPointerUp);
+            canvas.addEventListener('pointercancel', onLookPointerCancel);
+            canvas.addEventListener('lostpointercapture', onLookPointerLostCapture);
+
+            function disposeViewer() {
+                if (viewerDisposed) return;
+                viewerDisposed = true;
+                stopNavBoundsProbe();
+                resetJoystick();
+                resetLookPointerState();
+                disposeCurrentModel();
+                try { camera.detachControl(); } catch (_) {}
+                try { scene.dispose(); } catch (_) {}
+                try { engine.dispose(); } catch (_) {}
+            }
+
+            window.disposeViewer = disposeViewer;
+
+            window.addEventListener('error', function (event) {
+                if (viewerDisposed) return;
+                const msg = (event && event.message) ? event.message : 'Unknown viewer script error';
+                if (isContextLost && !msg) return;
+                send('error:' + msg);
+            });
+
+            window.addEventListener('unhandledrejection', function (event) {
+                if (viewerDisposed) return;
+                const reason = event && event.reason ? String(event.reason) : 'Unhandled promise rejection';
+                const lower = reason.toLowerCase();
+                if (
+                    isContextLost &&
+                    (lower === 'undefined' ||
+                        lower.indexOf('context lost') !== -1 ||
+                        lower.indexOf('webgl') !== -1 ||
+                        lower.indexOf('unhandled promise rejection') !== -1)
+                ) {
+                    return;
+                }
+                send('error:' + reason);
+            });
+
+            applyPixelRatio();
+            console.log('[PLY_VIEWER_BUILD] babylon-8-spz-fix-2026-03-19-v4');
+
+            let lastFrameTs = 0;
+            engine.runRenderLoop(function () {
+                if (viewerDisposed || isContextLost) return;
+
+                const now = performance.now();
+                if (lastRenderTs > 0) {
+                    tuneSpzPixelRatio(now - lastRenderTs);
+                }
+                lastRenderTs = now;
+                enforceCameraAngleLimits();
+
+                if (!lastFrameTs) {
+                    lastFrameTs = now;
+                }
+                const deltaSeconds = Math.min(0.032, Math.max(0.010, (now - lastFrameTs) / 1000));
+                lastFrameTs = now;
+
+                if (joystickActive) {
+                    applyJoystick(deltaSeconds);
+                }
+
+                if (insideMode) {
+                    clampCameraInsideModel();
+                }
+
+                scene.render();
+
+                if (ENABLE_DIAGNOSTICS && !hasReportedRenderedFrame && currentModel) {
+                    hasReportedRenderedFrame = true;
+                    sendDiag('render-frame-ok frame=' + scene.getFrameId());
+                }
+            });
+
+            showJoystick(false);
+            showRecenterButton(false);
+            sendDiag('engine=' + BABYLON.Engine.Version);
+            send('ready');
+        })();
+    </script>
+</body>
+</html>

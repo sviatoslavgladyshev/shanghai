@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>3D Model Viewer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #ffffff;
+            touch-action: none;
+        }
+        #container {
+            width: 100%;
+            height: 100%;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+
+        /* ---- On-screen control buttons ---- */
+        #controls {
+            position: fixed;
+            bottom: 20px;
+            right: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            z-index: 999;
+        }
+        #controls button {
+            width: 44px; height: 44px;
+            border-radius: 50%;
+            border: none;
+            background: rgba(255,255,255,0.85);
+            box-shadow: 0 2px 8px rgba(0,0,0,0.18);
+            font-size: 20px;
+            line-height: 44px;
+            text-align: center;
+            cursor: pointer;
+            color: #333;
+            -webkit-tap-highlight-color: transparent;
+            backdrop-filter: blur(4px);
+            -webkit-backdrop-filter: blur(4px);
+        }
+        #controls button:active { background: rgba(220,220,220,0.9); transform: scale(0.92); }
+
+        /* Hint overlay */
+        #gesture-hint {
+            position: fixed;
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.6);
+            color: #fff;
+            padding: 8px 18px;
+            border-radius: 20px;
+            font-family: -apple-system, sans-serif;
+            font-size: 13px;
+            white-space: nowrap;
+            opacity: 0;
+            transition: opacity 0.4s;
+            pointer-events: none;
+            z-index: 998;
+        }
+        #gesture-hint.show { opacity: 1; }
+    </style>
+</head>
+<body>
+    <div id="container"></div>
+
+    <!-- On-screen controls -->
+    <div id="controls">
+        <button id="btn-zoom-in" title="Zoom In">+</button>
+        <button id="btn-zoom-out" title="Zoom Out">−</button>
+        <button id="btn-inside" title="Look Inside">👁</button>
+        <button id="btn-reset" title="Reset View">⟲</button>
+    </div>
+    <div id="gesture-hint">Pinch to zoom · Drag to rotate · Two-finger drag to pan</div>
+    
+    <!-- ES Module Import Map for Three.js -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
+        }
+    }
+    </script>
+    
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+        // ============================================================
+        // Scene Setup
+        // ============================================================
+        const container = document.getElementById('container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0xffffff);
+
+        // ============================================================
+        // Camera Setup
+        // ============================================================
+        const camera = new THREE.PerspectiveCamera(
+            50,
+            window.innerWidth / window.innerHeight,
+            0.001,
+            1000
+        );
+        camera.position.set(0, 0, 3);
+
+        // ============================================================
+        // Renderer Setup
+        // ============================================================
+        const renderer = new THREE.WebGLRenderer({ 
+            antialias: true,
+            alpha: true,
+            powerPreference: 'high-performance'
+        });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+        container.appendChild(renderer.domElement);
+
+        // ============================================================
+        // Controls Setup
+        // ============================================================
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.08;
+        controls.screenSpacePanning = true;
+        // Allow zooming all the way inside the object
+        controls.minDistance = 0;
+        controls.maxDistance = 500;
+        controls.target.set(0, 0, 0);
+        controls.enablePan = true;
+        controls.panSpeed = 1.0;
+        controls.rotateSpeed = 1.0;
+        controls.zoomSpeed = 1.2;
+        // Unlimited rotation on all axes
+        controls.minPolarAngle = 0;
+        controls.maxPolarAngle = Math.PI; // full vertical freedom
+        controls.minAzimuthAngle = -Infinity;
+        controls.maxAzimuthAngle = Infinity;
+        // Touch: one-finger rotate, two-finger zoom & pan
+        controls.touches = {
+            ONE: THREE.TOUCH.ROTATE,
+            TWO: THREE.TOUCH.DOLLY_PAN
+        };
+
+        // ============================================================
+        // Lighting Setup
+        // ============================================================
+        // Ambient light for base illumination
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.5);
+        scene.add(ambientLight);
+
+        // Key light (main directional light)
+        const keyLight = new THREE.DirectionalLight(0xffffff, 1.0);
+        keyLight.position.set(5, 10, 7.5);
+        keyLight.castShadow = false;
+        scene.add(keyLight);
+
+        // Fill light (softer, from opposite side)
+        const fillLight = new THREE.DirectionalLight(0xffffff, 0.4);
+        fillLight.position.set(-5, 5, -5);
+        scene.add(fillLight);
+
+        // Rim/back light for depth
+        const rimLight = new THREE.DirectionalLight(0xffffff, 0.3);
+        rimLight.position.set(0, -5, -10);
+        scene.add(rimLight);
+
+        // Hemisphere light for natural sky/ground lighting
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0xcccccc, 0.4);
+        scene.add(hemiLight);
+
+        // ============================================================
+        // GLTF/GLB Loader Setup
+        // ============================================================
+        const gltfLoader = new GLTFLoader();
+        
+        // Setup DRACO decoder for compressed meshes
+        const dracoLoader = new DRACOLoader();
+        dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/libs/draco/');
+        dracoLoader.preload();
+        gltfLoader.setDRACOLoader(dracoLoader);
+
+        // ============================================================
+        // Model Management
+        // ============================================================
+        let currentModel = null;
+        let savedCamState = null;   // for reset
+
+        /**
+         * Dispose of a Three.js object and all its children
+         */
+        function disposeObject(obj) {
+            if (!obj) return;
+            
+            obj.traverse((child) => {
+                if (child.geometry) {
+                    child.geometry.dispose();
+                }
+                if (child.material) {
+                    if (Array.isArray(child.material)) {
+                        child.material.forEach(mat => disposeMaterial(mat));
+                    } else {
+                        disposeMaterial(child.material);
+                    }
+                }
+            });
+        }
+
+        /**
+         * Dispose of a material and its textures
+         */
+        function disposeMaterial(material) {
+            if (!material) return;
+            
+            // Dispose textures
+            const textureProps = [
+                'map', 'lightMap', 'bumpMap', 'normalMap', 'specularMap',
+                'envMap', 'alphaMap', 'aoMap', 'displacementMap',
+                'emissiveMap', 'gradientMap', 'metalnessMap', 'roughnessMap'
+            ];
+            
+            textureProps.forEach(prop => {
+                if (material[prop]) {
+                    material[prop].dispose();
+                }
+            });
+            
+            material.dispose();
+        }
+
+        /**
+         * Calculate bounding box and center/scale model to fit view
+         */
+        function fitModelToView(object) {
+            // Compute bounding box
+            const box = new THREE.Box3().setFromObject(object);
+            const center = box.getCenter(new THREE.Vector3());
+            const size = box.getSize(new THREE.Vector3());
+            
+            // Get maximum dimension
+            const maxDim = Math.max(size.x, size.y, size.z);
+            
+            // Avoid division by zero
+            if (maxDim === 0) {
+                console.warn('Model has zero size');
+                return;
+            }
+            
+            // Target size (model should fit in a 2-unit cube)
+            const targetSize = 2;
+            const scale = targetSize / maxDim;
+            
+            // Apply scale
+            object.scale.setScalar(scale);
+            
+            // Recalculate bounding box after scaling
+            const scaledBox = new THREE.Box3().setFromObject(object);
+            const scaledCenter = scaledBox.getCenter(new THREE.Vector3());
+            
+            // Center the model at origin
+            object.position.sub(scaledCenter);
+            
+            // Calculate optimal camera distance
+            const fov = camera.fov * (Math.PI / 180);
+            const scaledSize = scaledBox.getSize(new THREE.Vector3());
+            const maxScaledDim = Math.max(scaledSize.x, scaledSize.y, scaledSize.z);
+            const cameraDistance = (maxScaledDim / 2) / Math.tan(fov / 2) * 1.5;
+            
+            // Position camera – slightly above and in front for a natural view
+            camera.position.set(0, maxScaledDim * 0.3, Math.max(cameraDistance, 1));
+            camera.near = 0.001;
+            camera.far = cameraDistance * 100;
+            camera.updateProjectionMatrix();
+            
+            // Reset controls
+            controls.target.set(0, 0, 0);
+            controls.minDistance = 0;  // allow zooming inside
+            controls.maxDistance = cameraDistance * 20;
+            controls.update();
+
+            // Save camera state for reset
+            savedCamState = {
+                pos: camera.position.clone(),
+                target: controls.target.clone(),
+                minDist: controls.minDistance,
+                maxDist: controls.maxDistance
+            };
+        }
+
+        /**
+         * Send message to Flutter
+         */
+        function sendToFlutter(message) {
+            if (window.Flutter && window.Flutter.postMessage) {
+                window.Flutter.postMessage(message);
+            }
+            console.log('Flutter message:', message);
+        }
+
+        // ============================================================
+        // Load Model Function (exposed globally for Flutter)
+        // ============================================================
+        window.loadFromUrl = function(url) {
+            console.log('Loading model from:', url);
+            
+            // Remove existing model
+            if (currentModel) {
+                scene.remove(currentModel);
+                disposeObject(currentModel);
+                currentModel = null;
+            }
+
+            gltfLoader.load(
+                url,
+                // Success callback
+                (gltf) => {
+                    console.log('Model loaded successfully');
+                    
+                    const model = gltf.scene;
+                    
+                    // Ensure all materials are properly configured
+                    model.traverse((child) => {
+                        if (child.isMesh) {
+                            // Enable double-sided rendering for potentially inverted normals
+                            if (child.material) {
+                                child.material.side = THREE.DoubleSide;
+                                
+                                // Ensure proper color space for textures
+                                if (child.material.map) {
+                                    child.material.map.colorSpace = THREE.SRGBColorSpace;
+                                }
+                            }
+                            
+                            // Compute vertex normals if missing
+                            if (child.geometry && !child.geometry.attributes.normal) {
+                                child.geometry.computeVertexNormals();
+                            }
+                        }
+                    });
+                    
+                    // Auto-center and auto-scale
+                    fitModelToView(model);
+                    
+                    // Stored point-cloud assets use Y in image-space
+                    // (downward), so flip Y to get right-side-up in 3D.
+                    model.scale.y *= -1;
+                    
+                    // Add to scene
+                    currentModel = model;
+                    scene.add(model);
+                    
+                    // Notify Flutter
+                    sendToFlutter('loaded');
+                },
+                // Progress callback
+                (progress) => {
+                    if (progress.total > 0) {
+                        const percent = Math.round((progress.loaded / progress.total) * 100);
+                        sendToFlutter('progress:' + percent);
+                    } else if (progress.loaded > 0) {
+                        // If total is unknown, estimate based on loaded bytes
+                        const estimatedPercent = Math.min(Math.round(progress.loaded / 10000), 99);
+                        sendToFlutter('progress:' + estimatedPercent);
+                    }
+                },
+                // Error callback
+                (error) => {
+                    console.error('Error loading GLTF:', error);
+                    sendToFlutter('error:' + (error.message || 'Failed to load model'));
+                }
+            );
+        };
+
+        /**
+         * Reset camera to default view
+         */
+        window.resetCamera = function() {
+            if (savedCamState) {
+                camera.position.copy(savedCamState.pos);
+                controls.target.copy(savedCamState.target);
+                controls.minDistance = savedCamState.minDist;
+                controls.maxDistance = savedCamState.maxDist;
+                controls.update();
+            } else if (currentModel) {
+                fitModelToView(currentModel);
+            } else {
+                camera.position.set(0, 0, 3);
+                controls.target.set(0, 0, 0);
+                controls.update();
+            }
+        };
+
+        /**
+         * Set background color
+         */
+        window.setBackgroundColor = function(hexColor) {
+            scene.background = new THREE.Color(hexColor);
+        };
+
+        // ============================================================
+        // Animation Loop
+        // ============================================================
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        // ============================================================
+        // Event Handlers
+        // ============================================================
+        
+        // Handle window resize
+        function onResize() {
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+            
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            
+            renderer.setSize(width, height);
+        }
+        
+        window.addEventListener('resize', onResize);
+        
+        // Handle orientation change on mobile
+        window.addEventListener('orientationchange', () => {
+            setTimeout(onResize, 100);
+        });
+
+        // ============================================================
+        // Initialization Complete
+        // ============================================================
+        console.log('Three.js viewer initialized');
+        sendToFlutter('ready');
+
+        // ============================================================
+        // Programmatic Zoom Helper
+        // ============================================================
+        function zoomBy(factor) {
+            const dir = new THREE.Vector3().subVectors(camera.position, controls.target);
+            dir.multiplyScalar(factor);
+            camera.position.copy(controls.target).add(dir);
+            controls.update();
+        }
+
+        // ============================================================
+        // Look Inside: animate camera to center of model
+        // ============================================================
+        let insideMode = false;
+        function toggleLookInside() {
+            if (!currentModel) return;
+            insideMode = !insideMode;
+            const btn = document.getElementById('btn-inside');
+
+            if (insideMode) {
+                const box = new THREE.Box3().setFromObject(currentModel);
+                const center = box.getCenter(new THREE.Vector3());
+                const size = box.getSize(new THREE.Vector3());
+                const smallOffset = Math.max(size.x, size.y, size.z) * 0.01;
+
+                camera.position.set(center.x + smallOffset, center.y, center.z);
+                controls.target.copy(center);
+                camera.near = 0.0001;
+                camera.updateProjectionMatrix();
+                controls.update();
+                btn.style.background = 'rgba(80,160,255,0.9)';
+                btn.style.color = '#fff';
+            } else {
+                window.resetCamera();
+                btn.style.background = 'rgba(255,255,255,0.85)';
+                btn.style.color = '#333';
+            }
+        }
+
+        // ============================================================
+        // Button Wiring
+        // ============================================================
+        document.getElementById('btn-zoom-in').addEventListener('click',  () => zoomBy(0.75));
+        document.getElementById('btn-zoom-out').addEventListener('click', () => zoomBy(1.35));
+        document.getElementById('btn-inside').addEventListener('click',   () => toggleLookInside());
+        document.getElementById('btn-reset').addEventListener('click',    () => { insideMode = false; const b = document.getElementById('btn-inside'); b.style.background='rgba(255,255,255,0.85)'; b.style.color='#333'; window.resetCamera(); });
+
+        // Prevent buttons from triggering OrbitControls
+        document.getElementById('controls').addEventListener('pointerdown', e => e.stopPropagation());
+        document.getElementById('controls').addEventListener('touchstart',  e => e.stopPropagation(), {passive: false});
+
+        // ============================================================
+        // Gesture Hint
+        // ============================================================
+        const hint = document.getElementById('gesture-hint');
+        let hintShown = false;
+        function showHint() {
+            if (hintShown) return;
+            hintShown = true;
+            hint.classList.add('show');
+            setTimeout(() => hint.classList.remove('show'), 3500);
+        }
+        setTimeout(showHint, 1500);
+    </script>
+</body>
+</html>

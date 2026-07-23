@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#FFFFFF</color>
+    <color name="launch_splash_background">#F8FAFF</color>
+    <color name="scan_room_widget_background">#FCFCFC</color>
+    <color name="scan_room_widget_foreground">#21172E</color>
+    <color name="scan_room_widget_foreground_secondary">#80594F70</color>
+    <!-- Midpoint of the Ateno mark gradient (#667EEA -> #764BA2) — the single
+         brand accent used sparingly for the scan button tint and one text detail. -->
+    <color name="scan_room_widget_accent">#FF6E64C6</color>
+    <color name="scan_room_widget_camera_button_fill">#246E64C6</color>
+</resources>

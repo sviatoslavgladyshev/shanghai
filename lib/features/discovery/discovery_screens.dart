@@ -1,0 +1,2519 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart' show Icons;
+import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter/widgets.dart';
+import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show LightweightLiquidGlass;
+
+import '../../core/theme/theme.dart';
+import '../../data/discovery/business.dart';
+import '../../data/discovery/discovery_repository.dart';
+import '../../l10n/app_strings.dart';
+import 'amap_map_view.dart';
+
+const _cities = [
+  'Шанхай',
+  'Пекин',
+  'Гуанчжоу',
+  'Шэньчжэнь',
+  'Чэнду',
+  'Ханчжоу',
+  'Санья',
+  'Харбин',
+];
+const _categories = [
+  'Рестораны',
+  'Кафе',
+  'Отели',
+  'Достопримечательности',
+  'Аптеки',
+  'Клиники',
+  'Магазины',
+  'Транспорт',
+];
+const _guides = <_GuideArticle>[
+  _GuideArticle(
+    title: 'Как настроить Alipay',
+    icon: Icons.account_balance_wallet_rounded,
+    intro:
+        'Подготовьте приложение заранее, чтобы оплачивать покупки и транспорт сразу после приезда.',
+    sections: [
+      _GuideSection('Перед началом', [
+        'Установите официальное приложение Alipay и зарегистрируйтесь по номеру телефона.',
+        'Подготовьте паспорт и банковскую карту, которой разрешены зарубежные операции.',
+        'Имя вводите так же, как оно указано в паспорте и банковских данных.',
+      ]),
+      _GuideSection('Настройка', [
+        'Откройте раздел Account → Bank Cards и добавьте карту.',
+        'Пройдите проверку личности, если приложение её запросит.',
+        'Установите отдельный платёжный пароль и включите биометрию.',
+      ]),
+      _GuideSection('При оплате', [
+        'Для оплаты покажите продавцу свой QR-код или отсканируйте код магазина.',
+        'Сначала попробуйте небольшую сумму.',
+        'Комиссии и доступность зарубежных карт зависят от банка и типа операции.',
+      ]),
+    ],
+  ),
+  _GuideArticle(
+    title: 'Как пользоваться WeChat Pay',
+    icon: Icons.chat_bubble_rounded,
+    intro:
+        'WeChat используется для общения, сервисов и оплаты, но доступность функций зависит от аккаунта.',
+    sections: [
+      _GuideSection('Подготовка', [
+        'Установите официальный WeChat и завершите регистрацию аккаунта.',
+        'Откройте Me → Services → Wallet. Названия пунктов могут отличаться.',
+        'Добавьте поддерживаемую банковскую карту и подтвердите данные владельца.',
+      ]),
+      _GuideSection('Оплата', [
+        'В магазине откройте Money или Pay и покажите платёжный код.',
+        'Для QR-кода продавца используйте Scan.',
+        'Не подтверждайте перевод незнакомому человеку без проверки имени и суммы.',
+      ]),
+    ],
+  ),
+  _GuideArticle(
+    title: 'Как вызвать такси',
+    icon: Icons.local_taxi_rounded,
+    intro:
+        'Сохраните китайский адрес места назначения — водитель может не читать латиницу.',
+    sections: [
+      _GuideSection('До поездки', [
+        'Скопируйте китайский адрес отеля или места из карточки в приложении.',
+        'Заказывайте машину через встроенные транспортные сервисы Alipay или другое доступное приложение.',
+        'Проверьте номер автомобиля и последние цифры номера телефона, если их просит водитель.',
+      ]),
+      _GuideSection('Полезные фразы', [
+        '请带我去这个地址 — Пожалуйста, отвезите меня по этому адресу.',
+        '请在这里停车 — Пожалуйста, остановите здесь.',
+        '我不会说中文 — Я не говорю по-китайски.',
+      ]),
+    ],
+  ),
+  _GuideArticle(
+    title: 'Как заказать еду',
+    icon: Icons.delivery_dining_rounded,
+    intro:
+        'Для доставки обычно нужны точный китайский адрес, номер телефона и понятная точка передачи.',
+    sections: [
+      _GuideSection('Адрес доставки', [
+        'Попросите отель или арендодателя написать адрес на китайском.',
+        'Укажите корпус, этаж и номер комнаты отдельно.',
+        'Если курьер не может подняться, выберите передачу у стойки или входа.',
+      ]),
+      _GuideSection('Получение заказа', [
+        'Следите за сообщениями и звонками курьера.',
+        'Покажите номер заказа сотруднику отеля, если доставку оставили на стойке.',
+        'Проверьте аллергены и состав блюда до оплаты.',
+      ]),
+    ],
+  ),
+  _GuideArticle(
+    title: 'Как купить SIM-карту',
+    icon: Icons.sim_card_rounded,
+    intro:
+        'Покупайте SIM-карту в официальном салоне оператора и возьмите с собой паспорт.',
+    sections: [
+      _GuideSection('В салоне', [
+        'Попросите тариф с мобильным интернетом и уточните срок действия.',
+        'Проверьте, поддерживает ли ваш телефон нужные диапазоны и eSIM.',
+        'Попросите сотрудника активировать карту и проверить интернет на месте.',
+      ]),
+      _GuideSection('Фраза', [
+        '我想买一张可以上网的手机卡 — Я хочу купить SIM-карту с интернетом.',
+      ]),
+    ],
+  ),
+  _GuideArticle(
+    title: 'Как пользоваться метро',
+    icon: Icons.subway_rounded,
+    intro:
+        'Метро удобно для поездок по крупным городам; названия станций обычно продублированы на английском.',
+    sections: [
+      _GuideSection('Перед поездкой', [
+        'Сохраните китайское название станции назначения и номер линии.',
+        'Проверьте направление по конечной станции линии.',
+        'Не выбрасывайте разовый билет до выхода.',
+      ]),
+      _GuideSection('На пересадке', [
+        'Следуйте цвету и номеру нужной линии.',
+        'Закладывайте дополнительное время: переходы между линиями могут быть длинными.',
+      ]),
+    ],
+  ),
+  _GuideArticle(
+    title: 'Как зарегистрироваться в отеле',
+    icon: Icons.hotel_rounded,
+    intro:
+        'Перед бронированием уточните, принимает ли объект иностранных гостей.',
+    sections: [
+      _GuideSection('Что подготовить', [
+        'Паспорт каждого гостя и подтверждение бронирования.',
+        'Китайское название и адрес отеля.',
+        'Способ оплаты и депозит, если он предусмотрен условиями бронирования.',
+      ]),
+      _GuideSection('При заселении', [
+        'Проверьте даты, тип номера и включён ли завтрак.',
+        'Попросите визитку отеля с китайским адресом для возвращения на такси.',
+      ]),
+    ],
+  ),
+  _GuideArticle(
+    title: 'Как показать адрес водителю',
+    icon: Icons.pin_drop_rounded,
+    intro:
+        'Китайский адрес и название места крупным шрифтом обычно полезнее перевода или транслитерации.',
+    sections: [
+      _GuideSection('В приложении', [
+        'Откройте карточку места.',
+        'Нажмите «Показать адрес водителю».',
+        'Разверните экран к водителю или скопируйте адрес в его приложение.',
+      ]),
+      _GuideSection('Дополнительно', [
+        'Покажите ближайшую станцию метро или известный ориентир.',
+        'Сохраните адрес отеля офлайн до выхода.',
+      ]),
+    ],
+  ),
+  _GuideArticle(
+    title: 'Экстренные номера',
+    icon: Icons.emergency_rounded,
+    intro:
+        'В экстренной ситуации попросите сотрудника отеля или местного жителя помочь объяснить местоположение.',
+    sections: [
+      _GuideSection('Подготовьтесь заранее', [
+        'Сохраните контакты страховой компании и консульской службы.',
+        'Держите фотографию паспорта и страхового полиса в защищённом хранилище.',
+        'Сообщите близкому человеку адрес проживания и маршрут.',
+      ]),
+      _GuideSection('Что сообщить', [
+        'Китайский адрес, ближайший ориентир и номер телефона.',
+        'Тип происшествия и количество людей, которым нужна помощь.',
+      ]),
+    ],
+  ),
+  _GuideArticle(
+    title: 'Что делать без китайского языка',
+    icon: Icons.translate_rounded,
+    intro:
+        'Подготовленные адреса, скриншоты и короткие китайские фразы решают большинство бытовых ситуаций.',
+    sections: [
+      _GuideSection('Полезный набор', [
+        'Скачайте офлайн-перевод и языковые пакеты.',
+        'Храните китайские адреса отеля, работы и важных мест.',
+        'Делайте скриншоты билетов, бронирований и QR-кодов.',
+      ]),
+      _GuideSection('Общение', [
+        'Пишите короткими предложениями без сленга.',
+        'Показывайте текст собеседнику и просите ответить печатным текстом.',
+        'Перед оплатой визуально подтвердите сумму.',
+      ]),
+    ],
+  ),
+];
+
+class _GuideArticle {
+  final String title;
+  final IconData icon;
+  final String intro;
+  final List<_GuideSection> sections;
+  const _GuideArticle({
+    required this.title,
+    required this.icon,
+    required this.intro,
+    required this.sections,
+  });
+}
+
+class _GuideSection {
+  final String title;
+  final List<String> points;
+  const _GuideSection(this.title, this.points);
+}
+
+class _GuideGroup {
+  final String title;
+  final String description;
+  final IconData icon;
+  final List<String> articleTitles;
+
+  const _GuideGroup({
+    required this.title,
+    required this.description,
+    required this.icon,
+    required this.articleTitles,
+  });
+}
+
+const _guideGroups = [
+  _GuideGroup(
+    title: 'Деньги и оплата',
+    description: 'Alipay, WeChat Pay и безопасные платежи',
+    icon: Icons.account_balance_wallet_rounded,
+    articleTitles: ['Как настроить Alipay', 'Как пользоваться WeChat Pay'],
+  ),
+  _GuideGroup(
+    title: 'Транспорт',
+    description: 'Такси, метро и адрес для водителя',
+    icon: Icons.directions_transit_rounded,
+    articleTitles: [
+      'Как вызвать такси',
+      'Как пользоваться метро',
+      'Как показать адрес водителю',
+    ],
+  ),
+  _GuideGroup(
+    title: 'Связь и повседневная жизнь',
+    description: 'SIM-карта, еда, отель и общение',
+    icon: Icons.travel_explore_rounded,
+    articleTitles: [
+      'Как заказать еду',
+      'Как купить SIM-карту',
+      'Как зарегистрироваться в отеле',
+      'Что делать без китайского языка',
+    ],
+  ),
+  _GuideGroup(
+    title: 'Безопасность',
+    description: 'Что подготовить для экстренной ситуации',
+    icon: Icons.health_and_safety_rounded,
+    articleTitles: ['Экстренные номера'],
+  ),
+];
+
+const double _glassControlRadius = 28;
+const double _glassCardRadius = 30;
+
+IconData _categoryIcon(String category) => switch (category) {
+  'Рестораны' => Icons.restaurant_rounded,
+  'Кафе' => Icons.local_cafe_rounded,
+  'Отели' => Icons.hotel_rounded,
+  'Достопримечательности' => Icons.attractions_rounded,
+  'Аптеки' => Icons.local_pharmacy_rounded,
+  'Клиники' => Icons.medical_services_rounded,
+  'Магазины' => Icons.shopping_bag_rounded,
+  'Транспорт' => Icons.directions_transit_rounded,
+  _ => Icons.place_rounded,
+};
+
+IconData _tagIcon(String tag) {
+  final normalized = tag.toLowerCase();
+  if (normalized.contains('иностран')) return Icons.public_rounded;
+  if (normalized.contains('метро')) return Icons.subway_rounded;
+  if (normalized.contains('по-русски')) return Icons.translate_rounded;
+  if (normalized.contains('по-английски')) return Icons.language_rounded;
+  if (normalized.contains('паспорт')) return Icons.badge_rounded;
+  if (normalized.contains('бронь')) return Icons.event_available_rounded;
+  if (normalized.contains('доставк')) return Icons.delivery_dining_rounded;
+  if (normalized.contains('меню')) return Icons.menu_book_rounded;
+  if (normalized.contains('alipay') || normalized.contains('оплат')) {
+    return Icons.account_balance_wallet_rounded;
+  }
+  return Icons.check_circle_outline_rounded;
+}
+
+class DiscoveryHomeScreen extends StatefulWidget {
+  const DiscoveryHomeScreen({super.key});
+
+  @override
+  State<DiscoveryHomeScreen> createState() => _DiscoveryHomeScreenState();
+}
+
+class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
+  final LayerLink _cityMenuLink = LayerLink();
+  String _city = 'Шанхай';
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    final strings = AppStrings.of(context);
+    final results = DemoDiscoveryRepository.instance.businesses(
+      city: _city,
+      query: _query,
+    );
+    return ColoredBox(
+      color: theme.background,
+      child: SafeArea(
+        bottom: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 132),
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Сейчас в Китае', style: theme.text.caption),
+                      const SizedBox(height: 2),
+                      GestureDetector(
+                        onTap: () => _selectCity(context),
+                        child: Row(
+                          children: [
+                            Text(_city, style: theme.text.screenTitle),
+                            const SizedBox(width: 6),
+                            CompositedTransformTarget(
+                              link: _cityMenuLink,
+                              child: Icon(
+                                Icons.keyboard_arrow_down_rounded,
+                                color: theme.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                _CircleIcon(
+                  icon: Icons.near_me_rounded,
+                  label: 'Моё местоположение',
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            _GlassSearchField(
+              placeholder: strings.searchHint,
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 24),
+            _SectionTitle('Популярные категории'),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _categories
+                  .map(
+                    (item) => _GlassChip(
+                      label: item,
+                      icon: _categoryIcon(item),
+                      onTap: () => setState(() => _query = item),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 26),
+            _SectionTitle(
+              _query.isEmpty ? strings.nearby : 'Результаты поиска',
+            ),
+            const SizedBox(height: 12),
+            if (results.isEmpty)
+              _EmptyCard(
+                'Ничего не найдено',
+                'Попробуйте изменить запрос или выбрать другой город.',
+              )
+            else
+              ...results.map(
+                (business) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: BusinessCard(business: business),
+                ),
+              ),
+            const SizedBox(height: 16),
+            _SectionTitle(strings.usefulInChina),
+            const SizedBox(height: 12),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.push(
+                context,
+                _glassPageRoute(const UsefulChinaScreen()),
+              ),
+              child: _GlassSurface(
+                radius: _glassCardRadius,
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        _GlassSurface(
+                          radius: AppDimens.radiusFull,
+                          padding: const EdgeInsets.all(12),
+                          child: Icon(
+                            Icons.explore_rounded,
+                            color: theme.accent,
+                            size: 27,
+                          ),
+                        ),
+                        const SizedBox(width: 13),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Гид по жизни и поездкам',
+                                style: theme.text.title,
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '${_guides.length} практических инструкций',
+                                style: theme.text.caption,
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: theme.textSecondary,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: _guideGroups
+                          .map(
+                            (group) => _Tag(
+                              '${group.title} · ${group.articleTitles.length}',
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _selectCity(BuildContext context) async {
+    final selected = await Navigator.of(context).push<String>(
+      PageRouteBuilder<String>(
+        opaque: false,
+        barrierDismissible: true,
+        transitionDuration: AppMotion.medium,
+        reverseTransitionDuration: AppMotion.fast,
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            _CityGlassPopup(
+              currentCity: _city,
+              anchorLink: _cityMenuLink,
+              animation: CurvedAnimation(
+                parent: animation,
+                curve: AppMotion.emphasize,
+                reverseCurve: AppMotion.exit,
+              ),
+            ),
+      ),
+    );
+    if (selected != null) setState(() => _city = selected);
+  }
+}
+
+class BusinessCard extends StatelessWidget {
+  final Business business;
+  const BusinessCard({super.key, required this.business});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => Navigator.push(
+        context,
+        _glassPageRoute(BusinessDetailScreen(business: business)),
+      ),
+      child: _GlassSurface(
+        radius: _glassCardRadius,
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 92,
+              height: 112,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(22),
+                gradient: LinearGradient(
+                  colors: [
+                    theme.accent.withValues(alpha: .85),
+                    theme.accentAlt.withValues(alpha: .72),
+                  ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: const Icon(
+                Icons.place_rounded,
+                color: Color(0xFFFFFFFF),
+                size: 34,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    business.name.ru,
+                    style: theme.text.sectionTitle,
+                    maxLines: 2,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    business.name.zhHans,
+                    style: theme.text.caption.copyWith(
+                      color: theme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  Text(
+                    '★ ${business.rating} (${business.reviewCount})  ·  ${business.priceRange}',
+                    style: theme.text.caption,
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    '${business.district} · ${business.distanceKm} км · ${business.metro.split('·').first}',
+                    style: theme.text.caption,
+                    maxLines: 1,
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 5,
+                    runSpacing: 5,
+                    children: business.tags
+                        .take(2)
+                        .map((tag) => _Tag(tag))
+                        .toList(),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class BusinessDetailScreen extends StatelessWidget {
+  final Business business;
+  const BusinessDetailScreen({super.key, required this.business});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    final strings = AppStrings.of(context);
+    final repository = DemoDiscoveryRepository.instance;
+    return ColoredBox(
+      color: theme.background,
+      child: Stack(
+        children: [
+          SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                _GlassHeader(
+                  title: business.category,
+                  onBack: () => Navigator.pop(context),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+                    children: [
+                      Container(
+                        height: 210,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            AppDimens.radiusXL,
+                          ),
+                          gradient: LinearGradient(
+                            colors: [theme.accent, theme.accentAlt],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.location_city_rounded,
+                          size: 72,
+                          color: Color(0xFFFFFFFF),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(business.name.ru, style: theme.text.screenTitle),
+                      const SizedBox(height: 5),
+                      Text(business.name.zhHans, style: theme.text.title),
+                      Text(business.name.en, style: theme.text.caption),
+                      const SizedBox(height: 12),
+                      Text(
+                        '★ ${business.rating} · ${business.reviewCount} отзывов · ${business.openNow ? 'Открыто' : 'Закрыто'}',
+                        style: theme.text.label.copyWith(
+                          color: business.openNow
+                              ? theme.success
+                              : theme.destructive,
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(business.description.ru, style: theme.text.body),
+                      const SizedBox(height: 22),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _openBusinessMap(context, business),
+                        child: _InfoPanel(
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Адрес на китайском',
+                                    style: theme.text.caption,
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.map_rounded,
+                                  color: theme.accent,
+                                  size: 20,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              business.chineseAddress,
+                              style: theme.text.title,
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              business.translatedAddress,
+                              style: theme.text.body,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'Метро: ${business.metro}',
+                              style: theme.text.caption,
+                            ),
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _GlassButton(
+                                    label: 'Копировать',
+                                    icon: Icons.copy_rounded,
+                                    onTap: () {
+                                      Clipboard.setData(
+                                        ClipboardData(
+                                          text: business.chineseAddress,
+                                        ),
+                                      );
+                                      _message(
+                                        context,
+                                        'Китайский адрес скопирован',
+                                      );
+                                    },
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _GlassButton(
+                                    label: strings.showDriver,
+                                    onTap: () => _showDriver(context, business),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 9),
+                            Text(
+                              'Нажмите на адрес, чтобы открыть карту',
+                              style: theme.text.caption.copyWith(
+                                color: theme.accent,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 22),
+                      _SectionTitle(strings.foreignerInfo),
+                      const SizedBox(height: 12),
+                      _InfoPanel(
+                        children: [
+                          _Requirement(
+                            'Принимают иностранцев',
+                            business.requirements.foreignersAccepted,
+                          ),
+                          _Requirement(
+                            'Нужен паспорт',
+                            business.requirements.passportRequired,
+                          ),
+                          _Requirement(
+                            'Нужен китайский номер',
+                            business.requirements.chinesePhoneRequired,
+                          ),
+                          _Requirement(
+                            'Нужен китайский ID',
+                            business.requirements.chineseIdRequired,
+                          ),
+                          _Requirement(
+                            'Говорят по-русски',
+                            business.russianSpeaking,
+                          ),
+                          _Requirement(
+                            'Говорят по-английски',
+                            business.englishSpeaking,
+                          ),
+                          _Requirement(
+                            'Нужна предварительная бронь',
+                            business.requirements.reservationRequired,
+                          ),
+                          const SizedBox(height: 8),
+                          Text('Способы оплаты', style: theme.text.label),
+                          const SizedBox(height: 10),
+                          _PaymentMethods(methods: business.paymentMethods),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: ValueListenableBuilder<Set<String>>(
+                  valueListenable: repository.savedIds,
+                  builder: (context, saved, child) => Row(
+                    children: [
+                      Expanded(
+                        child: _GlassButton(
+                          label: strings.route,
+                          icon: Icons.directions_rounded,
+                          onTap: () => _openBusinessMap(context, business),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _GlassIconButton(
+                        label: strings.save,
+                        icon: saved.contains(business.id)
+                            ? Icons.bookmark_rounded
+                            : Icons.bookmark_border_rounded,
+                        onTap: () => repository.toggleSaved(business.id),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DiscoveryPlacesScreen extends StatefulWidget {
+  const DiscoveryPlacesScreen({super.key});
+
+  @override
+  State<DiscoveryPlacesScreen> createState() => _DiscoveryPlacesScreenState();
+}
+
+class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
+  String _query = '';
+  String? _category;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    final matches = DemoDiscoveryRepository.instance.businesses(query: _query);
+    final businesses = _category == null
+        ? matches
+        : matches.where((item) => item.category == _category).toList();
+
+    return SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),
+        children: [
+          Text('Места', style: theme.text.screenTitle),
+          const SizedBox(height: 6),
+          Text(
+            'Найдите заведение, услугу или место в Китае',
+            style: theme.text.caption,
+          ),
+          const SizedBox(height: 18),
+          _GlassSearchField(
+            placeholder: 'Название, категория, район или метро',
+            onChanged: (value) => setState(() => _query = value),
+          ),
+          const SizedBox(height: 16),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: <String?>[null, ..._categories].map((category) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 7),
+                  child: _GlassChip(
+                    label: category ?? 'Все',
+                    icon: category == null
+                        ? Icons.apps_rounded
+                        : _categoryIcon(category),
+                    selected: _category == category,
+                    onTap: () => setState(() => _category = category),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 22),
+          _SectionTitle('Найдено: ${businesses.length}'),
+          const SizedBox(height: 12),
+          if (businesses.isEmpty)
+            _EmptyCard(
+              'Ничего не найдено',
+              'Измените запрос или выберите другую категорию.',
+            )
+          else
+            ...businesses.map(
+              (business) => Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: BusinessCard(business: business),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class BusinessMapScreen extends StatefulWidget {
+  final Business business;
+
+  const BusinessMapScreen({super.key, required this.business});
+
+  @override
+  State<BusinessMapScreen> createState() => _BusinessMapScreenState();
+}
+
+class _BusinessMapScreenState extends State<BusinessMapScreen> {
+  final AmapMapController _mapController = AmapMapController();
+  bool _buildingRoute = false;
+  bool _locationReady = false;
+  bool _locationFailed = false;
+  bool _selectingManualOrigin = false;
+  bool _manualOrigin = false;
+  _MapRouteMode _routeMode = _MapRouteMode.transit;
+
+  Business get business => widget.business;
+
+  void _handleMapStatus(String status) {
+    if (!mounted) return;
+    setState(() => _buildingRoute = status == 'loading');
+    switch (status) {
+      case 'location_ready':
+        setState(() {
+          _locationReady = true;
+          _locationFailed = false;
+        });
+      case 'manual_origin_ready':
+        setState(() {
+          _locationReady = true;
+          _locationFailed = false;
+          _selectingManualOrigin = false;
+          _manualOrigin = true;
+        });
+      case 'select_manual_origin':
+        setState(() => _selectingManualOrigin = true);
+      case 'manual_origin_cancelled':
+        setState(() => _selectingManualOrigin = false);
+      case 'route_ready':
+      case 'location_error':
+        setState(() => _locationFailed = true);
+      case 'location_required':
+      case 'route_error':
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    if (AmapConfiguration.isConfigured) {
+      return AmapMapView(
+        businesses: [business],
+        onBusinessSelected: (_) {},
+        controller: _mapController,
+        onStatusChanged: _handleMapStatus,
+        onBack: () => Navigator.pop(context),
+      );
+    }
+    return ColoredBox(
+      color: theme.background,
+      child: Stack(
+        children: [
+          if (AmapConfiguration.isConfigured)
+            Positioned.fill(
+              child: AmapMapView(
+                businesses: [business],
+                onBusinessSelected: (_) {},
+                controller: _mapController,
+                onStatusChanged: _handleMapStatus,
+              ),
+            )
+          else
+            SafeArea(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: _InfoPanel(
+                    children: [
+                      Icon(Icons.key_rounded, color: theme.accent, size: 32),
+                      const SizedBox(height: 12),
+                      Text('Добавьте ключ AMap', style: theme.text.title),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Заполните .env.json и перезапустите приложение с '
+                        '--dart-define-from-file=.env.json',
+                        style: theme.text.body,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          SafeArea(
+            bottom: false,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: _MapTopBar(
+                  title: business.name.ru,
+                  onBack: () => Navigator.pop(context),
+                ),
+              ),
+            ),
+          ),
+          if (AmapConfiguration.isConfigured)
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: _selectingManualOrigin
+                      ? _ManualOriginPrompt(
+                          onCancel: _mapController.cancelManualOrigin,
+                        )
+                      : _MapPlaceCard(
+                          business: business,
+                          routeMode: _routeMode,
+                          onRouteModeChanged: (mode) =>
+                              setState(() => _routeMode = mode),
+                          routeLabel: _buildingRoute
+                              ? 'Строим маршрут…'
+                              : !_locationReady
+                              ? 'Ждём геопозицию'
+                              : 'Построить маршрут',
+                          routeEnabled: _locationReady && !_buildingRoute,
+                          locationFailed: _locationFailed && !_locationReady,
+                          manualOrigin: _manualOrigin,
+                          onManualOrigin: _mapController.enableManualOrigin,
+                          onRoute: () {
+                            setState(() => _buildingRoute = true);
+                            _mapController.buildRoute(_routeMode.apiValue);
+                          },
+                        ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+enum _MapRouteMode {
+  transit('Транспорт', Icons.directions_transit_rounded, 'transit'),
+  walking('Пешком', Icons.directions_walk_rounded, 'walking'),
+  taxi('Такси', Icons.local_taxi_rounded, 'taxi');
+
+  final String label;
+  final IconData icon;
+  final String apiValue;
+
+  const _MapRouteMode(this.label, this.icon, this.apiValue);
+}
+
+class _MapTopBar extends StatelessWidget {
+  final String title;
+  final VoidCallback onBack;
+
+  const _MapTopBar({required this.title, required this.onBack});
+
+  @override
+  Widget build(BuildContext context) {
+    return _MapGlassPanel(
+      radius: 28,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 7, 16, 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onBack,
+              child: const SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(Icons.arrow_back_rounded, size: 25),
+              ),
+            ),
+            const SizedBox(width: 4),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 250),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Карта',
+                    style: context.appTheme.text.caption.copyWith(
+                      color: const Color(0xFF087F76),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.appTheme.text.title.copyWith(
+                      color: const Color(0xFF101717),
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MapPlaceCard extends StatelessWidget {
+  final Business business;
+  final _MapRouteMode routeMode;
+  final ValueChanged<_MapRouteMode> onRouteModeChanged;
+  final String routeLabel;
+  final bool routeEnabled;
+  final bool locationFailed;
+  final bool manualOrigin;
+  final VoidCallback onManualOrigin;
+  final VoidCallback onRoute;
+
+  const _MapPlaceCard({
+    required this.business,
+    required this.routeMode,
+    required this.onRouteModeChanged,
+    required this.routeLabel,
+    required this.routeEnabled,
+    required this.locationFailed,
+    required this.manualOrigin,
+    required this.onManualOrigin,
+    required this.onRoute,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return _MapGlassPanel(
+      radius: 30,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF147F77),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.place_rounded,
+                    color: Color(0xFFFFFFFF),
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        business.name.ru,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.text.title.copyWith(
+                          color: const Color(0xFF101717),
+                        ),
+                      ),
+                      Text(
+                        business.chineseAddress,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.text.caption.copyWith(
+                          color: const Color(0xFF526666),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onManualOrigin,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  color: locationFailed
+                      ? const Color(0xFFFFF2DB)
+                      : const Color(0xBFFFFFFF),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: locationFailed
+                        ? const Color(0xFFE7B65B)
+                        : const Color(0xFFFFFFFF),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      manualOrigin
+                          ? Icons.location_on_rounded
+                          : locationFailed
+                          ? Icons.location_off_rounded
+                          : Icons.my_location_rounded,
+                      color: locationFailed
+                          ? const Color(0xFF9A6515)
+                          : const Color(0xFF147F77),
+                      size: 19,
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Откуда',
+                            style: theme.text.caption.copyWith(
+                              fontSize: 10,
+                              color: const Color(0xFF647573),
+                            ),
+                          ),
+                          Text(
+                            manualOrigin
+                                ? 'Точка выбрана на карте'
+                                : locationFailed
+                                ? 'Геопозиция недоступна'
+                                : 'Моя геопозиция',
+                            style: theme.text.label.copyWith(
+                              color: const Color(0xFF172321),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      'Изменить',
+                      style: theme.text.caption.copyWith(
+                        color: const Color(0xFF147F77),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: _MapRouteMode.values.map((mode) {
+                final selected = routeMode == mode;
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: mode == _MapRouteMode.taxi ? 0 : 6,
+                    ),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onRouteModeChanged(mode),
+                      child: AnimatedContainer(
+                        duration: AppMotion.fast,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? const Color(0xFF147F77)
+                              : const Color(0xFFE8F3F1),
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              mode.icon,
+                              size: 18,
+                              color: selected
+                                  ? const Color(0xFFFFFFFF)
+                                  : const Color(0xFF253D3A),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              mode.label,
+                              maxLines: 1,
+                              style: theme.text.caption.copyWith(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: selected
+                                    ? const Color(0xFFFFFFFF)
+                                    : const Color(0xFF253D3A),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 10),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: routeEnabled ? onRoute : null,
+              child: AnimatedOpacity(
+                duration: AppMotion.fast,
+                opacity: routeEnabled ? 1 : .55,
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8F3F1),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: const Color(0xFFFFFFFF)),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.directions_rounded,
+                        color: Color(0xFF101717),
+                        size: 19,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        routeLabel,
+                        style: theme.text.button.copyWith(
+                          color: const Color(0xFF101717),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ManualOriginPrompt extends StatelessWidget {
+  final VoidCallback onCancel;
+
+  const _ManualOriginPrompt({required this.onCancel});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return _MapGlassPanel(
+      radius: 26,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: const BoxDecoration(
+                color: Color(0xFF147F77),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.add_location_alt_rounded,
+                color: Color(0xFFFFFFFF),
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Выберите точку старта',
+                    style: theme.text.title.copyWith(
+                      color: const Color(0xFF101717),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Нажмите на нужное место на карте',
+                    style: theme.text.caption.copyWith(
+                      color: const Color(0xFF526666),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onCancel,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(
+                  Icons.close_rounded,
+                  color: theme.textSecondary,
+                  size: 22,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MapGlassPanel extends StatelessWidget {
+  final Widget child;
+  final double radius;
+
+  const _MapGlassPanel({required this.child, required this.radius});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x2B102C2A),
+            blurRadius: 24,
+            offset: Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xE8FFFFFF), Color(0xC9EDF9F7)],
+              ),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(color: const Color(0xEFFFFFFF), width: 1.2),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SavedPlacesScreen extends StatelessWidget {
+  const SavedPlacesScreen({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final repo = DemoDiscoveryRepository.instance;
+    final theme = context.appTheme;
+    return SafeArea(
+      child: ValueListenableBuilder<Set<String>>(
+        valueListenable: repo.savedIds,
+        builder: (context, ids, child) {
+          final items = repo
+              .businesses()
+              .where((item) => ids.contains(item.id))
+              .toList();
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),
+            children: [
+              Text('Сохранённое', style: theme.text.screenTitle),
+              const SizedBox(height: 6),
+              Text('Ваши места и будущие коллекции', style: theme.text.caption),
+              const SizedBox(height: 20),
+              if (items.isEmpty)
+                _EmptyCard(
+                  'Пока ничего нет',
+                  'Сохраняйте места, чтобы быстро найти их во время поездки.',
+                ),
+              ...items.map(
+                (item) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: BusinessCard(business: item),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class TripsScreen extends StatelessWidget {
+  const TripsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final repository = DemoDiscoveryRepository.instance;
+    final theme = context.appTheme;
+
+    return SafeArea(
+      child: ValueListenableBuilder<Set<String>>(
+        valueListenable: repository.savedIds,
+        builder: (context, savedIds, child) {
+          final savedBusinesses = repository
+              .businesses()
+              .where((business) => savedIds.contains(business.id))
+              .toList();
+
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),
+            children: [
+              Text('Поездки', style: theme.text.screenTitle),
+              const SizedBox(height: 6),
+              Text(
+                'Планы, маршруты и сохранённые места',
+                style: theme.text.caption,
+              ),
+              const SizedBox(height: 20),
+              _InfoPanel(
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.luggage_rounded,
+                        color: theme.accent,
+                        size: 28,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Спланировать поездку',
+                              style: theme.text.sectionTitle,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Добавьте город, даты, отель и места по дням.',
+                              style: theme.text.caption,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: _GlassButton(
+                      label: 'Создать поездку',
+                      onTap: () => _message(
+                        context,
+                        'Создание поездки будет подключено к общему backend.',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 28),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('Сохранённые места', style: theme.text.title),
+                  ),
+                  Text('${savedBusinesses.length}', style: theme.text.caption),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (savedBusinesses.isEmpty)
+                const _EmptyCard(
+                  'Пока ничего нет',
+                  'Сохраняйте места из каталога — они появятся здесь и их можно будет добавить в поездку.',
+                )
+              else
+                ...savedBusinesses.map(
+                  (business) => Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: BusinessCard(business: business),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class DiscoveryProfileScreen extends StatelessWidget {
+  const DiscoveryProfileScreen({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    const items = [
+      'Текущий город',
+      'Предпочитаемый язык',
+      'Мои отзывы',
+      'Недавно просмотренные',
+      'Уведомления',
+      'Конфиденциальность',
+      'Поддержка',
+      'Предложить место',
+    ];
+    return SafeArea(
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),
+        children: [
+          Text('Профиль', style: theme.text.screenTitle),
+          const SizedBox(height: 8),
+          Text(
+            'Гостевой режим · можно просматривать без регистрации',
+            style: theme.text.caption,
+          ),
+          const SizedBox(height: 22),
+          ...items.map(
+            (item) => _GlassListRow(
+              label: item,
+              onTap: () => _message(
+                context,
+                'Раздел «$item» будет подключён к профилю Firebase.',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class UsefulChinaScreen extends StatelessWidget {
+  const UsefulChinaScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return ColoredBox(
+      color: theme.background,
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _GlassHeader(
+              title: 'Полезно в Китае',
+              onBack: () => Navigator.pop(context),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+                children: [
+                  _GlassSurface(
+                    radius: _glassCardRadius,
+                    padding: const EdgeInsets.all(20),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.auto_stories_rounded,
+                          color: theme.accent,
+                          size: 34,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Практический гид',
+                                style: theme.text.sectionTitle,
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Короткие инструкции для оплаты, транспорта, '
+                                'связи, быта и сложных ситуаций.',
+                                style: theme.text.body,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  ..._guideGroups.map((group) {
+                    final articles = _guides
+                        .where(
+                          (article) =>
+                              group.articleTitles.contains(article.title),
+                        )
+                        .toList();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(group.icon, color: theme.accent, size: 22),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                child: Text(
+                                  group.title,
+                                  style: theme.text.title,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(group.description, style: theme.text.caption),
+                          const SizedBox(height: 10),
+                          ...articles.map(
+                            (article) => _GlassListRow(
+                              icon: article.icon,
+                              label: article.title,
+                              onTap: () => Navigator.push(
+                                context,
+                                _glassPageRoute(
+                                  _GuideArticleScreen(article: article),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GuideArticleScreen extends StatelessWidget {
+  final _GuideArticle article;
+  const _GuideArticleScreen({required this.article});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return ColoredBox(
+      color: theme.background,
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _GlassHeader(
+              title: 'Полезно в Китае',
+              onBack: () => Navigator.pop(context),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 40),
+                children: [
+                  _GlassSurface(
+                    radius: _glassCardRadius,
+                    padding: const EdgeInsets.all(22),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _GlassSurface(
+                          radius: AppDimens.radiusFull,
+                          padding: const EdgeInsets.all(14),
+                          child: Icon(
+                            article.icon,
+                            size: 30,
+                            color: theme.accent,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        Text(article.title, style: theme.text.screenTitle),
+                        const SizedBox(height: 10),
+                        Text(article.intro, style: theme.text.body),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  ...article.sections.map(
+                    (section) => Padding(
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: _GlassSurface(
+                        radius: _glassCardRadius,
+                        padding: const EdgeInsets.all(18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(section.title, style: theme.text.title),
+                            const SizedBox(height: 12),
+                            ...section.points.indexed.map(
+                              (entry) => Padding(
+                                padding: const EdgeInsets.only(bottom: 11),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      width: 25,
+                                      height: 25,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: theme.accent.withValues(
+                                          alpha: theme.isDark ? .16 : .1,
+                                        ),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: Text(
+                                        '${entry.$1 + 1}',
+                                        style: theme.text.caption.copyWith(
+                                          color: theme.accent,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        entry.$2,
+                                        style: theme.text.body,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  _GlassSurface(
+                    radius: _glassControlRadius,
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.info_outline_rounded,
+                          color: theme.textSecondary,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Интерфейсы сервисов и требования могут меняться. Проверяйте условия непосредственно в официальном приложении или у поставщика услуги.',
+                            style: theme.text.caption,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  final String text;
+  const _SectionTitle(this.text);
+  @override
+  Widget build(BuildContext context) =>
+      Text(text, style: context.appTheme.text.title);
+}
+
+class _Tag extends StatelessWidget {
+  final String text;
+  const _Tag(this.text);
+  @override
+  Widget build(BuildContext context) => _GlassSurface(
+    radius: AppDimens.radiusFull,
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(_tagIcon(text), size: 13, color: context.appTheme.textSecondary),
+        const SizedBox(width: 5),
+        Text(text, style: context.appTheme.text.caption.copyWith(fontSize: 10)),
+      ],
+    ),
+  );
+}
+
+class _InfoPanel extends StatelessWidget {
+  final List<Widget> children;
+  const _InfoPanel({required this.children});
+  @override
+  Widget build(BuildContext context) => _GlassSurface(
+    width: double.infinity,
+    padding: const EdgeInsets.all(16),
+    radius: _glassCardRadius,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: children,
+    ),
+  );
+}
+
+class _Requirement extends StatelessWidget {
+  final String label;
+  final bool value;
+  const _Requirement(this.label, this.value);
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(
+      children: [
+        Icon(
+          value ? Icons.check_circle_rounded : Icons.cancel_rounded,
+          size: 19,
+          color: value ? context.appTheme.success : context.appTheme.textMuted,
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: Text(label)),
+        Text(value ? 'Да' : 'Нет', style: context.appTheme.text.label),
+      ],
+    ),
+  );
+}
+
+class _PaymentMethods extends StatelessWidget {
+  final List<String> methods;
+  const _PaymentMethods({required this.methods});
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: methods
+        .map(
+          (method) => _GlassSurface(
+            radius: AppDimens.radiusFull,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _PaymentIcon(method: method),
+                const SizedBox(width: 7),
+                Text(method, style: context.appTheme.text.caption),
+              ],
+            ),
+          ),
+        )
+        .toList(),
+  );
+}
+
+class _PaymentIcon extends StatelessWidget {
+  final String method;
+  const _PaymentIcon({required this.method});
+
+  @override
+  Widget build(BuildContext context) {
+    final normalized = method.toLowerCase();
+    if (normalized.contains('alipay')) {
+      return SvgPicture.asset(
+        'assets/icon/alipay.svg',
+        width: 21,
+        height: 21,
+        colorFilter: const ColorFilter.mode(Color(0xFF1677FF), BlendMode.srcIn),
+        semanticsLabel: 'Alipay',
+      );
+    }
+    if (normalized.contains('wechat')) {
+      return SvgPicture.asset(
+        'assets/icon/wechat.svg',
+        width: 21,
+        height: 21,
+        semanticsLabel: 'WeChat Pay',
+      );
+    }
+    if (normalized.contains('налич') || normalized.contains('cash')) {
+      return Icon(
+        Icons.payments_outlined,
+        size: 21,
+        color: context.appTheme.success,
+      );
+    }
+    return Icon(
+      Icons.credit_card_rounded,
+      size: 21,
+      color: context.appTheme.textSecondary,
+    );
+  }
+}
+
+class _EmptyCard extends StatelessWidget {
+  final String title;
+  final String description;
+  const _EmptyCard(this.title, this.description);
+  @override
+  Widget build(BuildContext context) => _InfoPanel(
+    children: [
+      Text(title, style: context.appTheme.text.sectionTitle),
+      const SizedBox(height: 6),
+      Text(description, style: context.appTheme.text.caption),
+    ],
+  );
+}
+
+class _CircleIcon extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  const _CircleIcon({required this.icon, required this.label});
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: label,
+    button: true,
+    child: SizedBox(
+      width: 44,
+      height: 44,
+      child: _GlassSurface(
+        radius: AppDimens.radiusFull,
+        child: Center(child: Icon(icon, size: 20)),
+      ),
+    ),
+  );
+}
+
+void _message(BuildContext context, String message) {
+  final overlay = Overlay.of(context);
+  late final OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (context) => Positioned(
+      left: 20,
+      right: 20,
+      bottom: 122,
+      child: _GlassNotice(message: message),
+    ),
+  );
+  overlay.insert(entry);
+  Future<void>.delayed(const Duration(seconds: 2), entry.remove);
+}
+
+void _showDriver(BuildContext context, Business business) {
+  Navigator.push<void>(
+    context,
+    _glassPageRoute(
+      _DriverAddressScreen(business: business),
+      fullscreenDialog: true,
+    ),
+  );
+}
+
+void _openBusinessMap(BuildContext context, Business business) {
+  Navigator.push<void>(
+    context,
+    _glassPageRoute(BusinessMapScreen(business: business)),
+  );
+}
+
+PageRouteBuilder<T> _glassPageRoute<T>(
+  Widget page, {
+  bool fullscreenDialog = false,
+}) {
+  return PageRouteBuilder<T>(
+    fullscreenDialog: fullscreenDialog,
+    transitionDuration: const Duration(milliseconds: 380),
+    reverseTransitionDuration: const Duration(milliseconds: 280),
+    pageBuilder: (context, animation, secondaryAnimation) => page,
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: AppMotion.standard,
+      );
+      final fade = Tween<double>(begin: 0, end: 1).animate(
+        CurvedAnimation(
+          parent: animation,
+          curve: const Interval(0, .78, curve: Curves.easeOut),
+        ),
+      );
+      return FadeTransition(
+        opacity: fade,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: .985, end: 1).animate(curved),
+          alignment: Alignment.center,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.025, 0.012),
+              end: Offset.zero,
+            ).animate(curved),
+            child: RepaintBoundary(child: child),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _GlassSearchField extends StatefulWidget {
+  final String placeholder;
+  final ValueChanged<String> onChanged;
+  const _GlassSearchField({required this.placeholder, required this.onChanged});
+
+  @override
+  State<_GlassSearchField> createState() => _GlassSearchFieldState();
+}
+
+class _GlassSearchFieldState extends State<_GlassSearchField> {
+  final _controller = TextEditingController();
+  final _focusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return _GlassSurface(
+      radius: _glassControlRadius,
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      child: Row(
+        children: [
+          Icon(Icons.search_rounded, color: theme.textSecondary, size: 23),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                if (_controller.text.isEmpty)
+                  IgnorePointer(
+                    child: Text(
+                      widget.placeholder,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.text.body.copyWith(color: theme.textMuted),
+                    ),
+                  ),
+                EditableText(
+                  controller: _controller,
+                  focusNode: _focusNode,
+                  style: theme.text.body,
+                  cursorColor: theme.accent,
+                  backgroundCursorColor: theme.textMuted,
+                  onChanged: (value) {
+                    setState(() {});
+                    widget.onChanged(value);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GlassSurface extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+  final double? width;
+  const _GlassSurface({
+    required this.child,
+    this.padding = EdgeInsets.zero,
+    this.radius = _glassControlRadius,
+    this.width,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return Container(
+      width: width,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: [
+          BoxShadow(
+            color: theme.shadow.withValues(alpha: theme.isDark ? .3 : .1),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: LightweightLiquidGlass(
+        settings: LiquidGlassSettings(
+          thickness: 14,
+          blur: 18,
+          glassColor: theme.card.withValues(alpha: theme.isDark ? .48 : .7),
+          saturation: 1.08,
+          lightIntensity: theme.isDark ? .96 : 1.32,
+          ambientStrength: theme.isDark ? .46 : .27,
+        ),
+        shape: LiquidRoundedSuperellipse(borderRadius: radius),
+        child: Container(
+          padding: padding,
+          decoration: BoxDecoration(
+            color: theme.glassCard,
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(color: theme.glassControlBorder),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassButton extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final VoidCallback onTap;
+  const _GlassButton({required this.label, required this.onTap, this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    final foreground = theme.textPrimary;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: _GlassSurface(
+        radius: _glassControlRadius,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 18, color: foreground),
+              const SizedBox(width: 7),
+            ],
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                style: theme.text.button.copyWith(color: foreground),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassIconButton extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  const _GlassIconButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: label,
+    child: GestureDetector(
+      onTap: onTap,
+      child: _GlassSurface(
+        radius: AppDimens.radiusFull,
+        padding: const EdgeInsets.all(14),
+        child: Icon(icon, color: context.appTheme.textPrimary, size: 22),
+      ),
+    ),
+  );
+}
+
+class _GlassChip extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool selected;
+  const _GlassChip({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.selected = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return GestureDetector(
+      onTap: onTap,
+      child: _GlassSurface(
+        radius: AppDimens.radiusFull,
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: selected ? theme.accent : theme.textSecondary,
+            ),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: theme.text.label.copyWith(
+                color: selected ? theme.accent : theme.textPrimary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassListRow extends StatelessWidget {
+  final String label;
+  final IconData? icon;
+  final VoidCallback onTap;
+  const _GlassListRow({required this.label, required this.onTap, this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return GestureDetector(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: _GlassSurface(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              if (icon != null) ...[
+                Icon(icon, color: theme.accent, size: 21),
+                const SizedBox(width: 12),
+              ],
+              Expanded(child: Text(label, style: theme.text.label)),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: theme.textSecondary,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassHeader extends StatelessWidget {
+  final String title;
+  final VoidCallback onBack;
+  const _GlassHeader({required this.title, required this.onBack});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 8, 16, 10),
+    child: Row(
+      children: [
+        _GlassIconButton(
+          label: 'Назад',
+          icon: Icons.arrow_back_rounded,
+          onTap: onBack,
+        ),
+        const SizedBox(width: 12),
+        Expanded(child: Text(title, style: context.appTheme.text.sectionTitle)),
+      ],
+    ),
+  );
+}
+
+class _GlassNotice extends StatelessWidget {
+  final String message;
+  const _GlassNotice({required this.message});
+
+  @override
+  Widget build(BuildContext context) => _GlassSurface(
+    radius: AppDimens.radiusFull,
+    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+    child: Text(
+      message,
+      textAlign: TextAlign.center,
+      style: context.appTheme.text.label,
+    ),
+  );
+}
+
+class _CityGlassPopup extends StatelessWidget {
+  final String currentCity;
+  final LayerLink anchorLink;
+  final Animation<double> animation;
+  const _CityGlassPopup({
+    required this.currentCity,
+    required this.anchorLink,
+    required this.animation,
+  });
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    children: [
+      Positioned.fill(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => Navigator.pop(context),
+        ),
+      ),
+      CompositedTransformFollower(
+        link: anchorLink,
+        showWhenUnlinked: false,
+        targetAnchor: Alignment.bottomCenter,
+        followerAnchor: Alignment.topLeft,
+        offset: const Offset(-36, 8),
+        child: FadeTransition(
+          opacity: animation,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: .12, end: 1).animate(animation),
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 230,
+              child: _GlassSurface(
+                radius: _glassCardRadius,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: _cities
+                      .map(
+                        (city) => GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => Navigator.pop(context, city),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    city,
+                                    style: context.appTheme.text.label,
+                                  ),
+                                ),
+                                if (city == currentCity)
+                                  Icon(
+                                    Icons.check_rounded,
+                                    color: context.appTheme.accent,
+                                    size: 19,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class _DriverAddressScreen extends StatelessWidget {
+  final Business business;
+  const _DriverAddressScreen({required this.business});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return ColoredBox(
+      color: theme.background,
+      child: SafeArea(
+        child: Column(
+          children: [
+            _GlassHeader(
+              title: 'Покажите водителю',
+              onBack: () => Navigator.pop(context),
+            ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      business.name.zhHans,
+                      style: theme.text.display.copyWith(fontSize: 34),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 28),
+                    _GlassSurface(
+                      padding: const EdgeInsets.all(22),
+                      child: Text(
+                        business.chineseAddress,
+                        style: theme.text.title.copyWith(
+                          fontSize: 28,
+                          height: 1.35,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    _GlassButton(
+                      label: '复制地址 · Скопировать',
+                      icon: Icons.copy_rounded,
+                      onTap: () => Clipboard.setData(
+                        ClipboardData(text: business.chineseAddress),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

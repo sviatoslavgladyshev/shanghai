@@ -1,0 +1,182 @@
+{
+  "project_info": {
+    "project_number": "560941459989",
+    "project_id": "oyola-ai",
+    "storage_bucket": "oyola-ai.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:560941459989:android:bf201abb2b4a7af03b3c1c",
+        "android_client_info": {
+          "package_name": "com.ateno.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "560941459989-0vuhjit8s1153n9hc151ur7v9tee39e1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ateno.app",
+            "certificate_hash": "0e5be67a9d1805f616c9ffc74a842b5a8ab7f152"
+          }
+        },
+        {
+          "client_id": "560941459989-27ggktnalskrpq0j3vabs31h3cmo5vs2.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ateno.app",
+            "certificate_hash": "e960df0ac0c7a5448ce572d99365c8bb07cfe0db"
+          }
+        },
+        {
+          "client_id": "560941459989-6slpohuf1bmbd8bel3mhiciiqh5opo84.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ateno.app",
+            "certificate_hash": "eb30c3339660c8ee36bd078c81ec299df5cc72a0"
+          }
+        },
+        {
+          "client_id": "560941459989-nlr8netpdn7jiosemo59202i71ocjdc6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ateno.app",
+            "certificate_hash": "4150e4f8ad8a3ecbcf337be2697ad2f2564b78ae"
+          }
+        },
+        {
+          "client_id": "560941459989-quddg8dilios9vsgvg89hhscff70j1m6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ateno.app",
+            "certificate_hash": "c23f513225165c1f186dc375e8420d26cee6770a"
+          }
+        },
+        {
+          "client_id": "560941459989-u8q389gutkibv5tu76onv3c4dr5lhr7m.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.ateno.app",
+            "certificate_hash": "48318ab5fcdf5dc13f41ddab3c157872078cdf74"
+          }
+        },
+        {
+          "client_id": "560941459989-gsnfkj1qafo1bplg0lhne2siivop2sh5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDSu5Hd5WA1gAAWr9tGnPZX2vHoaK4mKb8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "560941459989-08q75eckccmcj4rul2lt9t8ert2mti4s.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "560941459989-6lr5m9v51m8q62o25jas755g4oamflc8.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.ateno.ios"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:560941459989:android:8e33d6db7fac753b3b3c1c",
+        "android_client_info": {
+          "package_name": "com.example.interra_frontend"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "560941459989-e9dm1g4ls8qlin51sp3f1o6hlu2i1hhg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.interra_frontend",
+            "certificate_hash": "4150e4f8ad8a3ecbcf337be2697ad2f2564b78ae"
+          }
+        },
+        {
+          "client_id": "560941459989-gsnfkj1qafo1bplg0lhne2siivop2sh5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDSu5Hd5WA1gAAWr9tGnPZX2vHoaK4mKb8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "560941459989-08q75eckccmcj4rul2lt9t8ert2mti4s.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "560941459989-6lr5m9v51m8q62o25jas755g4oamflc8.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.ateno.ios"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:560941459989:android:7036be780304bb3e3b3c1c",
+        "android_client_info": {
+          "package_name": "com.example.mvp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "560941459989-t235ddnts1bgd2pcp6hc42q2ph0dc6d4.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.mvp",
+            "certificate_hash": "eb30c3339660c8ee36bd078c81ec299df5cc72a0"
+          }
+        },
+        {
+          "client_id": "560941459989-gsnfkj1qafo1bplg0lhne2siivop2sh5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDSu5Hd5WA1gAAWr9tGnPZX2vHoaK4mKb8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "560941459989-08q75eckccmcj4rul2lt9t8ert2mti4s.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "560941459989-6lr5m9v51m8q62o25jas755g4oamflc8.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.ateno.ios"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

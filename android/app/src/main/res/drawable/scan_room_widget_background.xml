@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Flat near-white / near-black card background, resolved per day/night
+  automatically since `values-night/colors.xml` defines the same color name
+  with a dark-mode value — no separate drawable-night variant needed.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="24dp"/>
+    <solid android:color="@color/scan_room_widget_background"/>
+</shape>

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CLIENT_ID</key>
+	<string>560941459989-o2srh4t7a4ic7d7b4kqsgkc3fotituum.apps.googleusercontent.com</string>
+	<key>REVERSED_CLIENT_ID</key>
+	<string>com.googleusercontent.apps.560941459989-o2srh4t7a4ic7d7b4kqsgkc3fotituum</string>
+	<key>ANDROID_CLIENT_ID</key>
+	<string>560941459989-e9dm1g4ls8qlin51sp3f1o6hlu2i1hhg.apps.googleusercontent.com</string>
+	<key>API_KEY</key>
+	<string>AIzaSyDT0rObgiY2_FZvHPHeuw8WKdSF7rWGPAc</string>
+	<key>GCM_SENDER_ID</key>
+	<string>560941459989</string>
+	<key>PLIST_VERSION</key>
+	<string>1</string>
+	<key>BUNDLE_ID</key>
+	<string>com.example.mvp</string>
+	<key>PROJECT_ID</key>
+	<string>oyola-ai</string>
+	<key>STORAGE_BUCKET</key>
+	<string>oyola-ai.firebasestorage.app</string>
+	<key>IS_ADS_ENABLED</key>
+	<false></false>
+	<key>IS_ANALYTICS_ENABLED</key>
+	<false></false>
+	<key>IS_APPINVITE_ENABLED</key>
+	<true></true>
+	<key>IS_GCM_ENABLED</key>
+	<true></true>
+	<key>IS_SIGNIN_ENABLED</key>
+	<true></true>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:560941459989:ios:3a4d42d1c8d724b73b3c1c</string>
+</dict>
+</plist>

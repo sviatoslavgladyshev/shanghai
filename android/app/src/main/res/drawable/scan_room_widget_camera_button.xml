@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Flat, low-opacity accent tint for the scan CTA — a subtle rounded square,
+  not a heavy gradient fill. Mirrors the SwiftUI `CameraActionButton` on iOS.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <corners android:radius="9dp"/>
+    <solid android:color="@color/scan_room_widget_camera_button_fill"/>
+</shape>
