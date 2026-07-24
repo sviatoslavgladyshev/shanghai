@@ -1,0 +1,8 @@
+{
+  "name": "@ateno/infrastructure",
+  "private": true,
+  "type": "module",
+  "scripts": {"build":"tsc","synth":"npm run build && cdk synth"},
+  "dependencies": {"aws-cdk-lib":"^2.205.0","constructs":"^10.4.0"},
+  "devDependencies": {"aws-cdk":"^2.1020.0","@types/node":"^22.15.0","typescript":"^5.8.0"}
+}

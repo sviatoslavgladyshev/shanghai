@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../../core/config/app_environment.dart';
 import 'business.dart';
 
 abstract interface class DiscoveryRepository {
@@ -7,6 +8,36 @@ abstract interface class DiscoveryRepository {
   ValueListenable<Set<String>> get savedIds;
   void toggleSaved(String businessId);
   void clearSaved();
+}
+
+class DiscoveryRepositories {
+  DiscoveryRepositories._();
+
+  static final DiscoveryRepository _production =
+      ProductionDiscoveryRepository();
+
+  static DiscoveryRepository get current => AppEnvironmentConfig.allowsMockData
+      ? DemoDiscoveryRepository.instance
+      : _production;
+}
+
+/// Production-safe repository until the asynchronous places API adapter is
+/// injected into discovery screens. It intentionally contains no seed/mock
+/// listings: production displays an empty state instead of demo businesses.
+class ProductionDiscoveryRepository implements DiscoveryRepository {
+  final ValueNotifier<Set<String>> _saved = ValueNotifier(<String>{});
+
+  @override
+  List<Business> businesses({String? city, String query = ''}) => const [];
+
+  @override
+  ValueListenable<Set<String>> get savedIds => _saved;
+
+  @override
+  void toggleSaved(String businessId) {}
+
+  @override
+  void clearSaved() => _saved.value = <String>{};
 }
 
 class DemoDiscoveryRepository implements DiscoveryRepository {

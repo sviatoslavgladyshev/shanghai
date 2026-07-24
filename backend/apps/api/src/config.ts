@@ -1,0 +1,58 @@
+import { z } from "zod";
+
+const schema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(8080),
+  LOG_LEVEL: z.string().default("info"),
+  DATABASE_URL: z.string().min(1).optional(),
+  DB_HOST: z.string().min(1).optional(),
+  DB_PORT: z.coerce.number().int().positive().default(5432),
+  DB_NAME: z.string().min(1).default("ateno_china"),
+  DB_USER: z.string().min(1).optional(),
+  DB_PASSWORD: z.string().min(1).optional(),
+  DB_SSL: z.coerce.boolean().default(false),
+  COGNITO_USER_POOL_ID: z.string().min(1).optional(),
+  COGNITO_CLIENT_IDS: z.string().min(1).optional(),
+  COGNITO_DOMAIN: z.string().url().optional(),
+  BUSINESS_PORTAL_URL: z.string().url().default("http://localhost:3000"),
+  CORS_ORIGINS: z.string().default("http://localhost:3000"),
+  S3_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().default("ap-east-1"),
+  S3_BUCKET: z.string().default("ateno-local"),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  S3_FORCE_PATH_STYLE: z.coerce.boolean().default(false),
+  AMAP_SERVER_KEY: z.string().optional(),
+  AMAP_BASE_URL: z.string().url().default("https://restapi.amap.com")
+}).superRefine((value, context) => {
+  if (value.NODE_ENV === "production") {
+    for (const key of ["COGNITO_USER_POOL_ID", "COGNITO_CLIENT_IDS"] as const) {
+      if (!value[key]) context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [key],
+        message: `${key} is required in production`
+      });
+    }
+  }
+  if (value.DATABASE_URL) return;
+  for (const key of ["DB_HOST", "DB_USER", "DB_PASSWORD"] as const) {
+    if (!value[key]) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [key],
+        message: `${key} is required when DATABASE_URL is not set`
+      });
+    }
+  }
+});
+
+export type AppConfig = z.infer<typeof schema>;
+export const config = schema.parse(process.env);
+export const databaseUrl = config.DATABASE_URL ?? new URL(
+  `postgresql://${encodeURIComponent(config.DB_USER!)}:${encodeURIComponent(config.DB_PASSWORD!)}@${config.DB_HOST}:${config.DB_PORT}/${encodeURIComponent(config.DB_NAME)}`
+).toString();
+export const corsOrigins = new Set(
+  config.CORS_ORIGINS.split(",").map((value) => value.trim()).filter(Boolean)
+);
+export const cognitoClientIds = (config.COGNITO_CLIENT_IDS ?? "")
+  .split(",").map((value) => value.trim()).filter(Boolean);

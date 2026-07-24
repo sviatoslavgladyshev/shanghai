@@ -1,0 +1,393 @@
+import { createHash, randomBytes } from "node:crypto";
+import { CognitoIdentityProviderClient, GetUserCommand } from "@aws-sdk/client-cognito-identity-provider";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { config } from "../../config.js";
+import { inTransaction, pool } from "../../database/pool.js";
+import { ApiError } from "../../lib/errors.js";
+import { requireUser } from "../../plugins/auth.js";
+import {
+  requireBusinessAccess, requireBusinessPermission, type BusinessRole
+} from "../commerce/support.js";
+import { teamInvitationMailer } from "./invitation-mailer.js";
+
+const uuid = z.string().uuid();
+const businessRole = z.enum(["owner","admin","manager","staff","viewer"]);
+const invitibleRole = z.enum(["admin","manager","staff","viewer"]);
+const cognito = new CognitoIdentityProviderClient({ region: config.S3_REGION });
+const legacyRole: Record<BusinessRole, string> = {
+  owner:"BUSINESS_OWNER",admin:"BUSINESS_MANAGER",manager:"BUSINESS_MANAGER",
+  staff:"BUSINESS_MEMBER",viewer:"BUSINESS_MEMBER"
+};
+function assertGrantable(actor:BusinessRole,target:BusinessRole){
+ const allowed:Record<BusinessRole,BusinessRole[]>={
+  owner:["admin","manager","staff","viewer"],admin:["manager","staff","viewer"],
+  manager:[],staff:[],viewer:[]
+ };
+ if(!allowed[actor].includes(target))throw new ApiError(403,"BUSINESS_PERMISSION_REQUIRED",
+   "Your role cannot grant the requested role.");
+}
+
+async function audit(
+  db: Parameters<Parameters<typeof inTransaction>[0]>[0],
+  input: { actor:string; action:string; requestId:string; businessId?:string;
+    target?:string; reason?:string; metadata?:Record<string,unknown> }
+) {
+  await db.query(
+    `INSERT INTO platform_audit_events(
+       actor_sub,actor_type,business_id,target_user_sub,action,reason,metadata,request_id
+     ) VALUES($1,'user',$2,$3,$4,$5,$6,$7)`,
+    [input.actor,input.businessId??null,input.target??null,input.action,
+      input.reason??null,input.metadata??{},input.requestId]
+  );
+}
+
+async function authenticatedEmail(request: FastifyRequest) {
+  const token = request.headers.authorization?.slice(7);
+  if (!token) throw new ApiError(401,"AUTH_REQUIRED","Authentication is required.");
+  const result = await cognito.send(new GetUserCommand({ AccessToken: token }));
+  const email = result.UserAttributes?.find(attribute => attribute.Name==="email")?.Value;
+  if (!email) throw new ApiError(422,"COGNITO_EMAIL_REQUIRED","A verified Cognito email is required.");
+  return email.trim().toLowerCase();
+}
+
+export async function businessManagementRoutes(app: FastifyInstance) {
+  app.get("/businesses/:businessId", async request => {
+    const {businessId}=z.object({businessId:uuid}).parse(request.params);
+    const membership=await requireBusinessAccess(pool,request,businessId);
+    const business=(await pool.query(
+      `SELECT id,public_name AS name,legal_name AS "legalName",status,
+       verification_state AS "verificationState",category,country_region AS "countryRegion",
+       city,address,contact_email AS "contactEmail",phone,timezone,description,
+       created_at AS "createdAt" FROM businesses WHERE id=$1`,[businessId]
+    )).rows[0];
+    if(!business)throw new ApiError(404,"BUSINESS_NOT_FOUND","Business was not found.");
+    return {data:{...business,role:membership.businessRole}};
+  });
+
+  app.patch("/businesses/:businessId", async request => {
+    const auth=requireUser(request);
+    const {businessId}=z.object({businessId:uuid}).parse(request.params);
+    await requireBusinessPermission(pool,request,businessId,"business.update");
+    const body=z.object({name:z.string().trim().min(2).max(160).optional(),
+      category:z.string().trim().max(80).nullable().optional(),
+      countryRegion:z.string().trim().max(80).nullable().optional(),
+      city:z.string().trim().max(100).nullable().optional(),
+      address:z.string().trim().max(300).nullable().optional(),
+      contactEmail:z.string().email().nullable().optional(),
+      phone:z.string().trim().max(40).nullable().optional(),
+      timezone:z.string().trim().max(80).optional(),
+      description:z.string().trim().max(2000).nullable().optional()
+    }).refine(value=>Object.keys(value).length>0).parse(request.body);
+    const changed=(await pool.query(
+      `UPDATE businesses SET public_name=coalesce($2,public_name),
+       legal_name=coalesce($2,legal_name),category=coalesce($3,category),
+       country_region=coalesce($4,country_region),city=coalesce($5,city),
+       address=coalesce($6,address),contact_email=coalesce($7,contact_email),
+       phone=coalesce($8,phone),timezone=coalesce($9,timezone),
+       description=coalesce($10,description),updated_at=now()
+       WHERE id=$1 RETURNING id,public_name AS name,category,country_region AS "countryRegion",
+       city,address,contact_email AS "contactEmail",phone,timezone,description`,
+      [businessId,body.name??null,body.category??null,body.countryRegion??null,
+       body.city??null,body.address??null,body.contactEmail??null,body.phone??null,
+       body.timezone??null,body.description??null]
+    )).rows[0];
+    await pool.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,business_id,
+      action,metadata,request_id) VALUES($1,'user',$2,'business.profile_updated',$3,$4)`,
+      [auth.sub,businessId,{fields:Object.keys(body)},request.id]);
+    return {data:changed};
+  });
+
+  app.get("/businesses/:businessId/customers", async request => {
+    const {businessId}=z.object({businessId:uuid}).parse(request.params);
+    await requireBusinessAccess(pool,request,businessId);
+    const result=await pool.query(
+      `SELECT customer_id AS "customerSub",max(customer_name) AS name,
+       max(customer_email) AS email,max(customer_phone) AS phone,
+       count(*)::int AS bookings,max(starts_at) AS "lastBookingAt",
+       sum(total_minor)::bigint AS "lifetimeValueMinor",max(currency) AS currency
+       FROM bookings WHERE business_id=$1 AND deleted_at IS NULL GROUP BY customer_id
+       ORDER BY max(starts_at) DESC LIMIT 250`,[businessId]);
+    return {data:result.rows};
+  });
+
+  app.get("/businesses/:businessId/analytics", async request => {
+    const {businessId}=z.object({businessId:uuid}).parse(request.params);
+    await requireBusinessAccess(pool,request,businessId);
+    const result=await pool.query(
+      `SELECT count(*)::int AS bookings,
+       count(*) FILTER(WHERE status='COMPLETED')::int AS completed,
+       count(*) FILTER(WHERE starts_at::date=current_date)::int AS today,
+       coalesce(sum(total_minor) FILTER(WHERE status IN('CONFIRMED','CHECKED_IN','COMPLETED')),0)::bigint AS "revenueMinor",
+       max(currency) AS currency FROM bookings WHERE business_id=$1`,[businessId]);
+    return {data:result.rows[0]};
+  });
+
+  app.post("/businesses", async (request, reply) => {
+    const auth = requireUser(request);
+    const body = z.object({
+      name:z.string().trim().min(2).max(160),
+      category:z.string().trim().min(2).max(80),
+      countryRegion:z.string().trim().min(2).max(80),
+      city:z.string().trim().min(1).max(100),
+      address:z.string().trim().max(300).optional(),
+      contactEmail:z.string().email(),
+      phone:z.string().trim().max(40).optional(),
+      timezone:z.string().trim().min(1).max(80),
+      description:z.string().trim().max(2000).optional()
+    }).strict().parse(request.body);
+    const created = await inTransaction(async client => {
+      const business = (await client.query(
+        `INSERT INTO businesses(
+          legal_name,public_name,category,country_region,city,address,contact_email,
+          phone,timezone,description
+        ) VALUES($1,$1,$2,$3,$4,$5,$6,$7,$8,$9)
+        RETURNING id,public_name AS "businessName",status,created_at AS "createdAt"`,
+        [body.name,body.category,body.countryRegion,body.city,body.address??null,
+          body.contactEmail.toLowerCase(),body.phone??null,body.timezone,
+          body.description??null]
+      )).rows[0];
+      await client.query(
+        `INSERT INTO business_memberships(
+          business_id,user_id,role,invitation_state,business_role,status
+        ) VALUES($1,$2,'BUSINESS_OWNER','ACCEPTED','owner','active')`,
+        [business.id,auth.sub]
+      );
+      await audit(client,{actor:auth.sub,action:"business.created",
+        businessId:business.id,requestId:request.id});
+      await audit(client,{actor:auth.sub,action:"business.owner_created",
+        businessId:business.id,target:auth.sub,requestId:request.id});
+      return { business, membership:{
+        businessId:business.id,businessName:business.businessName,
+        role:"owner",status:"active"
+      }};
+    });
+    return reply.code(201).send({data:created});
+  });
+
+  app.get("/businesses/:businessId/members", async request => {
+    const {businessId}=z.object({businessId:uuid}).parse(request.params);
+    await requireBusinessAccess(pool,request,businessId);
+    const result=await pool.query(
+      `SELECT u.id AS "userSub",u.email,u.display_name AS "displayName",
+              bm.business_role AS role,bm.status,bm.created_at AS "createdAt"
+         FROM business_memberships bm JOIN users u ON u.id=bm.user_id
+        WHERE bm.business_id=$1 ORDER BY bm.created_at`,
+      [businessId]
+    );
+    return {data:result.rows};
+  });
+
+  app.get("/businesses/:businessId/invitations", async request => {
+    const {businessId}=z.object({businessId:uuid}).parse(request.params);
+    await requireBusinessPermission(pool,request,businessId,"members.manage");
+    const result=await pool.query(
+      `SELECT bi.id,bi.email_normalized AS email,bi.role,bi.status,
+              bi.personal_message AS "personalMessage",bi.expires_at AS "expiresAt",
+              bi.accepted_at AS "acceptedAt",bi.revoked_at AS "revokedAt",
+              bi.last_sent_at AS "lastSentAt",bi.created_at AS "createdAt",
+              u.display_name AS "invitedBy"
+         FROM business_invitations bi JOIN users u ON u.id=bi.invited_by_sub
+        WHERE bi.business_id=$1 ORDER BY bi.created_at DESC`,[businessId]
+    );
+    return {data:result.rows};
+  });
+
+  app.post("/businesses/:businessId/invitations", async (request,reply) => {
+    const auth=requireUser(request);
+    const {businessId}=z.object({businessId:uuid}).parse(request.params);
+    const actor=await requireBusinessPermission(pool,request,businessId,"members.manage");
+    const body=z.object({email:z.string().email(),role:invitibleRole,
+      personalMessage:z.string().trim().max(1000).optional(),
+      expiresInDays:z.number().int().min(1).max(30).default(7)}).parse(request.body);
+    assertGrantable(actor.businessRole,body.role);
+    const rawToken=randomBytes(32).toString("base64url");
+    const tokenHash=createHash("sha256").update(rawToken).digest("hex");
+    const invitation=(await pool.query(
+      `INSERT INTO business_invitations(
+         business_id,email_normalized,role,token_hash,invited_by_sub,personal_message,
+         expires_at,last_sent_at
+       ) VALUES($1,$2,$3,$4,$5,$6,now()+make_interval(days=>$7),now())
+       RETURNING id,email_normalized AS email,role,status,expires_at AS "expiresAt"`,
+      [businessId,body.email.trim().toLowerCase(),body.role,tokenHash,auth.sub,
+        body.personalMessage??null,body.expiresInDays]
+    )).rows[0];
+    await pool.query(
+      `INSERT INTO platform_audit_events(
+         actor_sub,actor_type,business_id,action,metadata,request_id
+       ) VALUES($1,'user',$2,'business.invitation_created',$3,$4)`,
+      [auth.sub,businessId,{invitationId:invitation.id,role:body.role},request.id]
+    );
+    const context=(await pool.query(`SELECT b.public_name AS "businessName",
+      u.display_name AS "inviterName" FROM businesses b JOIN users u ON u.id=$2 WHERE b.id=$1`,
+      [businessId,auth.sub])).rows[0];
+    try{
+      await teamInvitationMailer.send({to:invitation.email,role:invitation.role,
+        expiresAt:invitation.expiresAt,businessName:context.businessName,
+        inviterName:context.inviterName,personalMessage:body.personalMessage,
+        acceptanceUrl:`${config.BUSINESS_PORTAL_URL}/invite/business?token=${encodeURIComponent(rawToken)}`});
+      await pool.query("UPDATE business_invitations SET delivery_status='sent' WHERE id=$1",[invitation.id]);
+    }catch(error){
+      await pool.query(`UPDATE business_invitations SET delivery_status='failed',
+        delivery_error_code=$2 WHERE id=$1`,[invitation.id,
+        error&&typeof error==="object"&&"code" in error?String(error.code):"DELIVERY_FAILED"]);
+      throw new ApiError(503,"INVITATION_EMAIL_UNAVAILABLE","Invitation was saved but email delivery is not configured.");
+    }
+    return reply.code(201).send({data:{invitation,
+      ...(config.NODE_ENV==="production"?{}:{developmentAcceptanceToken:rawToken})}});
+  });
+
+  app.get("/business-invitations/preview",async request=>{
+    const {token}=z.object({token:z.string().min(32).max(200)}).parse(request.query);
+    const tokenHash=createHash("sha256").update(token).digest("hex");
+    const invitation=(await pool.query(`SELECT bi.status,bi.role,bi.expires_at AS "expiresAt",
+      b.public_name AS "businessName",u.display_name AS "inviterName"
+      FROM business_invitations bi JOIN businesses b ON b.id=bi.business_id
+      JOIN users u ON u.id=bi.invited_by_sub WHERE bi.token_hash=$1`,[tokenHash])).rows[0];
+    if(!invitation)throw new ApiError(404,"INVITATION_NOT_FOUND","Invitation was not found.");
+    return {data:{...invitation,status:new Date(invitation.expiresAt)<=new Date()&&invitation.status==="pending"?"expired":invitation.status}};
+  });
+
+  app.post("/businesses/:businessId/invitations/:invitationId/resend",async request=>{
+    const auth=requireUser(request);const params=z.object({businessId:uuid,invitationId:uuid}).parse(request.params);
+    const actor=await requireBusinessPermission(pool,request,params.businessId,"members.manage");
+    const {reason,expiresInDays=7}=z.object({reason:z.string().trim().min(3).max(500),
+      expiresInDays:z.number().int().min(1).max(30).optional()}).parse(request.body);
+    const current=(await pool.query(`SELECT * FROM business_invitations
+      WHERE id=$1 AND business_id=$2`,[params.invitationId,params.businessId])).rows[0];
+    if(!current)throw new ApiError(404,"INVITATION_NOT_FOUND","Invitation was not found.");
+    assertGrantable(actor.businessRole,current.role);
+    if(current.status!=="pending"||new Date(current.expires_at)<=new Date())
+      throw new ApiError(409,"INVITATION_NOT_PENDING","Only a pending, unexpired invitation can be resent.");
+    if(current.last_sent_at&&Date.now()-new Date(current.last_sent_at).getTime()<60_000)
+      throw new ApiError(429,"INVITATION_RESEND_COOLDOWN","Wait one minute before resending.");
+    const rawToken=randomBytes(32).toString("base64url");
+    const tokenHash=createHash("sha256").update(rawToken).digest("hex");
+    await pool.query(`UPDATE business_invitations SET token_hash=$2,expires_at=now()+make_interval(days=>$3),
+      last_sent_at=now(),delivery_status='pending',updated_at=now() WHERE id=$1`,
+      [params.invitationId,tokenHash,expiresInDays]);
+    const context=(await pool.query(`SELECT b.public_name AS "businessName",u.display_name AS "inviterName"
+      FROM businesses b JOIN users u ON u.id=$2 WHERE b.id=$1`,[params.businessId,auth.sub])).rows[0];
+    try{await teamInvitationMailer.send({to:current.email_normalized,role:current.role,
+      expiresAt:new Date(Date.now()+expiresInDays*86400000),businessName:context.businessName,
+      inviterName:context.inviterName,personalMessage:current.personal_message,
+      acceptanceUrl:`${config.BUSINESS_PORTAL_URL}/invite/business?token=${encodeURIComponent(rawToken)}`});
+      await pool.query("UPDATE business_invitations SET delivery_status='sent' WHERE id=$1",[params.invitationId]);
+    }catch{await pool.query("UPDATE business_invitations SET delivery_status='failed' WHERE id=$1",[params.invitationId]);
+      throw new ApiError(503,"INVITATION_EMAIL_UNAVAILABLE","Invitation token rotated but email delivery failed.");}
+    await pool.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,business_id,action,
+      reason,metadata,request_id) VALUES($1,'user',$2,'business.invitation_resent',$3,$4,$5)`,
+      [auth.sub,params.businessId,reason,{invitationId:params.invitationId},request.id]);
+    return {data:{id:params.invitationId,status:"pending"}};
+  });
+
+  app.post("/businesses/:businessId/invitations/:invitationId/revoke",async request=>{
+    const auth=requireUser(request);const params=z.object({businessId:uuid,invitationId:uuid}).parse(request.params);
+    await requireBusinessPermission(pool,request,params.businessId,"members.manage");
+    const {reason}=z.object({reason:z.string().trim().min(3).max(500)}).parse(request.body);
+    const changed=(await pool.query(`UPDATE business_invitations SET status='revoked',
+      revoked_at=now(),token_hash=encode(gen_random_bytes(32),'hex'),updated_at=now()
+      WHERE id=$1 AND business_id=$2 AND status='pending' RETURNING id`,
+      [params.invitationId,params.businessId])).rows[0];
+    if(!changed)throw new ApiError(404,"INVITATION_NOT_FOUND","Pending invitation was not found.");
+    await pool.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,business_id,action,
+      reason,metadata,request_id) VALUES($1,'user',$2,'business.invitation_revoked',$3,$4,$5)`,
+      [auth.sub,params.businessId,reason,{invitationId:params.invitationId},request.id]);
+    return {data:{id:params.invitationId,status:"revoked"}};
+  });
+
+  app.post("/business-invitations/accept", async request => {
+    const auth=requireUser(request);
+    const body=z.object({token:z.string().min(32).max(200)}).parse(request.body);
+    const email=await authenticatedEmail(request);
+    const tokenHash=createHash("sha256").update(body.token).digest("hex");
+    return {data:await inTransaction(async client => {
+      const invitation=(await client.query<{
+        id:string;business_id:string;email_normalized:string;role:BusinessRole;
+        status:string;expires_at:Date
+      }>(`SELECT * FROM business_invitations WHERE token_hash=$1 FOR UPDATE`,
+        [tokenHash])).rows[0];
+      if(!invitation)throw new ApiError(404,"INVITATION_NOT_FOUND","Invitation was not found.");
+      if(invitation.status==="accepted"){
+        const existing=(await client.query(`SELECT business_role AS role,status FROM business_memberships
+          WHERE business_id=$1 AND user_id=$2`,[invitation.business_id,auth.sub])).rows[0];
+        if(existing?.status==="active")return {businessId:invitation.business_id,
+          role:existing.role,status:existing.status,idempotent:true};
+      }
+      if(invitation.status!=="pending")throw new ApiError(409,"INVITATION_ALREADY_USED","Invitation is no longer pending.");
+      if(new Date(invitation.expires_at)<=new Date())throw new ApiError(410,"INVITATION_EXPIRED","Invitation has expired.");
+      if(invitation.email_normalized.toLowerCase()!==email)throw new ApiError(403,"INVITATION_EMAIL_MISMATCH","Sign in with the invited email.");
+      await client.query(
+        `INSERT INTO business_memberships(
+           business_id,user_id,role,invitation_state,business_role,status
+         ) VALUES($1,$2,$3,'ACCEPTED',$4,'active')
+         ON CONFLICT(business_id,user_id) DO UPDATE SET
+           business_role=excluded.business_role,status='active',
+           invitation_state='ACCEPTED',updated_at=now()`,
+        [invitation.business_id,auth.sub,legacyRole[invitation.role],invitation.role]
+      );
+      await client.query(
+        `UPDATE business_invitations SET status='accepted',accepted_at=now(),
+          updated_at=now() WHERE id=$1`,[invitation.id]
+      );
+      await audit(client,{actor:auth.sub,action:"business.invitation_accepted",
+        businessId:invitation.business_id,target:auth.sub,requestId:request.id,
+        metadata:{invitationId:invitation.id}});
+      return {businessId:invitation.business_id,role:invitation.role,status:"active"};
+    })};
+  });
+
+  app.patch("/businesses/:businessId/members/:userSub", async request => {
+    const auth=requireUser(request);
+    const params=z.object({businessId:uuid,userSub:uuid}).parse(request.params);
+    const actor=await requireBusinessPermission(pool,request,params.businessId,"members.manage");
+    const body=z.object({role:businessRole.optional(),status:z.enum(["active","inactive"]).optional(),
+      reason:z.string().trim().min(3).max(500)}).refine(value=>value.role||value.status).parse(request.body);
+    const target=(await pool.query<{business_role:BusinessRole,status:string}>(
+      `SELECT business_role,status FROM business_memberships WHERE business_id=$1 AND user_id=$2`,
+      [params.businessId,params.userSub])).rows[0];
+    if(!target)throw new ApiError(404,"MEMBERSHIP_NOT_FOUND","Membership was not found.");
+    if(target.business_role==="owner"&&actor.businessRole!=="owner")
+      throw new ApiError(403,"BUSINESS_PERMISSION_REQUIRED","Only an owner can change an owner.");
+    if(body.role&&body.role!=="owner")assertGrantable(actor.businessRole,body.role);
+    if(body.role==="owner"&&actor.businessRole!=="owner")
+      throw new ApiError(403,"BUSINESS_PERMISSION_REQUIRED","Only an owner can transfer ownership.");
+    const updated=await inTransaction(async client=>{
+      const membership=(await client.query(
+        `UPDATE business_memberships SET
+          business_role=coalesce($3,business_role),
+          role=coalesce($4::user_role,role),status=coalesce($5,status),updated_at=now()
+         WHERE business_id=$1 AND user_id=$2
+         RETURNING user_id AS "userSub",business_role AS role,status`,
+        [params.businessId,params.userSub,body.role,
+          body.role?legacyRole[body.role]:null,body.status]
+      )).rows[0];
+      if(!membership)throw new ApiError(404,"MEMBERSHIP_NOT_FOUND","Membership was not found.");
+      await audit(client,{actor:auth.sub,action:"business.membership_changed",
+        businessId:params.businessId,target:params.userSub,reason:body.reason,
+        requestId:request.id,metadata:{role:body.role,status:body.status}});
+      return membership;
+    });
+    return {data:updated};
+  });
+
+  app.delete("/businesses/:businessId/members/:userSub",async(request,reply)=>{
+    const auth=requireUser(request);const params=z.object({businessId:uuid,userSub:uuid}).parse(request.params);
+    const actor=await requireBusinessPermission(pool,request,params.businessId,"members.manage");
+    const {reason}=z.object({reason:z.string().trim().min(3).max(500)}).parse(request.body);
+    const target=(await pool.query<{business_role:BusinessRole}>(
+      "SELECT business_role FROM business_memberships WHERE business_id=$1 AND user_id=$2",
+      [params.businessId,params.userSub])).rows[0];
+    if(!target)throw new ApiError(404,"MEMBERSHIP_NOT_FOUND","Membership was not found.");
+    if(target.business_role==="owner"&&actor.businessRole!=="owner")
+      throw new ApiError(403,"BUSINESS_PERMISSION_REQUIRED","Only an owner can remove an owner.");
+    await inTransaction(async client=>{
+      await client.query("DELETE FROM business_memberships WHERE business_id=$1 AND user_id=$2",
+        [params.businessId,params.userSub]);
+      await audit(client,{actor:auth.sub,action:"business.membership_removed",
+        businessId:params.businessId,target:params.userSub,reason,requestId:request.id,
+        metadata:{previousRole:target.business_role}});
+    });
+    return reply.code(204).send();
+  });
+}

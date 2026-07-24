@@ -52,3 +52,5 @@ app.*.map.json
 # Local dependencies and virtual environments
 **/node_modules/
 functions/venv/
+# Apple APNs signing keys must never be committed.
+AuthKey_*.p8

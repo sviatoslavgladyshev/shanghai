@@ -1,0 +1,40 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { pool } from "../../database/pool.js";
+import { ApiError } from "../../lib/errors.js";
+import { requireUser } from "../../plugins/auth.js";
+import { requireBusinessAccess } from "../commerce/support.js";
+
+const uuid=z.string().uuid();
+export async function notificationRoutes(app:FastifyInstance){
+  app.get("/notifications",async(request)=>{
+    const auth=requireUser(request);const q=z.object({type:z.string().optional(),unread:z.coerce.boolean().optional(),limit:z.coerce.number().int().max(100).default(50),before:z.string().datetime().optional()}).parse(request.query);
+    const result=await pool.query(`SELECT * FROM notifications WHERE recipient_user_id=$1 AND archived_at IS NULL AND ($2::text IS NULL OR type=$2) AND ($3::boolean IS NOT true OR read_at IS NULL) AND ($4::timestamptz IS NULL OR created_at<$4) ORDER BY created_at DESC LIMIT $5`,[auth.sub,q.type??null,q.unread??false,q.before??null,q.limit]);
+    return {data:result.rows,meta:{nextCursor:result.rows.at(-1)?.created_at??null}};
+  });
+  app.get("/notifications/unread-count",async(request)=>{
+    const auth=requireUser(request);const r=await pool.query<{count:number}>("SELECT count(*)::int count FROM notifications WHERE recipient_user_id=$1 AND read_at IS NULL AND archived_at IS NULL AND (expires_at IS NULL OR expires_at>now())",[auth.sub]);return{data:r.rows[0]};
+  });
+  app.post("/notifications/:notificationId/read",async(request)=>notificationMutation(request,"read"));
+  app.post("/notifications/:notificationId/archive",async(request)=>notificationMutation(request,"archive"));
+  app.post("/notifications/read-all",async(request)=>{const auth=requireUser(request);await pool.query("UPDATE notifications SET read_at=coalesce(read_at,now()) WHERE recipient_user_id=$1 AND archived_at IS NULL",[auth.sub]);return{data:{read:true}};});
+  app.get("/notification-preferences",async(request)=>{const auth=requireUser(request);const r=await pool.query("SELECT * FROM notification_preferences WHERE user_id=$1 ORDER BY notification_type",[auth.sub]);return{data:r.rows};});
+  app.put("/notification-preferences",async(request)=>{
+    const auth=requireUser(request);const items=z.array(z.object({notificationType:z.string().min(1).max(100),inAppEnabled:z.boolean(),iosPushEnabled:z.boolean(),androidPushEnabled:z.boolean(),webPushEnabled:z.boolean(),emailEnabled:z.boolean().default(false),smsEnabled:z.boolean().default(false),quietHoursStart:z.string().regex(/^\\d\\d:\\d\\d$/).nullable().optional(),quietHoursEnd:z.string().regex(/^\\d\\d:\\d\\d$/).nullable().optional(),timezone:z.string().min(1)})).max(100).parse(request.body);
+    for(const x of items)await pool.query(`INSERT INTO notification_preferences(user_id,notification_type,in_app_enabled,ios_push_enabled,android_push_enabled,web_push_enabled,email_enabled,sms_enabled,quiet_hours_start,quiet_hours_end,timezone) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(user_id,notification_type) DO UPDATE SET in_app_enabled=excluded.in_app_enabled,ios_push_enabled=excluded.ios_push_enabled,android_push_enabled=excluded.android_push_enabled,web_push_enabled=excluded.web_push_enabled,email_enabled=excluded.email_enabled,sms_enabled=excluded.sms_enabled,quiet_hours_start=excluded.quiet_hours_start,quiet_hours_end=excluded.quiet_hours_end,timezone=excluded.timezone,updated_at=now()`,[auth.sub,x.notificationType,x.inAppEnabled,x.iosPushEnabled,x.androidPushEnabled,x.webPushEnabled,x.emailEnabled,x.smsEnabled,x.quietHoursStart??null,x.quietHoursEnd??null,x.timezone]);
+    return{data:{updated:items.length}};
+  });
+  app.post("/devices/register",async(request)=>{
+    const auth=requireUser(request);const b=z.object({platform:z.enum(["IOS","ANDROID"]),token:z.string().regex(/^arn:aws[a-z-]*:sns:[a-z0-9-]+:[0-9]{12}:endpoint\//).max(4096),appVersion:z.string().max(40),locale:z.string().max(20),deviceName:z.string().max(100).optional()}).parse(request.body);
+    const r=await pool.query(`INSERT INTO device_tokens(user_id,platform,token,app_version,locale,device_name) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id,platform=excluded.platform,app_version=excluded.app_version,locale=excluded.locale,device_name=excluded.device_name,active=true,last_seen_at=now(),updated_at=now() RETURNING id,platform,active`,[auth.sub,b.platform,b.token,b.appVersion,b.locale,b.deviceName??null]);return{data:r.rows[0]};
+  });
+  app.post("/devices/unregister",async(request)=>{const auth=requireUser(request);const b=z.object({token:z.string().min(20)}).parse(request.body);await pool.query("UPDATE device_tokens SET active=false,updated_at=now() WHERE token=$1 AND user_id=$2",[b.token,auth.sub]);return{data:{active:false}};});
+  app.post("/devices/refresh-token",async(request)=>{const auth=requireUser(request);const b=z.object({oldToken:z.string().min(20),newToken:z.string().min(20)}).parse(request.body);const r=await pool.query("UPDATE device_tokens SET token=$3,active=true,last_seen_at=now(),updated_at=now() WHERE token=$1 AND user_id=$2 RETURNING id",[b.oldToken,auth.sub,b.newToken]);if(!r.rowCount)throw new ApiError(404,"DEVICE_TOKEN_NOT_FOUND","Device token was not found.");return{data:{id:r.rows[0].id}};});
+  app.post("/web-push/subscribe",async(request)=>{const auth=requireUser(request);const b=z.object({endpoint:z.string().url(),p256dh:z.string().min(20),auth:z.string().min(8)}).parse(request.body);const r=await pool.query(`INSERT INTO web_push_subscriptions(user_id,endpoint,p256dh,auth,user_agent) VALUES($1,$2,$3,$4,$5) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,p256dh=excluded.p256dh,auth=excluded.auth,user_agent=excluded.user_agent,active=true,last_seen_at=now(),updated_at=now() RETURNING id`,[auth.sub,b.endpoint,b.p256dh,b.auth,request.headers["user-agent"]??null]);return{data:r.rows[0]};});
+  app.post("/web-push/unsubscribe",async(request)=>{const auth=requireUser(request);const b=z.object({endpoint:z.string().url()}).parse(request.body);await pool.query("UPDATE web_push_subscriptions SET active=false,updated_at=now() WHERE endpoint=$1 AND user_id=$2",[b.endpoint,auth.sub]);return{data:{active:false}};});
+
+  app.get("/business/notifications",async(request)=>{const q=z.object({businessId:uuid,unread:z.coerce.boolean().optional()}).parse(request.query);const auth=await requireBusinessAccess(pool,request,q.businessId);const r=await pool.query("SELECT * FROM notifications WHERE recipient_user_id=$1 AND business_id=$2 AND archived_at IS NULL AND ($3::boolean IS NOT true OR read_at IS NULL) ORDER BY created_at DESC LIMIT 100",[auth.sub,q.businessId,q.unread??false]);return{data:r.rows};});
+  app.get("/business/notifications/unread-count",async(request)=>{const q=z.object({businessId:uuid}).parse(request.query);const auth=await requireBusinessAccess(pool,request,q.businessId);const r=await pool.query<{count:number}>("SELECT count(*)::int count FROM notifications WHERE recipient_user_id=$1 AND business_id=$2 AND read_at IS NULL AND archived_at IS NULL",[auth.sub,q.businessId]);return{data:r.rows[0]};});
+  app.get("/business/notification-deliveries",async(request)=>{const q=z.object({businessId:uuid}).parse(request.query);await requireBusinessAccess(pool,request,q.businessId);const r=await pool.query("SELECT d.* FROM notification_deliveries d JOIN notifications n ON n.id=d.notification_id WHERE n.business_id=$1 ORDER BY d.next_attempt_at DESC LIMIT 100",[q.businessId]);return{data:r.rows};});
+}
+async function notificationMutation(request:any,kind:"read"|"archive"){const auth=requireUser(request);const {notificationId}=z.object({notificationId:uuid}).parse(request.params);const column=kind==="read"?"read_at":"archived_at";const r=await pool.query(`UPDATE notifications SET ${column}=now() WHERE id=$1 AND recipient_user_id=$2 RETURNING id`,[notificationId,auth.sub]);if(!r.rowCount)throw new ApiError(404,"NOTIFICATION_NOT_FOUND","Notification was not found.");return{data:{id:notificationId,[kind]:true}};}

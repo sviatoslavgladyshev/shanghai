@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+**/dist
+**/.next
+**/.vite
+cdk.out
+cdk.out/**
+**/cdk.out
+**/cdk.out/**
+.git
+.env
+coverage

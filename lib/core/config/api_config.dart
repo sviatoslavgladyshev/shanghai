@@ -3,13 +3,18 @@ class ApiConfig {
 
   static const String _rawBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://us-central1-oyola-ai.cloudfunctions.net/api',
+    defaultValue: '',
   );
 
   static String get baseUrl {
     final trimmed = _rawBaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    if (trimmed.endsWith('/api')) return trimmed;
-    return '$trimmed/api';
+    if (trimmed.isEmpty) {
+      throw StateError(
+        'API_BASE_URL is required. Start Flutter with '
+        '--dart-define-from-file=.env.json.',
+      );
+    }
+    return trimmed;
   }
 
   static String endpoint(String path) {

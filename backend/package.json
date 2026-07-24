@@ -1,0 +1,18 @@
+{
+  "name": "ateno-china-backend",
+  "private": true,
+  "version": "0.1.0",
+  "engines": {"node": ">=22"},
+  "workspaces": ["apps/*", "infrastructure/cdk"],
+  "scripts": {
+    "dev": "npm --workspace @ateno/api run dev",
+    "build": "npm --workspace @ateno/database-config run build && npm --workspace @ateno/api run build && npm --workspace @ateno/worker run build && npm --workspace @ateno/infrastructure run build",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "db:migrate": "npm --workspace @ateno/api run db:migrate",
+    "db:seed": "npm --workspace @ateno/api run db:seed",
+    "cdk:synth": "npm --workspace @ateno/infrastructure run synth",
+    "admin:grant": "npm --workspace @ateno/api run admin:grant --",
+    "business:add-member": "npm --workspace @ateno/api run business:add-member --"
+  }
+}

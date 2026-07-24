@@ -249,7 +249,7 @@ class _FavoritesScreenState extends State<FavoritesScreen>
     if (!ok) {
       await _showInfoDialog('Could not rename this design.');
     }
-    // The live stream re-syncs customName from Firestore on its own.
+    // The live stream re-syncs customName from the data source on its own.
   }
 
   Future<void> _confirmDeleteDesign(Design design) async {

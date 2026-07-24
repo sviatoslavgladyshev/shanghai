@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mvp/ui/my_app.dart';
 
 void main() {
-  testWidgets('MyApp renders an injected root without Firebase bootstrap', (
+  testWidgets('MyApp renders an injected root without external bootstrap', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(

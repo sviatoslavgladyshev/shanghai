@@ -1,0 +1,7 @@
+{
+  "availability-zones:account=729545760730:region=ap-east-1": [
+    "ap-east-1a",
+    "ap-east-1b",
+    "ap-east-1c"
+  ]
+}

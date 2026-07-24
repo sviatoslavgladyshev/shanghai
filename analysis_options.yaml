@@ -13,6 +13,42 @@ analyzer:
   exclude:
     - build/**
     - build_tmp/**
+    # Legacy room-designer sources are not part of the China discovery app.
+    # They are kept temporarily for reference while the replacement backend is
+    # integrated, but must not affect analysis of the executable product.
+    - lib/config/**
+    - lib/data/models/**
+    - lib/data/onboarding_data.dart
+    - lib/data/pricing_data.dart
+    - lib/services/api_exceptions.dart
+    - lib/services/authoritative_generation_models.dart
+    - lib/services/background_3d_retry_service.dart
+    - lib/services/design_share_service.dart
+    - lib/services/design_status_poll_hub.dart
+    - lib/services/model_cache_service.dart
+    - lib/services/native_design_launch_service.dart
+    - lib/services/notification_permission_service.dart
+    - lib/services/original_room_image_cache.dart
+    - lib/services/room_generation_orchestrator.dart
+    - lib/services/scan_activity_service.dart
+    - lib/services/subscription_management_platform_service.dart
+    - lib/ui/screens/auth/**
+    - lib/ui/screens/design/**
+    - lib/ui/screens/favorites/**
+    - lib/ui/screens/home/**
+    - lib/ui/screens/onboarding/**
+    - lib/ui/screens/paywall/**
+    - lib/ui/screens/profile/**
+    - lib/ui/screens/room/**
+    - lib/ui/screens/shared/usage_limit_detail_screen.dart
+    - lib/ui/widgets/cards/design_card.dart
+    - lib/ui/widgets/cards/pricing_card.dart
+    - lib/ui/widgets/cards/recent_design_card.dart
+    - lib/ui/widgets/cards/tile.dart
+    - lib/ui/widgets/cards/tile_furniture.dart
+    - lib/ui/widgets/media/image_carousel.dart
+    - lib/ui/widgets/misc/design_reaction_count_row.dart
+    - test/services/**
 
 linter:
   # The lint rules applied to this project can be customized in the

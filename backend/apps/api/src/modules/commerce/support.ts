@@ -1,0 +1,94 @@
+import type pg from "pg";
+import type { FastifyRequest } from "fastify";
+import { ApiError } from "../../lib/errors.js";
+import { requireUser } from "../../plugins/auth.js";
+
+export type Queryable = Pick<pg.Pool | pg.PoolClient, "query">;
+export {rolePermissions,type BusinessPermission,type BusinessRole} from "./permissions.js";
+import {rolePermissions,type BusinessPermission,type BusinessRole} from "./permissions.js";
+
+export async function requireBusinessAccess(
+  db: Queryable,
+  request: FastifyRequest,
+  businessId: string,
+  locationId?: string
+) {
+  const auth = requireUser(request);
+  const result = await db.query<{ business_role: BusinessRole }>(
+    `SELECT bm.business_role
+      FROM business_memberships bm
+      WHERE bm.business_id=$1 AND bm.user_id=$2 AND bm.status='active'
+        AND ($3::uuid IS NULL OR bm.business_role<>'staff' OR EXISTS (
+          SELECT 1 FROM staff_members sm
+           WHERE sm.business_id=bm.business_id AND sm.user_id=bm.user_id
+             AND (sm.location_id IS NULL OR sm.location_id=$3)
+        ))
+      LIMIT 1`,
+    [businessId, auth.sub, locationId ?? null]
+  );
+  if (!result.rowCount) {
+    throw new ApiError(403, "BUSINESS_SCOPE_REQUIRED", "You cannot access this business or location.");
+  }
+  return { ...auth, businessRole: result.rows[0]!.business_role };
+}
+
+export async function requireBusinessRole(
+  db: Queryable, request: FastifyRequest, businessId: string, roles: BusinessRole[]
+) {
+  const membership = await requireBusinessAccess(db, request, businessId);
+  if (!roles.includes(membership.businessRole)) {
+    throw new ApiError(403, "BUSINESS_PERMISSION_REQUIRED", "Your business role does not allow this action.");
+  }
+  return membership;
+}
+
+export async function requireBusinessPermission(
+  db: Queryable, request: FastifyRequest, businessId: string,
+  permission: BusinessPermission
+) {
+  const membership = await requireBusinessAccess(db, request, businessId);
+  if (!rolePermissions[membership.businessRole].has(permission)) {
+    throw new ApiError(403, "BUSINESS_PERMISSION_REQUIRED", "This business permission is required.");
+  }
+  return membership;
+}
+
+const notificationCopy: Record<string, { title: string; body: string }> = {
+  BOOKING_CREATED: { title: "Заявка отправлена", body: "Бронирование создано и ожидает подтверждения." },
+  BOOKING_CONFIRMED: { title: "Бронирование подтверждено", body: "Бизнес подтвердил ваше бронирование." },
+  BOOKING_CANCELLED_BY_CUSTOMER: { title: "Бронирование отменено", body: "Отмена бронирования сохранена." },
+  BOOKING_RESCHEDULED: { title: "Время изменено", body: "Бронирование перенесено на новое время." },
+  MESSAGE_RECEIVED: { title: "Новое сообщение", body: "Вам ответили в чате с бизнесом." },
+  COUPON_CLAIMED: { title: "Купон сохранён", body: "Купон добавлен в ваш кошелёк." }
+};
+
+export async function createNotificationEvent(
+  db: Queryable,
+  input: {
+    type: string; aggregateType: string; aggregateId: string; recipientId: string;
+    actorId?: string; businessId?: string; locationId?: string; payload?: Record<string, unknown>;
+    deduplicationKey: string; deepLink?: string;
+  }
+) {
+  const copy = notificationCopy[input.type] ?? { title: "Ateno", body: "У вас новое событие." };
+  const event = await db.query<{ id: string }>(
+    `INSERT INTO notification_events(
+       event_type,aggregate_type,aggregate_id,actor_id,recipient_id,payload_json,deduplication_key
+     ) VALUES($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT(deduplication_key) DO UPDATE SET deduplication_key=excluded.deduplication_key
+     RETURNING id`,
+    [input.type, input.aggregateType, input.aggregateId, input.actorId ?? null,
+      input.recipientId, input.payload ?? {}, input.deduplicationKey]
+  );
+  await db.query(
+    `INSERT INTO notifications(
+       recipient_user_id,recipient_role,business_id,location_id,type,localization_key,
+       template_variables,title,body,data_json,deduplication_key
+     ) SELECT $1,u.role,$2,$3,$4,$5,$6,$7,$8,$9,$10 FROM users u WHERE u.id=$1
+     ON CONFLICT(deduplication_key) DO NOTHING`,
+    [input.recipientId, input.businessId ?? null, input.locationId ?? null, input.type,
+      `notifications.${input.type.toLowerCase()}`, input.payload ?? {}, copy.title, copy.body,
+      { ...(input.payload ?? {}), deepLink: input.deepLink }, `notification:${input.deduplicationKey}`]
+  );
+  return event.rows[0]!.id;
+}

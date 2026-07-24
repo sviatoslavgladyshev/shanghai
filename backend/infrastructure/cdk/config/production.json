@@ -1,0 +1,15 @@
+{
+  "region": "ap-east-1",
+  "account": "729545760730",
+  "natGateways": 2,
+  "multiAzDatabase": true,
+  "databaseInstanceType": "t4g.small",
+  "apiDesiredCount": 2,
+  "logRetentionDays": 90,
+  "deletionProtection": true,
+  "corsOrigins": "https://business.example.com",
+  "workerEnabled": false
+  ,"cognitoDomainPrefix": "ateno-729545760730"
+  ,"mobileCallbackUrls": ["ateno://auth/callback"]
+  ,"webCallbackUrls": ["https://business.example.com/auth/callback"]
+}

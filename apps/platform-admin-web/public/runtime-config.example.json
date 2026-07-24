@@ -1,0 +1,1 @@
+{"apiBaseUrl":"https://api.example","cognitoUserPoolId":"region_pool","cognitoHostedUiDomain":"https://example.auth.region.amazoncognito.com","cognitoIssuer":"https://cognito-idp.region.amazonaws.com/region_pool","cognitoAdminClientId":"client-id"}

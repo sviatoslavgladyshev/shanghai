@@ -1,0 +1,58 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mvp/data/platform/platform_models.dart';
+
+void main() {
+  test('parses booking money and lifecycle fields from the API', () {
+    final booking = BookingSummary.fromJson({
+      'id': 'booking-1',
+      'status': 'CONFIRMED',
+      'confirmation_code': 'AT-12345678',
+      'timezone': 'Asia/Shanghai',
+      'starts_at': '2026-08-01T10:00:00.000Z',
+      'total_minor': '16800',
+      'discount_minor': '2000',
+      'party_size': 2,
+      'currency': 'CNY',
+    });
+    expect(booking.totalMinor, 16800);
+    expect(booking.discountMinor, 2000);
+    expect(booking.status, 'CONFIRMED');
+  });
+
+  test('uses Russian coupon title and claim state', () {
+    final coupon = CouponSummary.fromJson({
+      'id': 'coupon-1',
+      'title': {'ru': 'Скидка 20%', 'en': '20% off'},
+      'status': 'ACTIVE',
+      'expires_at': '2026-09-01T00:00:00.000Z',
+      'claimed': true,
+    });
+    expect(coupon.title, 'Скидка 20%');
+    expect(coupon.claimed, isTrue);
+  });
+
+  test('parses conversation unread count from PostgreSQL strings', () {
+    final conversation = ConversationSummary.fromJson({
+      'id': 'conversation-1',
+      'status': 'AWAITING_BUSINESS',
+      'category': 'BOOKING_QUESTION',
+      'last_message': 'Можно прийти раньше?',
+      'unread_count': '3',
+    });
+    expect(conversation.unreadCount, 3);
+  });
+
+  test('parses notification deep-link metadata', () {
+    final notification = NotificationSummary.fromJson({
+      'id': 'notification-1',
+      'type': 'BOOKING_CONFIRMED',
+      'title': 'Подтверждено',
+      'body': 'Бизнес подтвердил бронирование',
+      'created_at': '2026-07-24T00:00:00.000Z',
+      'read_at': null,
+      'data_json': {'deepLink': '/bookings/booking-1'},
+    });
+    expect(notification.read, isFalse);
+    expect(notification.data['deepLink'], '/bookings/booking-1');
+  });
+}

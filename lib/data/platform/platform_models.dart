@@ -1,0 +1,94 @@
+class BookingSummary {
+  final String id, status, confirmationCode, timezone;
+  final DateTime startsAt;
+  final int totalMinor, discountMinor, partySize;
+  final String currency;
+  const BookingSummary({
+    required this.id,
+    required this.status,
+    required this.confirmationCode,
+    required this.timezone,
+    required this.startsAt,
+    required this.totalMinor,
+    required this.discountMinor,
+    required this.partySize,
+    required this.currency,
+  });
+  factory BookingSummary.fromJson(Map<String, dynamic> j) => BookingSummary(
+    id: j['id'],
+    status: j['status'],
+    confirmationCode: j['confirmation_code'],
+    timezone: j['timezone'],
+    startsAt: DateTime.parse(j['starts_at']),
+    totalMinor: int.parse(j['total_minor'].toString()),
+    discountMinor: int.parse(j['discount_minor'].toString()),
+    partySize: j['party_size'],
+    currency: j['currency'],
+  );
+}
+
+class CouponSummary {
+  final String id, title, status;
+  final DateTime expiresAt;
+  final bool claimed;
+  const CouponSummary({
+    required this.id,
+    required this.title,
+    required this.status,
+    required this.expiresAt,
+    required this.claimed,
+  });
+  factory CouponSummary.fromJson(Map<String, dynamic> j) => CouponSummary(
+    id: j['id'],
+    title: (j['title']?['ru'] ?? j['title']?['en'] ?? 'Купон').toString(),
+    status: j['status'],
+    expiresAt: DateTime.parse(j['expires_at']),
+    claimed: j['claimed'] == true,
+  );
+}
+
+class ConversationSummary {
+  final String id, status, category, lastMessage;
+  final int unreadCount;
+  const ConversationSummary({
+    required this.id,
+    required this.status,
+    required this.category,
+    required this.lastMessage,
+    required this.unreadCount,
+  });
+  factory ConversationSummary.fromJson(Map<String, dynamic> j) =>
+      ConversationSummary(
+        id: j['id'],
+        status: j['status'],
+        category: j['category'],
+        lastMessage: j['last_message']?.toString() ?? '',
+        unreadCount: int.parse((j['unread_count'] ?? 0).toString()),
+      );
+}
+
+class NotificationSummary {
+  final String id, type, title, body;
+  final DateTime createdAt;
+  final bool read;
+  final Map<String, dynamic> data;
+  const NotificationSummary({
+    required this.id,
+    required this.type,
+    required this.title,
+    required this.body,
+    required this.createdAt,
+    required this.read,
+    required this.data,
+  });
+  factory NotificationSummary.fromJson(Map<String, dynamic> j) =>
+      NotificationSummary(
+        id: j['id'],
+        type: j['type'],
+        title: j['title'],
+        body: j['body'],
+        createdAt: DateTime.parse(j['created_at']),
+        read: j['read_at'] != null,
+        data: Map<String, dynamic>.from(j['data_json'] ?? {}),
+      );
+}

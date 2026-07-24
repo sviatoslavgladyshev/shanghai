@@ -1,0 +1,672 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  CfnOutput,
+  CfnParameter,
+  CustomResource,
+  Duration,
+  IgnoreMode,
+  RemovalPolicy,
+  Stack,
+  type StackProps,
+  aws_certificatemanager as acm,
+  aws_cloudfront as cloudfront,
+  aws_cloudfront_origins as origins,
+  aws_cognito as cognito,
+  custom_resources as cr,
+  aws_ec2 as ec2,
+  aws_ecs as ecs,
+  aws_ecs_patterns as patterns,
+  aws_ecr_assets as ecrAssets,
+  aws_elasticloadbalancingv2 as elbv2,
+  aws_logs as logs,
+  aws_lambda as lambda,
+  aws_iam as iam,
+  aws_rds as rds,
+  aws_s3 as s3,
+  aws_s3_deployment as s3deploy,
+  aws_secretsmanager as secrets
+} from "aws-cdk-lib";
+import type { Construct } from "constructs";
+
+type Configuration = {
+  region: string;
+  natGateways: number;
+  multiAzDatabase: boolean;
+  databaseInstanceType: string;
+  apiDesiredCount: number;
+  logRetentionDays: number;
+  deletionProtection: boolean;
+  corsOrigins: string;
+  workerEnabled: boolean;
+  vapidSecretArn?: string;
+  vapidPublicKey?: string;
+  apnsSecretArn?: string;
+  cognitoDomainPrefix?: string;
+  mobileCallbackUrls?: string[];
+  webCallbackUrls?: string[];
+  domainName?: string;
+  certificateArn?: string;
+  googleIdentityProviderSecretArn?: string;
+  appleIdentityProviderSecretArn?: string;
+};
+
+export class AtenoPlatformStack extends Stack {
+  constructor(scope: Construct, id: string, props: StackProps & { configuration: Configuration }) {
+    super(scope, id, props);
+    const c = props.configuration;
+    if ((c.domainName && !c.certificateArn) || (!c.domainName && c.certificateArn)) {
+      throw new Error("domainName and certificateArn must be configured together");
+    }
+
+    const backendRoot = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../../.."
+    );
+    const repositoryRoot = path.resolve(backendRoot, "..");
+    const vapidSecretArnParameter = c.workerEnabled && !c.vapidSecretArn
+      ? new CfnParameter(this, "VapidSecretArn", {
+          type: "String",
+          noEcho: true,
+          description: "ARN of Secrets Manager JSON secret with subject, publicKey and privateKey"
+        })
+      : undefined;
+    const vapidPublicKeyParameter = c.workerEnabled && !c.vapidPublicKey
+      ? new CfnParameter(this, "VapidPublicKey", {
+          type: "String",
+          description: "Public VAPID key exposed to the browser runtime configuration"
+        })
+      : undefined;
+    const apnsSecretArnParameter = c.workerEnabled && !c.apnsSecretArn
+      ? new CfnParameter(this, "ApnsSecretArn", {
+          type: "String",
+          noEcho: true,
+          description: "ARN of Secrets Manager JSON secret with APNs privateKey, keyId, teamId and bundleId"
+        })
+      : undefined;
+    const vapidSecretArn = c.vapidSecretArn ?? vapidSecretArnParameter?.valueAsString;
+    const vapidPublicKey = c.vapidPublicKey ?? vapidPublicKeyParameter?.valueAsString;
+    const apnsSecretArn = c.apnsSecretArn ?? apnsSecretArnParameter?.valueAsString;
+
+    const vpc = new ec2.Vpc(this, "Network", {
+      maxAzs: 2,
+      natGateways: c.natGateways
+    });
+    const databaseSecret = new secrets.Secret(this, "DatabaseSecret", {
+      generateSecretString: {
+        secretStringTemplate: JSON.stringify({ username: "ateno" }),
+        generateStringKey: "password",
+        excludePunctuation: true,
+        passwordLength: 40
+      }
+    });
+    databaseSecret.applyRemovalPolicy(
+      c.deletionProtection ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY
+    );
+    const userPool = new cognito.UserPool(this, "UserPool", {
+      userPoolName: `ateno-china-${this.stackName}`,
+      selfSignUpEnabled: true,
+      signInAliases: { email: true },
+      autoVerify: { email: true },
+      passwordPolicy: {
+        minLength: 10, requireDigits: true, requireLowercase: true,
+        requireUppercase: true, requireSymbols: false
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      mfa: cognito.Mfa.OPTIONAL,
+      mfaSecondFactor: { sms: false, otp: true },
+      removalPolicy: c.deletionProtection ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY
+    });
+    const domain = userPool.addDomain("ManagedLoginDomain", {
+      cognitoDomain: {
+        domainPrefix: c.cognitoDomainPrefix ?? `ateno-${this.account}-${this.stackName.toLowerCase()}`
+      }
+    });
+    const cognitoHostedUiDomain = domain.baseUrl();
+    const cognitoIssuer =
+      `https://cognito-idp.${this.region}.${this.urlSuffix}/${userPool.userPoolId}`;
+    const oauth = {
+      flows: { authorizationCodeGrant: true },
+      scopes: [cognito.OAuthScope.OPENID, cognito.OAuthScope.EMAIL, cognito.OAuthScope.PROFILE]
+    };
+    const socialProviders: Array<"Google" | "Apple"> = [];
+    const clientProviders = [cognito.UserPoolClientIdentityProvider.COGNITO];
+    let googleProvider: cognito.UserPoolIdentityProviderGoogle | undefined;
+    if (c.googleIdentityProviderSecretArn) {
+      const secret = secrets.Secret.fromSecretCompleteArn(
+        this, "GoogleIdentityProviderSecret", c.googleIdentityProviderSecretArn
+      );
+      googleProvider = new cognito.UserPoolIdentityProviderGoogle(this, "GoogleIdentityProvider", {
+        userPool,
+        clientId: secret.secretValueFromJson("clientId").unsafeUnwrap(),
+        clientSecretValue: secret.secretValueFromJson("clientSecret"),
+        scopes: ["openid", "email", "profile"],
+        attributeMapping: {
+          email: cognito.ProviderAttribute.GOOGLE_EMAIL,
+          fullname: cognito.ProviderAttribute.GOOGLE_NAME
+        }
+      });
+      clientProviders.push(cognito.UserPoolClientIdentityProvider.GOOGLE);
+      socialProviders.push("Google");
+    }
+    let appleProvider: cognito.UserPoolIdentityProviderApple | undefined;
+    if (c.appleIdentityProviderSecretArn) {
+      const secret = secrets.Secret.fromSecretCompleteArn(
+        this, "AppleIdentityProviderSecret", c.appleIdentityProviderSecretArn
+      );
+      appleProvider = new cognito.UserPoolIdentityProviderApple(this, "AppleIdentityProvider", {
+        userPool,
+        clientId: secret.secretValueFromJson("servicesId").unsafeUnwrap(),
+        teamId: secret.secretValueFromJson("teamId").unsafeUnwrap(),
+        keyId: secret.secretValueFromJson("keyId").unsafeUnwrap(),
+        privateKeyValue: secret.secretValueFromJson("privateKey"),
+        scopes: ["name", "email"],
+        attributeMapping: {
+          email: cognito.ProviderAttribute.APPLE_EMAIL,
+          fullname: cognito.ProviderAttribute.APPLE_NAME
+        }
+      });
+      clientProviders.push(cognito.UserPoolClientIdentityProvider.APPLE);
+      socialProviders.push("Apple");
+    }
+
+    const portalBucket = new s3.Bucket(this, "BusinessPortal", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: c.deletionProtection ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+      autoDeleteObjects: !c.deletionProtection
+    });
+    const portalOrigin = origins.S3BucketOrigin.withOriginAccessControl(portalBucket);
+    const cleanUrlFunction = new cloudfront.Function(this, "BusinessPortalCleanUrls", {
+      code: cloudfront.FunctionCode.fromInline(
+        "function handler(event){var r=event.request;var u=r.uri;if(u.endsWith('/'))r.uri=u+'index.html';else if(!u.split('/').pop().includes('.'))r.uri=u+'/index.html';return r;}"
+      )
+    });
+    const portalDistribution = new cloudfront.Distribution(this, "BusinessPortalDistribution", {
+      defaultRootObject: "index.html",
+      defaultBehavior: {
+        origin: portalOrigin,
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+        functionAssociations: [{
+          function: cleanUrlFunction,
+          eventType: cloudfront.FunctionEventType.VIEWER_REQUEST
+        }]
+      },
+      additionalBehaviors: {
+        "runtime-config.json": {
+          origin: portalOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED
+        },
+        "push-sw.js": {
+          origin: portalOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED
+        }
+      },
+      priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
+      httpVersion: cloudfront.HttpVersion.HTTP2_AND_3
+    });
+    const portalUrl = `https://${portalDistribution.distributionDomainName}`;
+    const adminPortalBucket = new s3.Bucket(this, "PlatformAdminPortal", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: c.deletionProtection ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+      autoDeleteObjects: !c.deletionProtection
+    });
+    const adminPortalOrigin = origins.S3BucketOrigin.withOriginAccessControl(adminPortalBucket);
+    const adminCleanUrlFunction = new cloudfront.Function(this, "PlatformAdminCleanUrls", {
+      code: cloudfront.FunctionCode.fromInline(
+        "function handler(event){var r=event.request;var u=r.uri;if(u.endsWith('/'))r.uri=u+'index.html';else if(!u.split('/').pop().includes('.'))r.uri=u+'/index.html';return r;}"
+      )
+    });
+    const adminPortalDistribution = new cloudfront.Distribution(this, "PlatformAdminPortalDistribution", {
+      defaultRootObject: "index.html",
+      defaultBehavior: {
+        origin: adminPortalOrigin,
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+        functionAssociations: [{
+          function: adminCleanUrlFunction,
+          eventType: cloudfront.FunctionEventType.VIEWER_REQUEST
+        }]
+      },
+      additionalBehaviors: {
+        "runtime-config.json": {
+          origin: adminPortalOrigin,
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED
+        }
+      },
+      priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
+      httpVersion: cloudfront.HttpVersion.HTTP2_AND_3
+    });
+    const adminPortalUrl = `https://${adminPortalDistribution.distributionDomainName}`;
+    const localWebOrigins = ["http://localhost:3000", "http://127.0.0.1:3000"];
+    const webCallbackUrls = [
+      `${portalUrl}/auth/callback`,
+      ...localWebOrigins.map((origin) => `${origin}/auth/callback`),
+      ...(c.webCallbackUrls ?? [])
+    ].filter((value, index, values) => values.indexOf(value) === index);
+    const webLogoutUrls = [
+      `${portalUrl}/sign-in`,
+      ...localWebOrigins.map((origin) => `${origin}/sign-in`)
+    ];
+    const mobileClient = userPool.addClient("MobileClient", {
+      generateSecret: false, preventUserExistenceErrors: true,
+      accessTokenValidity: Duration.minutes(15), idTokenValidity: Duration.minutes(15),
+      refreshTokenValidity: Duration.days(30),
+      enableTokenRevocation: true,
+      supportedIdentityProviders: clientProviders,
+      oAuth: {
+        ...oauth,
+        callbackUrls: c.mobileCallbackUrls ?? ["ateno://auth/callback"],
+        logoutUrls: ["ateno://auth/logout"]
+      }
+    });
+    const webClient = userPool.addClient("BusinessWebClient", {
+      generateSecret: false, preventUserExistenceErrors: true,
+      accessTokenValidity: Duration.minutes(15), idTokenValidity: Duration.minutes(15),
+      refreshTokenValidity: Duration.days(30),
+      enableTokenRevocation: true,
+      supportedIdentityProviders: clientProviders,
+      oAuth: {
+        ...oauth,
+        callbackUrls: webCallbackUrls,
+        logoutUrls: webLogoutUrls
+      }
+    });
+    const adminClient = userPool.addClient("PlatformAdminWebClient", {
+      generateSecret: false,
+      preventUserExistenceErrors: true,
+      accessTokenValidity: Duration.minutes(15),
+      idTokenValidity: Duration.minutes(15),
+      refreshTokenValidity: Duration.hours(8),
+      enableTokenRevocation: true,
+      supportedIdentityProviders: [cognito.UserPoolClientIdentityProvider.COGNITO],
+      oAuth: {
+        ...oauth,
+        callbackUrls: [`${adminPortalUrl}/auth/callback`, "http://localhost:3001/auth/callback"],
+        logoutUrls: [`${adminPortalUrl}/sign-in`, "http://localhost:3001/sign-in"]
+      }
+    });
+    if (googleProvider) {
+      mobileClient.node.addDependency(googleProvider);
+      webClient.node.addDependency(googleProvider);
+    }
+    if (appleProvider) {
+      mobileClient.node.addDependency(appleProvider);
+      webClient.node.addDependency(appleProvider);
+    }
+    const database = new rds.DatabaseInstance(this, "Database", {
+      engine: rds.DatabaseInstanceEngine.postgres({
+        // ap-east-1 does not offer 16.3. CDK 2.262 does not yet expose a
+        // VER_16_14 constant, so declare the region-supported version.
+        version: rds.PostgresEngineVersion.of("16.14", "16")
+      }),
+      vpc,
+      credentials: rds.Credentials.fromSecret(databaseSecret),
+      databaseName: "ateno_china",
+      instanceType: new ec2.InstanceType(c.databaseInstanceType),
+      multiAz: c.multiAzDatabase,
+      allocatedStorage: 30,
+      maxAllocatedStorage: 200,
+      storageEncrypted: true,
+      backupRetention: Duration.days(c.deletionProtection ? 14 : 3),
+      deletionProtection: c.deletionProtection,
+      removalPolicy: c.deletionProtection ? RemovalPolicy.RETAIN : RemovalPolicy.SNAPSHOT,
+      publiclyAccessible: false
+    });
+    const media = new s3.Bucket(this, "Media", {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      versioned: true,
+      removalPolicy: RemovalPolicy.RETAIN
+    });
+    const cluster = new ecs.Cluster(this, "Cluster", {
+      vpc,
+      containerInsightsV2: ecs.ContainerInsights.ENABLED
+    });
+
+    const apiImage = ecs.ContainerImage.fromAsset(backendRoot, {
+      file: "apps/api/Dockerfile",
+      platform: ecrAssets.Platform.LINUX_ARM64,
+      // CDK stages assets below infrastructure/cdk/cdk.out. Excluding them at
+      // the CDK fingerprint/copy layer prevents a previous output directory
+      // from recursively becoming part of the next Docker asset.
+      ignoreMode: IgnoreMode.GLOB,
+      exclude: [
+        "cdk.out",
+        "cdk.out/**",
+        "**/cdk.out",
+        "**/cdk.out/**",
+        "node_modules",
+        "**/node_modules/**",
+        "**/dist/**",
+        "**/.next/**",
+        "**/.vite/**"
+      ]
+    });
+    const environment = {
+      NODE_ENV: "production",
+      PORT: "8080",
+      LOG_LEVEL: "info",
+      DB_HOST: database.dbInstanceEndpointAddress,
+      DB_PORT: database.dbInstanceEndpointPort,
+      DB_NAME: "ateno_china",
+      DB_SSL: "true",
+      DB_SSL_CA_PATH: "/app/certs/rds-global-bundle.pem",
+      COGNITO_USER_POOL_ID: userPool.userPoolId,
+      COGNITO_CLIENT_IDS: `${mobileClient.userPoolClientId},${webClient.userPoolClientId},${adminClient.userPoolClientId}`,
+      COGNITO_DOMAIN: cognitoHostedUiDomain,
+      BUSINESS_PORTAL_URL: portalUrl,
+      CORS_ORIGINS: [portalUrl, adminPortalUrl, "http://localhost:3001",
+        ...localWebOrigins, ...c.corsOrigins.split(",")]
+        .map((origin) => origin.trim()).filter(Boolean)
+        .filter((value, index, values) => values.indexOf(value) === index).join(","),
+      S3_BUCKET: media.bucketName,
+      S3_REGION: this.region,
+      S3_FORCE_PATH_STYLE: "false",
+      AMAP_BASE_URL: "https://restapi.amap.com"
+    };
+    const secretEnvironment = {
+      DB_USER: ecs.Secret.fromSecretsManager(databaseSecret, "username"),
+      DB_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, "password")
+    };
+    const certificate = c.certificateArn
+      ? acm.Certificate.fromCertificateArn(this, "ApiCertificate", c.certificateArn)
+      : undefined;
+    const service = new patterns.ApplicationLoadBalancedFargateService(this, "Api", {
+      cluster,
+      desiredCount: c.apiDesiredCount,
+      publicLoadBalancer: true,
+      openListener: false,
+      runtimePlatform: {
+        cpuArchitecture: ecs.CpuArchitecture.ARM64,
+        operatingSystemFamily: ecs.OperatingSystemFamily.LINUX
+      },
+      circuitBreaker: { rollback: true },
+      minHealthyPercent: 0,
+      maxHealthyPercent: 200,
+      healthCheckGracePeriod: Duration.minutes(5),
+      certificate,
+      protocol: certificate ? elbv2.ApplicationProtocol.HTTPS : elbv2.ApplicationProtocol.HTTP,
+      redirectHTTP: Boolean(certificate),
+      taskImageOptions: {
+        image: apiImage,
+        containerName: "api",
+        containerPort: 8080,
+        environment,
+        secrets: secretEnvironment,
+        logDriver: ecs.LogDrivers.awsLogs({
+          streamPrefix: "api",
+          logRetention: c.logRetentionDays >= 90
+            ? logs.RetentionDays.THREE_MONTHS
+            : logs.RetentionDays.TWO_WEEKS
+        })
+      }
+    });
+    // The pattern emits direct-origin convenience outputs. Remove them so the
+    // only client-facing API output is the CloudFront HTTPS distribution.
+    service.node.tryRemoveChild("LoadBalancerDNS");
+    service.node.tryRemoveChild("ServiceURL");
+
+    const migration = service.taskDefinition.addContainer("migration", {
+      image: apiImage,
+      essential: false,
+      command: ["node", "dist/database/migrate.js"],
+      environment,
+      secrets: secretEnvironment,
+      logging: ecs.LogDrivers.awsLogs({
+        streamPrefix: "migration",
+        logRetention: c.logRetentionDays >= 90
+          ? logs.RetentionDays.THREE_MONTHS
+          : logs.RetentionDays.TWO_WEEKS
+      })
+    });
+    service.taskDefinition.defaultContainer!.addContainerDependencies({
+      container: migration,
+      condition: ecs.ContainerDependencyCondition.SUCCESS
+    });
+    service.targetGroup.configureHealthCheck({
+      path: "/api/v1/ready",
+      healthyHttpCodes: "200",
+      interval: Duration.seconds(30)
+    });
+    database.connections.allowDefaultPortFrom(service.service);
+    databaseSecret.grantRead(service.taskDefinition.executionRole!);
+    media.grantReadWrite(service.taskDefinition.taskRole);
+    service.taskDefinition.taskRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      actions: ["cognito-idp:ListUsers"],
+      resources: [userPool.userPoolArn]
+    }));
+
+    const cloudFrontOrigins = new cr.AwsCustomResource(this, "CloudFrontOriginPrefixList", {
+      onUpdate: {
+        service: "EC2",
+        action: "describeManagedPrefixLists",
+        parameters: {
+          Filters: [{
+            Name: "prefix-list-name",
+            Values: ["com.amazonaws.global.cloudfront.origin-facing"]
+          }]
+        },
+        physicalResourceId: cr.PhysicalResourceId.of("cloudfront-origin-facing")
+      },
+      policy: cr.AwsCustomResourcePolicy.fromSdkCalls({
+        resources: cr.AwsCustomResourcePolicy.ANY_RESOURCE
+      }),
+      installLatestAwsSdk: false
+    });
+    service.loadBalancer.connections.allowFrom(
+      ec2.Peer.prefixList(cloudFrontOrigins.getResponseField("PrefixLists.0.PrefixListId")),
+      ec2.Port.tcp(80),
+      "CloudFront origin-facing network only"
+    );
+    const apiDistribution = new cloudfront.Distribution(this, "ApiDistribution", {
+      defaultBehavior: {
+        origin: new origins.LoadBalancerV2Origin(service.loadBalancer, {
+          protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY
+        }),
+        allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+        cachedMethods: cloudfront.CachedMethods.CACHE_GET_HEAD_OPTIONS,
+        cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+        originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        compress: true
+      },
+      priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
+      httpVersion: cloudfront.HttpVersion.HTTP2_AND_3
+    });
+    const apiUrl = `https://${apiDistribution.distributionDomainName}`;
+
+    let apnsPlatformArn = "DISABLED";
+    let apnsSandboxPlatformArn = "DISABLED";
+    if (c.workerEnabled && apnsSecretArn) {
+      const apnsSecret = secrets.Secret.fromSecretCompleteArn(
+        this, "ApnsCredentialsSecret", apnsSecretArn
+      );
+      const apnsHandler = new lambda.Function(this, "ApnsPlatformApplicationHandler", {
+        runtime: lambda.Runtime.NODEJS_22_X,
+        handler: "index.handler",
+        timeout: Duration.minutes(2),
+        code: lambda.Code.fromInline(`
+const {SecretsManagerClient,GetSecretValueCommand}=require("@aws-sdk/client-secrets-manager");
+const {SNSClient,CreatePlatformApplicationCommand,SetPlatformApplicationAttributesCommand,DeletePlatformApplicationCommand}=require("@aws-sdk/client-sns");
+const sm=new SecretsManagerClient({});const sns=new SNSClient({});
+exports.handler=async(event)=>{
+  if(event.RequestType==="Delete"){
+    if(event.PhysicalResourceId&&event.PhysicalResourceId.startsWith("arn:"))
+      await sns.send(new DeletePlatformApplicationCommand({PlatformApplicationArn:event.PhysicalResourceId}));
+    return {PhysicalResourceId:event.PhysicalResourceId};
+  }
+  const value=await sm.send(new GetSecretValueCommand({SecretId:event.ResourceProperties.SecretArn}));
+  const secret=JSON.parse(value.SecretString||"{}");
+  const required=["privateKey","keyId","teamId","bundleId"];
+  for(const key of required)if(!secret[key])throw new Error("APNs secret requires "+required.join(", "));
+  if(secret.bundleId!=="com.expand.com")throw new Error("APNs bundleId must be com.expand.com");
+  const Attributes={
+    PlatformPrincipal:secret.keyId,
+    PlatformCredential:secret.privateKey,
+    ApplePlatformTeamID:secret.teamId,
+    ApplePlatformBundleID:secret.bundleId
+  };
+  if(event.RequestType==="Create"){
+    const result=await sns.send(new CreatePlatformApplicationCommand({Name:event.ResourceProperties.Name,Platform:event.ResourceProperties.Platform,Attributes}));
+    return {PhysicalResourceId:result.PlatformApplicationArn,Data:{Arn:result.PlatformApplicationArn}};
+  }
+  await sns.send(new SetPlatformApplicationAttributesCommand({PlatformApplicationArn:event.PhysicalResourceId,Attributes}));
+  return {PhysicalResourceId:event.PhysicalResourceId,Data:{Arn:event.PhysicalResourceId}};
+};`)
+      });
+      apnsSecret.grantRead(apnsHandler);
+      apnsHandler.addToRolePolicy(new iam.PolicyStatement({
+        actions: [
+          "sns:CreatePlatformApplication",
+          "sns:SetPlatformApplicationAttributes",
+          "sns:DeletePlatformApplication"
+        ],
+        resources: ["*"]
+      }));
+      const apnsProvider = new cr.Provider(this, "ApnsPlatformApplicationProvider", {
+        onEventHandler: apnsHandler
+      });
+      const apns = new CustomResource(this, "ApnsPlatformApplication", {
+        serviceToken: apnsProvider.serviceToken,
+        properties: {
+          SecretArn: apnsSecret.secretArn,
+          Name: `ateno-${this.stackName.toLowerCase()}-ios`,
+          Platform: "APNS"
+        }
+      });
+      const apnsSandbox = new CustomResource(this, "ApnsSandboxPlatformApplication", {
+        serviceToken: apnsProvider.serviceToken,
+        properties: {
+          SecretArn: apnsSecret.secretArn,
+          Name: `ateno-${this.stackName.toLowerCase()}-ios-sandbox`,
+          Platform: "APNS_SANDBOX"
+        }
+      });
+      apnsPlatformArn = apns.getAttString("Arn");
+      apnsSandboxPlatformArn = apnsSandbox.getAttString("Arn");
+    }
+
+    if (c.workerEnabled) {
+      const workerImage = ecs.ContainerImage.fromAsset(backendRoot, {
+        file: "apps/worker/Dockerfile",
+        platform: ecrAssets.Platform.LINUX_ARM64,
+        ignoreMode: IgnoreMode.GLOB,
+        exclude: ["cdk.out","cdk.out/**","**/cdk.out","**/cdk.out/**","node_modules","**/node_modules/**","**/dist/**"]
+      });
+      const vapidSecret = vapidSecretArn
+        ? secrets.Secret.fromSecretCompleteArn(this, "VapidProviderSecret", vapidSecretArn)
+        : undefined;
+      const workerTask = new ecs.FargateTaskDefinition(this, "WorkerTask", {
+        cpu: 256, memoryLimitMiB: 512,
+        runtimePlatform: { cpuArchitecture: ecs.CpuArchitecture.ARM64, operatingSystemFamily: ecs.OperatingSystemFamily.LINUX }
+      });
+      workerTask.addContainer("notification-worker", {
+        image: workerImage,
+        environment: {
+          NODE_ENV:"production",DB_HOST:database.dbInstanceEndpointAddress,
+          DB_PORT:database.dbInstanceEndpointPort,DB_NAME:"ateno_china",
+          DB_SSL:"true",DB_SSL_CA_PATH:"/app/certs/rds-global-bundle.pem"
+        },
+        secrets: {
+          DB_USER:ecs.Secret.fromSecretsManager(databaseSecret,"username"),
+          DB_PASSWORD:ecs.Secret.fromSecretsManager(databaseSecret,"password"),
+          ...(vapidSecret ? {
+            VAPID_SUBJECT:ecs.Secret.fromSecretsManager(vapidSecret,"subject"),
+            VAPID_PUBLIC_KEY:ecs.Secret.fromSecretsManager(vapidSecret,"publicKey"),
+            VAPID_PRIVATE_KEY:ecs.Secret.fromSecretsManager(vapidSecret,"privateKey")
+          } : {})
+        },
+        logging:ecs.LogDrivers.awsLogs({streamPrefix:"notification-worker",logRetention:logs.RetentionDays.TWO_WEEKS})
+      });
+      const workerService = new ecs.FargateService(this,"WorkerService",{
+        cluster,taskDefinition:workerTask,desiredCount:1,
+        circuitBreaker:{rollback:true},minHealthyPercent:0,maxHealthyPercent:200
+      });
+      database.connections.allowDefaultPortFrom(workerService);
+      workerTask.addToTaskRolePolicy(new iam.PolicyStatement({
+        actions:["sns:Publish"],
+        resources:["*"]
+      }));
+      databaseSecret.grantRead(workerTask.executionRole!);
+      vapidSecret?.grantRead(workerTask.executionRole!);
+    }
+
+    new s3deploy.BucketDeployment(this, "BusinessPortalDeployment", {
+      destinationBucket: portalBucket,
+      distribution: portalDistribution,
+      distributionPaths: ["/*"],
+      sources: [
+        s3deploy.Source.asset(path.join(repositoryRoot, "apps/business-web/out")),
+        s3deploy.Source.data("runtime-config.json", this.toJsonString({
+          environment: "production",
+          authMode: "cognito",
+          apiBaseUrl: apiUrl,
+          cognitoUserPoolId: userPool.userPoolId,
+          cognitoHostedUiDomain,
+          cognitoIssuer,
+          cognitoWebClientId: webClient.userPoolClientId,
+          socialProviders,
+          ...(vapidPublicKey ? { vapidPublicKey } : {})
+        }))
+      ]
+    });
+    new s3deploy.BucketDeployment(this, "PlatformAdminPortalDeployment", {
+      destinationBucket: adminPortalBucket,
+      distribution: adminPortalDistribution,
+      distributionPaths: ["/*"],
+      sources: [
+        s3deploy.Source.asset(path.join(repositoryRoot, "apps/platform-admin-web/out")),
+        s3deploy.Source.data("runtime-config.json", this.toJsonString({
+          apiBaseUrl: apiUrl,
+          cognitoUserPoolId: userPool.userPoolId,
+          cognitoHostedUiDomain,
+          cognitoIssuer,
+          cognitoAdminClientId: adminClient.userPoolClientId
+        }))
+      ]
+    });
+
+    new CfnOutput(this, "CloudFrontApiUrl", {
+      value: apiUrl,
+      description: "Public HTTPS API base URL; clients must use this output"
+    });
+    new CfnOutput(this, "AlbOriginUrl", {
+      value: `http://${service.loadBalancer.loadBalancerDnsName}`,
+      description: "CloudFront origin diagnostics only; blocked except from CloudFront and never a client URL"
+    });
+    new CfnOutput(this, "ApiReadinessUrl", { value: `${apiUrl}/api/v1/ready` });
+    new CfnOutput(this, "BusinessPortalUrl", { value: portalUrl });
+    new CfnOutput(this, "PlatformAdminPortalUrl", { value: adminPortalUrl });
+    new CfnOutput(this, "WorkerStatus", {
+      value: c.workerEnabled ? "ENABLED_DATABASE_OUTBOX" : "DISABLED",
+      description: "Notification delivery worker status"
+    });
+    new CfnOutput(this, "ImageArchitecture", { value: "linux/arm64" });
+    new CfnOutput(this, "CognitoUserPoolId", { value: userPool.userPoolId });
+    new CfnOutput(this, "CognitoMobileClientId", { value: mobileClient.userPoolClientId });
+    new CfnOutput(this, "CognitoBusinessWebClientId", { value: webClient.userPoolClientId });
+    new CfnOutput(this, "CognitoPlatformAdminWebClientId", { value: adminClient.userPoolClientId });
+    new CfnOutput(this, "CognitoDomain", {
+      value: cognitoHostedUiDomain,
+      description: "Full Cognito hosted UI domain"
+    });
+    new CfnOutput(this, "CognitoIssuer", {
+      value: cognitoIssuer,
+      description: "Cognito user-pool OIDC issuer"
+    });
+    new CfnOutput(this, "CognitoHostedUiUrl", {
+      value: `${cognitoHostedUiDomain}/login?client_id=${webClient.userPoolClientId}&response_type=code&scope=openid+email+profile&redirect_uri=${portalUrl}/auth/callback`
+    });
+    new CfnOutput(this, "SnsApnsPlatformApplicationArn", { value: apnsPlatformArn });
+    new CfnOutput(this, "SnsApnsSandboxPlatformApplicationArn", { value: apnsSandboxPlatformArn });
+  }
+}

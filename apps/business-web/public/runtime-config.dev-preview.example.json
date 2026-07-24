@@ -1,0 +1,12 @@
+{
+  "environment": "dev_preview",
+  "authMode": "cognito",
+  "apiBaseUrl": "https://d25ignn68vj6do.cloudfront.net",
+  "cognitoUserPoolId": "ap-east-1_8ucf69Kkb",
+  "cognitoHostedUiDomain": "https://ateno-729545760730-dev.auth.ap-east-1.amazoncognito.com",
+  "cognitoIssuer": "https://cognito-idp.ap-east-1.amazonaws.com/ap-east-1_8ucf69Kkb",
+  "cognitoWebClientId": "51nk7i0fmj05n5uddfb6q3o3s3",
+  "socialProviders": [],
+  "businessId": "10000000-0000-4000-8000-000000000001",
+  "vapidPublicKey": "BFo8ydRBnG3qhiIa3-ftKvaqnZIYzy9hJ_R8h7X1c-MFFlffeqX2CpOqN_O977NkEtXwBTQN56bO59Lqg50KMTA"
+}

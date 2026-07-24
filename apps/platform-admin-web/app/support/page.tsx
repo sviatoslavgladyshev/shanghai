@@ -1,0 +1,2 @@
+import {AdminShell} from "@/components/admin-shell";
+export default function Support(){return <AdminShell><h1>Controlled support</h1><div className="card"><p>Membership corrections, invitation revocation and business status changes require a reason and are enforced and audited by the API.</p><p className="muted">Token impersonation and arbitrary database editing are intentionally unavailable.</p></div></AdminShell>}

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show kReleaseMode;
 
+import '../core/config/app_environment.dart';
 import '../ui/widgets/buttons/toggle.dart' show AppThemeMode;
 
 // ┌──────────────────────────────────────────────────────────┐
@@ -39,14 +40,15 @@ const bool _enableDevPreview = false;
 /// is what produces a store upload) always run the normal app flow, even if
 /// [_enableDevPreview] was accidentally left on. No need to remember to flip
 /// the flag before shipping — only debug/profile runs ever see dev preview.
-const bool _devPreviewActive = _enableDevPreview && !kReleaseMode;
+final bool _devPreviewActive =
+    _enableDevPreview && AppEnvironmentConfig.allowsMockData && !kReleaseMode;
 
-const String? devPreviewScreen = _devPreviewActive ? 'scan_flow_screen' : null;
+String? get devPreviewScreen => _devPreviewActive ? 'scan_flow_screen' : null;
 
 /// When true, [CameraView] skips the camera permission prompt and goes straight
 /// to mock capture mode. Enable when running on iOS Simulator where the real
 /// camera is unavailable.
-const bool devPreviewSkipCamera = _devPreviewActive;
+bool get devPreviewSkipCamera => _devPreviewActive;
 
 /// Dev-preview only: when previewing 'post_signup_onboarding_flow_screen',
 /// jumps straight to this phase with mock answers instead of restoring real
@@ -54,7 +56,7 @@ const bool devPreviewSkipCamera = _devPreviewActive;
 ///   'welcomeIntro' | 'intro' | 'scan' | 'questionnaire' | 'socialProof' |
 ///   'comparison' | 'processing' | 'welcome'
 /// Set to null to restore real progress as usual.
-const String? devPreviewOnboardingPhase = _devPreviewActive ? 'intro' : null;
+String? get devPreviewOnboardingPhase => _devPreviewActive ? 'intro' : null;
 
 /// Dev-preview only: when [devPreviewOnboardingPhase] is 'questionnaire',
 /// picks which question (0-based, 0-9) to land on.

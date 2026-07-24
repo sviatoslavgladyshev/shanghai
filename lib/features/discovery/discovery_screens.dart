@@ -14,6 +14,7 @@ import '../../data/discovery/discovery_repository.dart';
 import '../../l10n/app_strings.dart';
 import 'amap_map_view.dart';
 import 'discovery_preferences.dart';
+import '../platform/platform_screens.dart';
 
 const _cities = [
   'Шанхай',
@@ -354,7 +355,7 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
     DiscoveryPreferences.instance.load();
     final theme = context.appTheme;
     final strings = AppStrings.of(context);
-    final results = DemoDiscoveryRepository.instance.businesses(
+    final results = DiscoveryRepositories.current.businesses(
       city: _city,
       query: _query,
     );
@@ -627,7 +628,7 @@ class BusinessDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.appTheme;
     final strings = AppStrings.of(context);
-    final repository = DemoDiscoveryRepository.instance;
+    final repository = DiscoveryRepositories.current;
     return ColoredBox(
       color: theme.background,
       child: Stack(
@@ -678,6 +679,37 @@ class BusinessDetailScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 18),
                       Text(business.description.ru, style: theme.text.body),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _GlassButton(
+                              label: 'Забронировать',
+                              icon: Icons.calendar_month_rounded,
+                              onTap: () => Navigator.push(
+                                context,
+                                platformRoute(
+                                  BookingFlowScreen(
+                                    businessId: business.id,
+                                    businessName: business.name.ru,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: _GlassButton(
+                              label: 'Написать',
+                              icon: Icons.forum_rounded,
+                              onTap: () => Navigator.push(
+                                context,
+                                platformRoute(const ConversationsScreen()),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                       const SizedBox(height: 22),
                       GestureDetector(
                         behavior: HitTestBehavior.opaque,
@@ -848,7 +880,7 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
-    final matches = DemoDiscoveryRepository.instance.businesses(query: _query);
+    final matches = DiscoveryRepositories.current.businesses(query: _query);
     final businesses = _category == null
         ? matches
         : matches.where((item) => item.category == _category).toList();
@@ -1479,7 +1511,7 @@ class SavedPlacesScreen extends StatelessWidget {
   const SavedPlacesScreen({super.key});
   @override
   Widget build(BuildContext context) {
-    final repo = DemoDiscoveryRepository.instance;
+    final repo = DiscoveryRepositories.current;
     final theme = context.appTheme;
     return SafeArea(
       child: ValueListenableBuilder<Set<String>>(
@@ -1520,7 +1552,7 @@ class TripsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final repository = DemoDiscoveryRepository.instance;
+    final repository = DiscoveryRepositories.current;
     final theme = context.appTheme;
 
     return SafeArea(
@@ -1542,6 +1574,29 @@ class TripsScreen extends StatelessWidget {
                 style: theme.text.caption,
               ),
               const SizedBox(height: 20),
+              _InfoPanel(
+                children: [
+                  Text('Мои бронирования', style: theme.text.sectionTitle),
+                  const SizedBox(height: 5),
+                  Text(
+                    'Предстоящие, завершённые и отменённые записи.',
+                    style: theme.text.caption,
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: _GlassButton(
+                      label: 'Открыть бронирования',
+                      icon: Icons.calendar_month_rounded,
+                      onTap: () => Navigator.push(
+                        context,
+                        platformRoute(const MyBookingsScreen()),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
               _InfoPanel(
                 children: [
                   Row(
@@ -1643,8 +1698,13 @@ class DiscoveryProfileScreen extends StatelessWidget {
       ),
       _ProfileDestination(
         'Уведомления',
-        'Поездки и рекомендации',
+        'Бронирования, купоны и сообщения',
         Icons.notifications_none_rounded,
+      ),
+      _ProfileDestination(
+        'Мой Ateno',
+        'Брони, купоны и сообщения',
+        Icons.dashboard_customize_rounded,
       ),
       _ProfileDestination(
         'Конфиденциальность',
@@ -1727,7 +1787,7 @@ class DiscoveryProfileScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 18),
                   ValueListenableBuilder<Set<String>>(
-                    valueListenable: DemoDiscoveryRepository.instance.savedIds,
+                    valueListenable: DiscoveryRepositories.current.savedIds,
                     builder: (context, saved, child) => Row(
                       children: [
                         _ProfileStat('${saved.length}', 'Сохранено'),
@@ -1751,7 +1811,13 @@ class DiscoveryProfileScreen extends StatelessWidget {
                 subtitle: item.subtitle,
                 onTap: () => Navigator.push(
                   context,
-                  _glassPageRoute(_ProfileDetailScreen(destination: item)),
+                  item.title == 'Уведомления'
+                      ? platformRoute(const NotificationCenterScreen())
+                      : item.title == 'Мой Ateno'
+                      ? platformRoute(const PlatformHubScreen())
+                      : _glassPageRoute(
+                          _ProfileDetailScreen(destination: item),
+                        ),
                 ),
               ),
             ),
@@ -1886,7 +1952,7 @@ class _ProfileDetailScreen extends StatelessWidget {
         return [
           Text('Последние места', style: theme.text.title),
           const SizedBox(height: 12),
-          ...DemoDiscoveryRepository.instance.businesses().map(
+          ...DiscoveryRepositories.current.businesses().map(
             (business) => Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: BusinessCard(business: business),
@@ -1931,7 +1997,7 @@ class _ProfileDetailScreen extends StatelessWidget {
             icon: Icons.delete_outline_rounded,
             onTap: () async {
               await DiscoveryPreferences.instance.clear();
-              DemoDiscoveryRepository.instance.clearSaved();
+              DiscoveryRepositories.current.clearSaved();
               if (context.mounted) {
                 _message(context, 'Локальные настройки и сохранения очищены');
               }

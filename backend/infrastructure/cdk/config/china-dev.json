@@ -1,0 +1,1 @@
+{"region":"cn-north-1","natGateways":1,"multiAzDatabase":false,"databaseInstanceType":"t4g.micro","apiDesiredCount":1,"logRetentionDays":14,"deletionProtection":false,"corsOrigins":"http://localhost:3000","workerEnabled":false}
