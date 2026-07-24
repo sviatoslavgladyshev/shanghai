@@ -9,4 +9,9 @@ describe("platform administrator permissions",()=>{
   expect(platformAdminPermissions.support.has("business.status")).toBe(false);
   expect(platformAdminPermissions.super_admin.has("business.status")).toBe(true);
  });
+ it("reserves platform-admin invitation and role management for super admin",()=>{
+  expect(platformAdminPermissions.super_admin.has("platform_admin.manage")).toBe(true);
+  expect(platformAdminPermissions.support.has("platform_admin.manage")).toBe(false);
+  expect(platformAdminPermissions.reviewer.has("platform_admin.manage")).toBe(false);
+ });
 });

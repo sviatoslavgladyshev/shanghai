@@ -1,1 +1,1 @@
-{"apiBaseUrl":"https://api.example","cognitoUserPoolId":"region_pool","cognitoHostedUiDomain":"https://example.auth.region.amazoncognito.com","cognitoIssuer":"https://cognito-idp.region.amazonaws.com/region_pool","cognitoAdminClientId":"client-id"}
+{"apiBaseUrl":"https://d25ignn68vj6do.cloudfront.net","cognitoUserPoolId":"ap-east-1_8ucf69Kkb","cognitoHostedUiDomain":"https://YOUR_DOMAIN.auth.ap-east-1.amazoncognito.com","cognitoIssuer":"https://cognito-idp.ap-east-1.amazonaws.com/ap-east-1_8ucf69Kkb","cognitoAdminClientId":"3o7q2v01pnglb7p3jpsnb6adih"}

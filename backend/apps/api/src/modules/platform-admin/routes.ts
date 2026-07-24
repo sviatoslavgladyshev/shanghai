@@ -3,14 +3,17 @@ import { z } from "zod";
 import { inTransaction, pool } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
 import { requireUser } from "../../plugins/auth.js";
-import {CognitoIdentityProviderClient,ListUsersCommand} from "@aws-sdk/client-cognito-identity-provider";
+import {CognitoIdentityProviderClient,GetUserCommand,ListUsersCommand} from "@aws-sdk/client-cognito-identity-provider";
 import {config} from "../../config.js";
 import {createHash,randomBytes} from "node:crypto";
 import {teamInvitationMailer} from "../business-management/invitation-mailer.js";
+import {platformAdminInvitationMailer} from "./invitation-mailer.js";
 
 import {platformAdminPermissions,type AdminRole} from "./permissions.js";
 type AdminContext = { sub: string; role: AdminRole };
 const uuid = z.string().uuid();
+const platformAdminRole = z.enum(["super_admin", "support", "reviewer"]);
+type PlatformAdminInvitationStatus = "pending" | "accepted" | "revoked" | "expired";
 
 const cognito=new CognitoIdentityProviderClient({region:config.S3_REGION});
 
@@ -29,6 +32,41 @@ async function requirePlatformAdmin(
     throw new ApiError(403, "PLATFORM_ADMIN_REQUIRED", "Active platform administrator access is required.");
   }
   return { sub: admin.user_sub, role: admin.role };
+}
+
+async function requireSuperAdmin(request: FastifyRequest): Promise<AdminContext> {
+  return requirePlatformAdmin(request, "platform_admin.manage");
+}
+
+function normalizeEmail(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function tokenHash(token: string): string {
+  return createHash("sha512").update(token).digest("hex");
+}
+
+function nowIsoTimestamp(value: Date): string {
+  return value.toISOString();
+}
+
+function invitationStatus(status: string, expiresAt: Date): PlatformAdminInvitationStatus {
+  if (status === "pending" && expiresAt.getTime() <= Date.now()) return "expired";
+  if (status === "accepted" || status === "revoked" || status === "expired") return status;
+  return "pending";
+}
+
+async function authenticatedEmail(request: FastifyRequest): Promise<string> {
+  const header = request.headers.authorization;
+  if (!header?.startsWith("Bearer ")) {
+    throw new ApiError(401, "AUTH_REQUIRED", "Authentication is required.");
+  }
+  const response = await cognito.send(new GetUserCommand({ AccessToken: header.slice(7) }));
+  const email = response.UserAttributes?.find(attribute => attribute.Name === "email")?.Value;
+  if (!email) {
+    throw new ApiError(422, "COGNITO_EMAIL_REQUIRED", "A verified Cognito email is required.");
+  }
+  return normalizeEmail(email);
 }
 
 async function adminAudit(input: {
@@ -163,13 +201,272 @@ export async function platformAdminRoutes(app: FastifyInstance) {
 
   app.get("/platform-admin/invitations",async request=>{
     await requirePlatformAdmin(request);
-    const result=await pool.query(`SELECT bi.id,bi.business_id AS "businessId",
-      b.public_name AS "businessName",bi.email_normalized AS email,bi.role,bi.status,
-      bi.expires_at AS "expiresAt",bi.created_at AS "createdAt",bi.revoked_at AS "revokedAt",
-      bi.accepted_at AS "acceptedAt",u.display_name AS "invitedBy"
-      FROM business_invitations bi JOIN businesses b ON b.id=bi.business_id
-      JOIN users u ON u.id=bi.invited_by_sub ORDER BY bi.created_at DESC LIMIT 250`);
+    const result=await pool.query(`SELECT i.id,i.email_normalized AS email,i.role,
+      CASE WHEN i.status='pending' AND i.expires_at<=now() THEN 'expired' ELSE i.status END AS status,
+      i.expires_at AS "expiresAt",i.created_at AS "createdAt",i.updated_at AS "updatedAt",
+      i.accepted_at AS "acceptedAt",i.revoked_at AS "revokedAt",
+      i.invited_by_sub AS "invitedBySub",inviter.email AS "invitedByEmail",
+      i.accepted_by_sub AS "acceptedBySub",accepter.email AS "acceptedByEmail"
+      FROM platform_admin_invitations i
+      JOIN users inviter ON inviter.id=i.invited_by_sub
+      LEFT JOIN users accepter ON accepter.id=i.accepted_by_sub
+      ORDER BY i.created_at DESC LIMIT 250`);
     return {data:result.rows};
+  });
+
+  app.get("/platform-admin/administrators", async request => {
+    await requirePlatformAdmin(request);
+    const result = await pool.query(`SELECT p.user_sub AS sub,u.email,
+      u.display_name AS "displayName",p.role,p.status,p.created_at AS "createdAt",
+      p.updated_at AS "updatedAt" FROM platform_admins p
+      JOIN users u ON u.id=p.user_sub ORDER BY p.created_at ASC`);
+    return { data: result.rows };
+  });
+
+  app.post("/platform-admin/invitations", async (request, reply) => {
+    const admin = await requireSuperAdmin(request);
+    const body = z.object({
+      email: z.string().email(),
+      role: platformAdminRole,
+      reason: z.string().trim().min(5).max(500)
+    }).parse(request.body);
+
+    const email = normalizeEmail(body.email);
+    const existing = await pool.query<{ last_created_at: Date | null }>(
+      `SELECT max(created_at) AS last_created_at FROM platform_admin_invitations
+       WHERE invited_by_sub=$1 AND email_normalized=$2`,
+      [admin.sub, email]
+    );
+    const lastCreatedAt = existing.rows[0]?.last_created_at;
+    if (lastCreatedAt && Date.now() - new Date(lastCreatedAt).getTime() < 60_000) {
+      throw new ApiError(429, "INVITATION_CREATE_COOLDOWN", "Wait one minute before inviting this email again.");
+    }
+
+    const token = randomBytes(32).toString("base64url");
+    const hash = tokenHash(token);
+    const expiresAt = new Date(Date.now() + config.PLATFORM_ADMIN_INVITATION_TTL_HOURS * 3_600_000);
+    const invitation = await inTransaction(async client => {
+      await client.query(`UPDATE platform_admin_invitations
+        SET status='revoked',revoked_at=now(),updated_at=now(),token_hash=encode(gen_random_bytes(32),'hex')
+        WHERE email_normalized=$1 AND status='pending'`, [email]);
+      const created = (await client.query(`INSERT INTO platform_admin_invitations(
+        email_normalized,role,token_hash,status,expires_at,invited_by_sub,last_sent_at
+      ) VALUES($1,$2,$3,'pending',$4,$5,now())
+      RETURNING id,email_normalized AS email,role,status,expires_at AS "expiresAt",created_at AS "createdAt"`,
+      [email, body.role, hash, expiresAt, admin.sub])).rows[0]!;
+      await client.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,actor_role,
+        target_email,action,reason,metadata,request_id)
+        VALUES($1,'platform_admin',$2,$3,'platform_admin.invitation_created',$4,$5,$6)`,
+      [admin.sub, admin.role, email, body.reason,
+        { invitationId: created.id, role: body.role, expiresAt: nowIsoTimestamp(expiresAt) }, request.id]);
+      return created;
+    });
+
+    try {
+      await platformAdminInvitationMailer.send({
+        to: invitation.email,
+        inviterEmail: request.auth?.username,
+        role: invitation.role,
+        expiresAt,
+        acceptanceUrl: `${config.PLATFORM_ADMIN_PORTAL_URL}/invite/platform-admin?token=${encodeURIComponent(token)}`
+      });
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error
+        ? String((error as { code: unknown }).code)
+        : "DELIVERY_FAILED";
+      throw new ApiError(503, "INVITATION_EMAIL_UNAVAILABLE", `Invitation created but email delivery failed (${code}).`);
+    }
+
+    return reply.code(201).send({
+      data: {
+        ...invitation,
+        ...(config.NODE_ENV === "production" ? {} : { developmentAcceptanceToken: token })
+      }
+    });
+  });
+
+  app.post("/platform-admin/invitations/accept", async request => {
+    const auth = requireUser(request);
+    const body = z.object({ token: z.string().min(32).max(200) }).parse(request.body);
+    const email = await authenticatedEmail(request);
+    const hash = tokenHash(body.token);
+    const accepted = await inTransaction(async client => {
+      const invitation = (await client.query<{
+        id: string;
+        email_normalized: string;
+        role: AdminRole;
+        status: string;
+        expires_at: Date;
+        invited_by_sub: string;
+      }>(`SELECT id,email_normalized,role,status,expires_at,invited_by_sub
+          FROM platform_admin_invitations
+          WHERE token_hash=$1
+          FOR UPDATE`, [hash])).rows[0];
+      if (!invitation) {
+        throw new ApiError(404, "INVITATION_NOT_FOUND", "Invitation was not found.");
+      }
+      const state = invitationStatus(invitation.status, new Date(invitation.expires_at));
+      if (state !== "pending") {
+        throw new ApiError(410, "INVITATION_UNAVAILABLE", "Invitation is expired, revoked, or already accepted.");
+      }
+      if (normalizeEmail(invitation.email_normalized) !== email) {
+        throw new ApiError(403, "INVITATION_EMAIL_MISMATCH", "Sign in with the invited email.");
+      }
+
+      await client.query(`INSERT INTO users(id,email,display_name,status,email_verified_at,last_login_at)
+        VALUES($1,$2,$3,'ACTIVE',now(),now())
+        ON CONFLICT(id) DO UPDATE SET email=excluded.email,last_login_at=now(),status='ACTIVE'`,
+      [auth.sub, email, auth.username]);
+      const adminRow = (await client.query(`INSERT INTO platform_admins(user_sub,role,status,created_by_sub)
+        VALUES($1,$2,'active',$3)
+        ON CONFLICT(user_sub) DO UPDATE SET role=excluded.role,status='active',updated_at=now()
+        RETURNING user_sub AS sub,role,status`, [auth.sub, invitation.role, invitation.invited_by_sub])).rows[0]!;
+      await client.query(`UPDATE platform_admin_invitations
+        SET status='accepted',accepted_by_sub=$2,accepted_at=now(),updated_at=now(),
+            token_hash=encode(gen_random_bytes(32),'hex')
+        WHERE id=$1`, [invitation.id, auth.sub]);
+      await client.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,actor_role,
+        target_user_sub,target_email,action,metadata,request_id)
+        VALUES($1,'platform_admin',$2,$3,$4,'platform_admin.invitation_accepted',$5,$6)`,
+      [auth.sub, invitation.role, auth.sub, email,
+        { invitationId: invitation.id, assignedRole: invitation.role }, request.id]);
+      return adminRow;
+    });
+    return { data: accepted };
+  });
+
+  app.post("/platform-admin/invitations/:invitationId/resend",async request=>{
+    const admin=await requireSuperAdmin(request);
+    const {invitationId}=z.object({invitationId:uuid}).parse(request.params);
+    const body=z.object({reason:z.string().trim().min(5).max(500)}).parse(request.body);
+    const token=randomBytes(32).toString("base64url");
+    const hash=tokenHash(token);
+    const expiresAt = new Date(Date.now() + config.PLATFORM_ADMIN_INVITATION_TTL_HOURS * 3_600_000);
+    const invitation = await inTransaction(async client => {
+      const current = (await client.query<{
+        id: string;
+        email_normalized: string;
+        role: AdminRole;
+        status: string;
+        expires_at: Date;
+        last_sent_at: Date | null;
+      }>(`SELECT id,email_normalized,role,status,expires_at,last_sent_at
+          FROM platform_admin_invitations WHERE id=$1 FOR UPDATE`, [invitationId])).rows[0];
+      if (!current) {
+        throw new ApiError(404, "INVITATION_NOT_FOUND", "Invitation was not found.");
+      }
+      const state = invitationStatus(current.status, new Date(current.expires_at));
+      if (state !== "pending") {
+        throw new ApiError(410, "INVITATION_UNAVAILABLE", "Only a pending invitation can be resent.");
+      }
+      if (current.last_sent_at && Date.now() - new Date(current.last_sent_at).getTime() < 60_000) {
+        throw new ApiError(429, "INVITATION_RESEND_COOLDOWN", "Wait one minute before resending.");
+      }
+      const updated = (await client.query(`UPDATE platform_admin_invitations
+        SET token_hash=$2,expires_at=$3,last_sent_at=now(),updated_at=now()
+        WHERE id=$1
+        RETURNING id,email_normalized AS email,role,status,expires_at AS "expiresAt"`,
+      [invitationId, hash, expiresAt])).rows[0]!;
+      await client.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,actor_role,
+        target_email,action,reason,metadata,request_id)
+        VALUES($1,'platform_admin',$2,$3,'platform_admin.invitation_resent',$4,$5,$6)`,
+      [admin.sub, admin.role, updated.email, body.reason,
+        { invitationId, role: updated.role, expiresAt: nowIsoTimestamp(expiresAt) }, request.id]);
+      return updated;
+    });
+    try {
+      await platformAdminInvitationMailer.send({
+        to: invitation.email,
+        inviterEmail: request.auth?.username,
+        role: invitation.role,
+        expiresAt,
+        acceptanceUrl: `${config.PLATFORM_ADMIN_PORTAL_URL}/invite/platform-admin?token=${encodeURIComponent(token)}`
+      });
+    } catch {
+      throw new ApiError(503, "INVITATION_EMAIL_UNAVAILABLE", "Invitation token rotated but email delivery failed.");
+    }
+    return {data:{id:invitationId,status:"pending"}};
+  });
+
+  app.post("/platform-admin/invitations/:invitationId/revoke", async request => {
+    const admin = await requireSuperAdmin(request);
+    const {invitationId}=z.object({invitationId:uuid}).parse(request.params);
+    const {reason}=z.object({reason:z.string().trim().min(5).max(500)}).parse(request.body);
+    const invitation = (await pool.query(`UPDATE platform_admin_invitations
+      SET status='revoked',revoked_at=now(),updated_at=now(),token_hash=encode(gen_random_bytes(32),'hex')
+      WHERE id=$1 AND status='pending' RETURNING email_normalized AS email`, [invitationId])).rows[0];
+    if(!invitation) {
+      throw new ApiError(404, "INVITATION_NOT_FOUND", "Pending invitation was not found.");
+    }
+    await pool.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,actor_role,
+      target_email,action,reason,metadata,request_id)
+      VALUES($1,'platform_admin',$2,$3,'platform_admin.invitation_revoked',$4,$5,$6)`,
+    [admin.sub, admin.role, invitation.email, reason, { invitationId }, request.id]);
+    return {data:{id:invitationId,status:"revoked"}};
+  });
+
+  app.patch("/platform-admin/administrators/:userSub/role", async request => {
+    const admin = await requireSuperAdmin(request);
+    const {userSub}=z.object({userSub:uuid}).parse(request.params);
+    const body = z.object({
+      role: platformAdminRole,
+      reason: z.string().trim().min(5).max(500)
+    }).parse(request.body);
+    const current = (await pool.query<{ role: AdminRole; status: string }>(
+      `SELECT role,status FROM platform_admins WHERE user_sub=$1`, [userSub]
+    )).rows[0];
+    if (!current) {
+      throw new ApiError(404, "PLATFORM_ADMIN_NOT_FOUND", "Platform administrator was not found.");
+    }
+    if (current.role === "super_admin" && current.status === "active" && body.role !== "super_admin") {
+      const count = (await pool.query<{ total: number }>(
+        `SELECT count(*)::int AS total FROM platform_admins
+         WHERE role='super_admin' AND status='active'`
+      )).rows[0]!.total;
+      if (count <= 1) {
+        throw new ApiError(409, "LAST_SUPER_ADMIN_REQUIRED", "At least one active super admin is required.");
+      }
+    }
+    const changed = (await pool.query(`UPDATE platform_admins
+      SET role=$2,updated_at=now() WHERE user_sub=$1
+      RETURNING user_sub AS sub,role,status`, [userSub, body.role])).rows[0]!;
+    await pool.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,actor_role,target_user_sub,
+      action,reason,previous_state,new_state,request_id)
+      VALUES($1,'platform_admin',$2,$3,'platform_admin.role_changed',$4,$5,$6,$7)`,
+    [admin.sub, admin.role, userSub, body.reason, current, changed, request.id]);
+    return { data: changed };
+  });
+
+  app.delete("/platform-admin/administrators/:userSub", async (request, reply) => {
+    const admin = await requireSuperAdmin(request);
+    const {userSub}=z.object({userSub:uuid}).parse(request.params);
+    const {reason}=z.object({reason:z.string().trim().min(5).max(500)}).parse(request.body);
+    if (userSub === admin.sub) {
+      throw new ApiError(409, "SELF_DEACTIVATION_FORBIDDEN", "You cannot deactivate your own administrator access.");
+    }
+    const current = (await pool.query<{ role: AdminRole; status: string }>(
+      `SELECT role,status FROM platform_admins WHERE user_sub=$1`, [userSub]
+    )).rows[0];
+    if (!current) {
+      throw new ApiError(404, "PLATFORM_ADMIN_NOT_FOUND", "Platform administrator was not found.");
+    }
+    if (current.role === "super_admin" && current.status === "active") {
+      const count = (await pool.query<{ total: number }>(
+        `SELECT count(*)::int AS total FROM platform_admins
+         WHERE role='super_admin' AND status='active'`
+      )).rows[0]!.total;
+      if (count <= 1) {
+        throw new ApiError(409, "LAST_SUPER_ADMIN_REQUIRED", "At least one active super admin is required.");
+      }
+    }
+    const changed = (await pool.query(`UPDATE platform_admins
+      SET status='inactive',updated_at=now() WHERE user_sub=$1
+      RETURNING user_sub AS sub,role,status`, [userSub])).rows[0]!;
+    await pool.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,actor_role,target_user_sub,
+      action,reason,previous_state,new_state,request_id)
+      VALUES($1,'platform_admin',$2,$3,'platform_admin.deactivated',$4,$5,$6,$7)`,
+    [admin.sub, admin.role, userSub, reason, current, changed, request.id]);
+    return reply.code(200).send({ data: changed });
   });
 
   app.post("/platform-admin/businesses/:businessId/invitations",async(request,reply)=>{
@@ -198,30 +495,6 @@ export async function platformAdminRoutes(app: FastifyInstance) {
     await adminAudit({actor:admin.sub,businessId,action:"admin.invitation_created",
       reason:body.reason,requestId:request.id,metadata:{invitationId:invitation.id,role:body.role}});
     return reply.code(201).send({data:invitation});
-  });
-
-  app.post("/platform-admin/invitations/:invitationId/resend",async request=>{
-    const admin=await requirePlatformAdmin(request,"invitation.revoke");
-    const {invitationId}=z.object({invitationId:uuid}).parse(request.params);
-    const body=z.object({reason:z.string().trim().min(5).max(500),expiresInDays:z.number().int().min(1).max(30).default(7)}).parse(request.body);
-    const current=(await pool.query(`SELECT bi.*,b.public_name AS business_name FROM business_invitations bi
-      JOIN businesses b ON b.id=bi.business_id WHERE bi.id=$1`,[invitationId])).rows[0];
-    if(!current||current.status!=="pending")throw new ApiError(404,"INVITATION_NOT_FOUND","Pending invitation was not found.");
-    if(current.last_sent_at&&Date.now()-new Date(current.last_sent_at).getTime()<60_000)
-      throw new ApiError(429,"INVITATION_RESEND_COOLDOWN","Wait one minute before resending.");
-    const token=randomBytes(32).toString("base64url"),hash=createHash("sha256").update(token).digest("hex");
-    await pool.query(`UPDATE business_invitations SET token_hash=$2,expires_at=now()+make_interval(days=>$3),
-      last_sent_at=now(),delivery_status='pending',updated_at=now() WHERE id=$1`,[invitationId,hash,body.expiresInDays]);
-    try{await teamInvitationMailer.send({to:current.email_normalized,role:current.role,
-      expiresAt:new Date(Date.now()+body.expiresInDays*86400000),businessName:current.business_name,
-      inviterName:"Ateno Support",personalMessage:current.personal_message,
-      acceptanceUrl:`${config.BUSINESS_PORTAL_URL}/invite/business?token=${encodeURIComponent(token)}`});
-      await pool.query("UPDATE business_invitations SET delivery_status='sent' WHERE id=$1",[invitationId]);
-    }catch{await pool.query("UPDATE business_invitations SET delivery_status='failed' WHERE id=$1",[invitationId]);
-      throw new ApiError(503,"INVITATION_EMAIL_UNAVAILABLE","Invitation token rotated but email delivery failed.");}
-    await adminAudit({actor:admin.sub,businessId:current.business_id,action:"admin.invitation_resent",
-      reason:body.reason,requestId:request.id,metadata:{invitationId}});
-    return {data:{id:invitationId,status:"pending"}};
   });
 
   app.patch("/platform-admin/businesses/:businessId/members/:userSub", async request => {
@@ -306,17 +579,4 @@ export async function platformAdminRoutes(app: FastifyInstance) {
     return {data:changed};
   });
 
-  app.post("/platform-admin/invitations/:invitationId/revoke", async request => {
-    const admin=await requirePlatformAdmin(request,"invitation.revoke");
-    const {invitationId}=z.object({invitationId:uuid}).parse(request.params);
-    const {reason}=z.object({reason:z.string().trim().min(5).max(500)}).parse(request.body);
-    const invitation=(await pool.query(
-      `UPDATE business_invitations SET status='revoked',updated_at=now()
-       WHERE id=$1 AND status='pending' RETURNING business_id AS "businessId"`,[invitationId]
-    )).rows[0];
-    if(!invitation) throw new ApiError(404,"INVITATION_NOT_FOUND","Pending invitation was not found.");
-    await adminAudit({actor:admin.sub,businessId:invitation.businessId,
-      action:"admin.invitation_revoked",reason,requestId:request.id,metadata:{invitationId}});
-    return {data:{id:invitationId,status:"revoked"}};
-  });
 }

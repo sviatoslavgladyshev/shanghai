@@ -16,6 +16,7 @@
   "dependencies": {
     "@ateno/database-config": "*",
     "@aws-sdk/client-cognito-identity-provider": "^3.1094.0",
+    "@aws-sdk/client-sesv2": "^3.1094.0",
     "@aws-sdk/client-s3": "^3.850.0",
     "@aws-sdk/s3-request-presigner": "^3.850.0",
     "@fastify/cors": "^11.0.0",

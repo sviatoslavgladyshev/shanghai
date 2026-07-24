@@ -45,6 +45,8 @@ type Configuration = {
   cognitoDomainPrefix?: string;
   mobileCallbackUrls?: string[];
   webCallbackUrls?: string[];
+  platformAdminInvitationTtlHours?: number;
+  platformAdminInviteFromEmail?: string;
   domainName?: string;
   certificateArn?: string;
   googleIdentityProviderSecretArn?: string;
@@ -351,7 +353,7 @@ export class AtenoPlatformStack extends Stack {
         "**/.vite/**"
       ]
     });
-    const environment = {
+    const environment: Record<string, string> = {
       NODE_ENV: "production",
       PORT: "8080",
       LOG_LEVEL: "info",
@@ -364,6 +366,8 @@ export class AtenoPlatformStack extends Stack {
       COGNITO_CLIENT_IDS: `${mobileClient.userPoolClientId},${webClient.userPoolClientId},${adminClient.userPoolClientId}`,
       COGNITO_DOMAIN: cognitoHostedUiDomain,
       BUSINESS_PORTAL_URL: portalUrl,
+      PLATFORM_ADMIN_PORTAL_URL: adminPortalUrl,
+      PLATFORM_ADMIN_INVITATION_TTL_HOURS: String(c.platformAdminInvitationTtlHours ?? 72),
       CORS_ORIGINS: [portalUrl, adminPortalUrl, "http://localhost:3001",
         ...localWebOrigins, ...c.corsOrigins.split(",")]
         .map((origin) => origin.trim()).filter(Boolean)
@@ -373,6 +377,9 @@ export class AtenoPlatformStack extends Stack {
       S3_FORCE_PATH_STYLE: "false",
       AMAP_BASE_URL: "https://restapi.amap.com"
     };
+    if (c.platformAdminInviteFromEmail) {
+      environment.PLATFORM_ADMIN_INVITE_FROM_EMAIL = c.platformAdminInviteFromEmail;
+    }
     const secretEnvironment = {
       DB_USER: ecs.Secret.fromSecretsManager(databaseSecret, "username"),
       DB_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, "password")
@@ -443,6 +450,10 @@ export class AtenoPlatformStack extends Stack {
     service.taskDefinition.taskRole.addToPrincipalPolicy(new iam.PolicyStatement({
       actions: ["cognito-idp:ListUsers"],
       resources: [userPool.userPoolArn]
+    }));
+    service.taskDefinition.taskRole.addToPrincipalPolicy(new iam.PolicyStatement({
+      actions: ["ses:SendEmail", "ses:SendRawEmail"],
+      resources: ["*"]
     }));
 
     const cloudFrontOrigins = new cr.AwsCustomResource(this, "CloudFrontOriginPrefixList", {

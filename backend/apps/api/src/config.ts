@@ -15,6 +15,9 @@ const schema = z.object({
   COGNITO_CLIENT_IDS: z.string().min(1).optional(),
   COGNITO_DOMAIN: z.string().url().optional(),
   BUSINESS_PORTAL_URL: z.string().url().default("http://localhost:3000"),
+  PLATFORM_ADMIN_PORTAL_URL: z.string().url().default("http://localhost:3001"),
+  PLATFORM_ADMIN_INVITE_FROM_EMAIL: z.string().email().optional(),
+  PLATFORM_ADMIN_INVITATION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(72),
   CORS_ORIGINS: z.string().default("http://localhost:3000"),
   S3_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().default("ap-east-1"),
@@ -31,6 +34,13 @@ const schema = z.object({
         code: z.ZodIssueCode.custom,
         path: [key],
         message: `${key} is required in production`
+      });
+    }
+    if (!value.PLATFORM_ADMIN_INVITE_FROM_EMAIL) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["PLATFORM_ADMIN_INVITE_FROM_EMAIL"],
+        message: "PLATFORM_ADMIN_INVITE_FROM_EMAIL is required in production"
       });
     }
   }

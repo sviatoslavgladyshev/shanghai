@@ -23,6 +23,7 @@ import {
   invalidateAuthenticatedRequests,
 } from "./authenticated-fetch";
 import type { RuntimeConfig } from "./runtime-config";
+import {resolvePostAuthDestination} from "./post-auth";
 
 type AuthContextValue = {
   user: Awaited<ReturnType<typeof getCurrentUser>> | null;
@@ -101,7 +102,7 @@ export function CognitoAuthProvider({ config, children }: {
 
   const finish = useCallback(async () => {
     await refreshSession();
-    const returnTo = safeReturnTo(sessionStorage.getItem(returnToKey));
+    const returnTo = await resolvePostAuthDestination(sessionStorage.getItem(returnToKey));
     sessionStorage.removeItem(returnToKey);
     sessionStorage.removeItem(challengeKey);
     router.replace(returnTo);

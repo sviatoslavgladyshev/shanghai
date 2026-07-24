@@ -12,4 +12,5 @@
   ,"cognitoDomainPrefix": "ateno-729545760730-dev"
   ,"mobileCallbackUrls": ["ateno://auth/callback"]
   ,"webCallbackUrls": ["http://localhost:3000/auth/callback"]
+  ,"platformAdminInvitationTtlHours": 72
 }

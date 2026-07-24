@@ -6,6 +6,12 @@ export type RuntimeConfig = {
   cognitoIssuer: string;
   cognitoAdminClientId: string;
 };
+export const DEPLOYED_ADMIN_CONFIG={
+ apiBaseUrl:"https://d25ignn68vj6do.cloudfront.net",
+ cognitoUserPoolId:"ap-east-1_8ucf69Kkb",
+ cognitoIssuer:"https://cognito-idp.ap-east-1.amazonaws.com/ap-east-1_8ucf69Kkb",
+ cognitoAdminClientId:"3o7q2v01pnglb7p3jpsnb6adih"
+} as const;
 let cached: Promise<RuntimeConfig> | undefined;
 export function runtimeConfig() {
   cached ??= fetch("/runtime-config.json", {cache:"no-store"}).then(async response => {
@@ -23,5 +29,8 @@ export function validateRuntimeConfig(value:unknown):RuntimeConfig{
  if(!new URL(String(c.cognitoHostedUiDomain)).hostname.includes(".auth."))throw new Error("Invalid Cognito hosted UI domain.");
  if(!new URL(String(c.cognitoIssuer)).hostname.startsWith("cognito-idp."))throw new Error("Invalid Cognito issuer.");
  if("cognitoWebClientId" in c)throw new Error("Business web client must not configure the admin portal.");
+ for(const [key,expected] of Object.entries(DEPLOYED_ADMIN_CONFIG)){
+  if(c[key]!==expected)throw new Error(`Unexpected platform admin configuration: ${key}`);
+ }
  return c as RuntimeConfig;
 }
