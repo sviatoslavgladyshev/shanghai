@@ -16,6 +16,9 @@ import { notificationRoutes } from "./modules/notifications/routes.js";
 import { placeRoutes } from "./modules/places/routes.js";
 import { platformAdminRoutes } from "./modules/platform-admin/routes.js";
 import { reviewRoutes } from "./modules/reviews/routes.js";
+import { scanSessionRoutes } from "./modules/scan-sessions/routes.js";
+import { catalogRoutes } from "./modules/catalogs/routes.js";
+import { directoryRoutes } from "./modules/directory/routes.js";
 import { uploadRoutes } from "./modules/uploads/routes.js";
 import { userRoutes } from "./modules/users/routes.js";
 import { authPlugin } from "./plugins/auth.js";
@@ -64,6 +67,9 @@ export async function buildApp() {
   await app.register(placeRoutes, { prefix: "/api/v1/places" });
   await app.register(platformAdminRoutes, { prefix: "/api/v1" });
   await app.register(reviewRoutes, { prefix: "/api/v1" });
+  await app.register(scanSessionRoutes, { prefix: "/api/v1" });
+  await app.register(catalogRoutes, { prefix: "/api/v1" });
+  await app.register(directoryRoutes, { prefix: "/api/v1" });
   await app.register(userRoutes, { prefix: "/api/v1" });
   await app.register(uploadRoutes, { prefix: "/api/v1" });
 
@@ -73,17 +79,26 @@ export async function buildApp() {
     })
   );
   app.setErrorHandler((error, request, reply) => {
-    const apiError = error instanceof ApiError ? error : null;
     const validation = error instanceof ZodError;
+    const apiError =
+      error instanceof ApiError ||
+      (error instanceof Error &&
+        error.name === "ApiError" &&
+        typeof (error as { statusCode?: unknown }).statusCode === "number" &&
+        typeof (error as { code?: unknown }).code === "string")
+        ? (error as ApiError)
+        : null;
     const statusCode = apiError?.statusCode ?? (validation ? 400 : 500);
     if (statusCode >= 500) request.log.error({ err: error }, "request failed");
     reply.code(statusCode).send({
       error: {
         code: apiError?.code ?? (validation ? "VALIDATION_ERROR" : "INTERNAL_ERROR"),
-        message: apiError?.message ?? (validation ? "Request validation failed." : "An internal error occurred."),
+        message:
+          apiError?.message ??
+          (validation ? "Request validation failed." : "An internal error occurred."),
         requestId: request.id,
-        ...(validation && config.NODE_ENV !== "production" ? { details: error.issues } : {})
-      }
+        ...(validation && config.NODE_ENV !== "production" ? { details: error.issues } : {}),
+      },
     });
   });
   app.addHook("onClose", async () => pool.end());

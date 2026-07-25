@@ -40,11 +40,16 @@ await pool.query(
    ON CONFLICT(id) DO NOTHING`
 );
 await pool.query(`
-  INSERT INTO businesses(id,legal_name,public_name,verification_state)
+  INSERT INTO businesses(id,legal_name,public_name,verification_state,category,city,address,description,timezone)
   VALUES
-    ('10000000-0000-4000-8000-000000000001','Yuyuan Cloud Hospitality Co.','Чайный дом Юйюань','APPROVED'),
-    ('10000000-0000-4000-8000-000000000002','Shanghai Aurora Wellness Co.','Aurora Wellness','APPROVED')
-  ON CONFLICT(id) DO UPDATE SET public_name=excluded.public_name;
+    ('10000000-0000-4000-8000-000000000001','Yuyuan Cloud Hospitality Co.','Чайный дом Юйюань','APPROVED','Кафе','Шанхай','上海市黄浦区方浜中路265号','Спокойный чайный дом рядом с садом Юйюань.','Asia/Shanghai'),
+    ('10000000-0000-4000-8000-000000000002','Shanghai Aurora Wellness Co.','Aurora Wellness','APPROVED','Клиники','Шанхай','上海市静安区示例路88号','Спа и wellness в Цзинъане.','Asia/Shanghai')
+  ON CONFLICT(id) DO UPDATE SET
+    public_name=excluded.public_name,
+    category=excluded.category,
+    city=excluded.city,
+    address=excluded.address,
+    description=excluded.description;
 
   UPDATE users SET role='BUSINESS_OWNER' WHERE id='00000000-0000-4000-8000-000000000001';
   INSERT INTO business_memberships(business_id,user_id,role,invitation_state)
@@ -116,6 +121,31 @@ await pool.query(`
   VALUES
     ('90000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000001','BUSINESS_OWNER','10000000-0000-4000-8000-000000000001','NEW_BOOKING_RECEIVED','notifications.new_booking_received','Новое бронирование','AT-DEMO001 ожидает внимания','seed-notification-1'),
     ('90000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001','BUSINESS_OWNER','10000000-0000-4000-8000-000000000001','UNREAD_CUSTOMER_MESSAGE','notifications.unread_customer_message','Новое сообщение','Клиент задал вопрос о бронировании','seed-notification-2')
+  ON CONFLICT(id) DO NOTHING;
+`);
+
+// Sample published menu for tea house (works without OpenAI).
+await pool.query(`
+  INSERT INTO business_catalogs(id,business_id,kind,title,description,status)
+  VALUES (
+    'a1000000-0000-4000-8000-000000000001',
+    '10000000-0000-4000-8000-000000000001',
+    'MENU',
+    '{"ru":"Меню чайного дома","en":"Tea house menu","zh-Hans":"茶馆菜单"}',
+    '{"ru":"Классические чаи и закуски","en":"Classic teas and light bites"}',
+    'PUBLISHED'
+  )
+  ON CONFLICT(id) DO UPDATE SET status='PUBLISHED', title=excluded.title;
+
+  INSERT INTO catalog_sections(id,catalog_id,title,sort_order) VALUES
+    ('a2000000-0000-4000-8000-000000000001','a1000000-0000-4000-8000-000000000001','{"ru":"Чай","en":"Tea","zh-Hans":"茶"}',0),
+    ('a2000000-0000-4000-8000-000000000002','a1000000-0000-4000-8000-000000000001','{"ru":"Закуски","en":"Snacks","zh-Hans":"小吃"}',1)
+  ON CONFLICT(id) DO NOTHING;
+
+  INSERT INTO catalog_items(id,section_id,title,description,price_minor,currency,sort_order) VALUES
+    ('a3000000-0000-4000-8000-000000000001','a2000000-0000-4000-8000-000000000001','{"ru":"Лунцзин","en":"Longjing","zh-Hans":"龙井"}','{"ru":"Зелёный чай","en":"Green tea"}',6800,'CNY',0),
+    ('a3000000-0000-4000-8000-000000000002','a2000000-0000-4000-8000-000000000001','{"ru":"Да хун пао","en":"Da Hong Pao","zh-Hans":"大红袍"}','{}',9800,'CNY',1),
+    ('a3000000-0000-4000-8000-000000000003','a2000000-0000-4000-8000-000000000002','{"ru":"Печенье к чаю","en":"Tea cookies","zh-Hans":"茶点"}','{}',2800,'CNY',0)
   ON CONFLICT(id) DO NOTHING;
 `);
 console.log(

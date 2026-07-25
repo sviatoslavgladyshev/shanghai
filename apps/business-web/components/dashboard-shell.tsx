@@ -4,15 +4,18 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import {
-  Bell, CalendarDays, CalendarRange, ChartNoAxesCombined, Clock3, LayoutDashboard,
-  LogOut, MapPin, MessageCircle, Settings, Sparkles, Tags, Users, Utensils,
+  Bell, BookOpen, CalendarDays, CalendarRange, ChartNoAxesCombined, Clock3, LayoutDashboard,
+  LogOut, MapPin, MessageCircle, QrCode, Settings, Sparkles, Tags, Users, Utensils,
 } from "lucide-react";
 import { useEffect } from "react";
 import { useBusiness } from "@/lib/business-context";
+import { ThemeToggle } from "@/lib/theme";
 
 const navigation = [
   ["overview", "Обзор", LayoutDashboard], ["calendar", "Календарь", CalendarDays],
-  ["bookings", "Бронирования", CalendarRange], ["messages", "Сообщения", MessageCircle],
+  ["bookings", "Бронирования", CalendarRange], ["scan", "Сканер", QrCode],
+  ["messages", "Сообщения", MessageCircle],
+  ["catalog", "Каталог", BookOpen],
   ["services", "Услуги", Utensils], ["staff", "Сотрудники", Users],
   ["availability", "Доступность", Clock3], ["coupons", "Купоны", Tags],
   ["customers", "Клиенты", Users], ["notifications", "Уведомления", Bell],
@@ -36,10 +39,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       if (business.businesses.length === 0) router.replace("/onboarding/business");
       else if (!business.activeBusinessId) router.replace("/select-business");
     }
-  }, [auth.isAuthenticated,business.isLoading,business.businesses.length,business.activeBusinessId,router]);
-  if (auth.isLoading) return <main className="loading">Проверяем сессию Cognito…</main>;
+  }, [auth.isAuthenticated, business.isLoading, business.businesses.length, business.activeBusinessId, router, pathname]);
+  if (auth.isLoading || business.isLoading) return <main className="loading">Загружаем рабочее пространство…</main>;
   if (!auth.isAuthenticated) return null;
-  if (business.isLoading || !business.activeBusiness) return <main className="loading">Загружаем доступные бизнесы…</main>;
+  if (!business.activeBusiness) return <main className="loading">Загружаем доступные бизнесы…</main>;
   return (
     <div className="dashboard">
       <aside className="sidebar">
@@ -56,7 +59,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         <button className="signout" onClick={() => void auth.signOut()}><LogOut size={17}/>Выйти</button>
       </aside>
       <div className="workspace">
-        <header><div><small>Рабочее пространство</small><b>Управление бизнесом</b></div><Link href="/notifications" className="header-bell"><Bell size={19}/></Link></header>
+        <header>
+          <div><small>Рабочее пространство</small><b>Управление бизнесом</b></div>
+          <div className="header-actions">
+            <ThemeToggle compact />
+            <Link href="/notifications" className="header-bell"><Bell size={19}/></Link>
+          </div>
+        </header>
         <main>{children}</main>
       </div>
     </div>

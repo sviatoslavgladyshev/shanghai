@@ -1,11 +1,14 @@
 import 'package:flutter/foundation.dart';
 
 import '../../core/config/app_environment.dart';
+import '../../data/platform/platform_api.dart';
 import 'business.dart';
 
 abstract interface class DiscoveryRepository {
   List<Business> businesses({String? city, String query = ''});
   ValueListenable<Set<String>> get savedIds;
+  ValueListenable<int> get revision;
+  Future<void> ensureLoaded({bool force = false});
   void toggleSaved(String businessId);
   void clearSaved();
 }
@@ -13,28 +16,145 @@ abstract interface class DiscoveryRepository {
 class DiscoveryRepositories {
   DiscoveryRepositories._();
 
-  static final DiscoveryRepository _production =
-      ProductionDiscoveryRepository();
+  static final LiveDiscoveryRepository _live = LiveDiscoveryRepository();
+  static final DemoDiscoveryRepository _demo = DemoDiscoveryRepository.instance;
 
-  static DiscoveryRepository get current => AppEnvironmentConfig.allowsMockData
-      ? DemoDiscoveryRepository.instance
-      : _production;
+  /// Always prefer live API directory so booking/coupons/messages/catalog
+  /// share the same business UUIDs as business-web and admin.
+  static DiscoveryRepository get current => _live;
+
+  static DemoDiscoveryRepository get demoFallback => _demo;
 }
 
-/// Production-safe repository until the asynchronous places API adapter is
-/// injected into discovery screens. It intentionally contains no seed/mock
-/// listings: production displays an empty state instead of demo businesses.
-class ProductionDiscoveryRepository implements DiscoveryRepository {
-  final ValueNotifier<Set<String>> _saved = ValueNotifier(<String>{});
+class LiveDiscoveryRepository implements DiscoveryRepository {
+  LiveDiscoveryRepository();
 
-  @override
-  List<Business> businesses({String? city, String query = ''}) => const [];
+  final ValueNotifier<Set<String>> _saved = ValueNotifier(<String>{});
+  final ValueNotifier<int> _revision = ValueNotifier(0);
+  final _api = PlatformApi();
+  List<Business> _items = const [];
+  Future<void>? _loading;
+  bool _loaded = false;
 
   @override
   ValueListenable<Set<String>> get savedIds => _saved;
 
   @override
-  void toggleSaved(String businessId) {}
+  ValueListenable<int> get revision => _revision;
+
+  @override
+  Future<void> ensureLoaded({bool force = false}) {
+    if (_loaded && !force) return Future.value();
+    return _loading ??= _refresh().whenComplete(() => _loading = null);
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final data = await _api.getPublic('/directory/businesses');
+      final rows = data is List ? data : const [];
+      final mapped = rows
+          .whereType<Map>()
+          .map(_mapDirectoryRow)
+          .toList(growable: false);
+      if (mapped.isNotEmpty) {
+        _items = mapped;
+      } else if (AppEnvironmentConfig.allowsMockData) {
+        _items = DemoDiscoveryRepository.instance.businesses();
+      } else {
+        _items = mapped;
+      }
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('Directory refresh failed: $error');
+      }
+      if (_items.isEmpty && AppEnvironmentConfig.allowsMockData) {
+        _items = DemoDiscoveryRepository.instance.businesses();
+      }
+    }
+    _loaded = true;
+    _revision.value++;
+  }
+
+  Business _mapDirectoryRow(Map row) {
+    final name = (row['name'] ?? 'Бизнес').toString();
+    final description = (row['description'] ?? '').toString();
+    final address = (row['address'] ?? '').toString();
+    final city = (row['city'] ?? 'Шанхай').toString();
+    final category = (row['category'] ?? 'Бизнес').toString();
+    final services = row['servicesCount'] is num ? (row['servicesCount'] as num).toInt() : 0;
+    final catalogs = row['catalogsCount'] is num ? (row['catalogsCount'] as num).toInt() : 0;
+    final coupons = row['couponsCount'] is num ? (row['couponsCount'] as num).toInt() : 0;
+    final tags = <String>[
+      if (services > 0) 'Можно забронировать',
+      if (catalogs > 0) 'Есть меню / каталог',
+      if (coupons > 0) 'Есть купоны',
+      'Принимают иностранцев',
+    ];
+    final verification = switch ((row['verificationState'] ?? '').toString()) {
+      'APPROVED' => VerificationStatus.verified,
+      'PENDING' => VerificationStatus.pending,
+      _ => VerificationStatus.unverified,
+    };
+    return Business(
+      id: row['id'].toString(),
+      name: LocalizedText(ru: name, zhHans: name, en: name),
+      description: LocalizedText(
+        ru: description.isEmpty ? 'Бизнес на платформе Ateno' : description,
+        zhHans: description,
+        en: description,
+      ),
+      category: category,
+      city: city,
+      district: '',
+      chineseAddress: address,
+      translatedAddress: address,
+      metro: row['locationName']?.toString() ?? '',
+      rating: 4.8,
+      reviewCount: 0,
+      priceRange: '¥¥',
+      distanceKm: 0,
+      latitude: (row['latitude'] as num?)?.toDouble() ?? 31.2304,
+      longitude: (row['longitude'] as num?)?.toDouble() ?? 121.4737,
+      openNow: true,
+      russianSpeaking: false,
+      englishSpeaking: true,
+      paymentMethods: const ['Alipay', 'WeChat Pay'],
+      tags: tags,
+      requirements: const BusinessRequirement(foreignersAccepted: true),
+      verification: verification,
+    );
+  }
+
+  @override
+  List<Business> businesses({String? city, String query = ''}) {
+    final needle = query.trim().toLowerCase();
+    return _items.where((item) {
+      final cityMatches = city == null ||
+          item.city == city ||
+          item.city.toLowerCase().contains(city.toLowerCase()) ||
+          item.chineseAddress.toLowerCase().contains(city.toLowerCase()) ||
+          item.translatedAddress.toLowerCase().contains(city.toLowerCase());
+      final haystack = [
+        item.name.ru,
+        item.name.zhHans,
+        item.name.en,
+        item.category,
+        item.city,
+        item.district,
+        item.metro,
+        item.description.ru,
+        ...item.tags,
+      ].join(' ').toLowerCase();
+      return cityMatches && (needle.isEmpty || haystack.contains(needle));
+    }).toList();
+  }
+
+  @override
+  void toggleSaved(String businessId) {
+    final next = Set<String>.from(_saved.value);
+    next.contains(businessId) ? next.remove(businessId) : next.add(businessId);
+    _saved.value = next;
+  }
 
   @override
   void clearSaved() => _saved.value = <String>{};
@@ -45,10 +165,11 @@ class DemoDiscoveryRepository implements DiscoveryRepository {
   static final DemoDiscoveryRepository instance = DemoDiscoveryRepository._();
 
   final ValueNotifier<Set<String>> _saved = ValueNotifier(<String>{});
+  final ValueNotifier<int> _revision = ValueNotifier(0);
 
   static const _items = <Business>[
     Business(
-      id: 'demo-shanghai-teahouse',
+      id: '10000000-0000-4000-8000-000000000001',
       name: LocalizedText(
         ru: 'Чайный дом Юйюань',
         zhHans: '豫园茶馆',
@@ -79,71 +200,37 @@ class DemoDiscoveryRepository implements DiscoveryRepository {
       requirements: BusinessRequirement(foreignersAccepted: true),
     ),
     Business(
-      id: 'demo-shanghai-clinic',
+      id: '10000000-0000-4000-8000-000000000002',
       name: LocalizedText(
-        ru: 'Международная стоматология Лумин',
-        zhHans: '路明国际口腔',
-        en: 'Lumin International Dental',
+        ru: 'Aurora Wellness',
+        zhHans: '极光养生',
+        en: 'Aurora Wellness',
       ),
       description: LocalizedText(
-        ru: 'Демонстрационная клиника с англоязычной записью и оплатой зарубежными картами.',
-        zhHans: '提供英文预约服务的演示诊所。',
-        en: 'Demo clinic with English booking support.',
+        ru: 'Спа и wellness с записью через Ateno.',
+        zhHans: '可通过 Ateno 预约的养生馆。',
+        en: 'Spa and wellness bookable via Ateno.',
       ),
       category: 'Клиники',
       city: 'Шанхай',
       district: 'Цзинъань',
-      chineseAddress: '上海市静安区南京西路88号',
-      translatedAddress: 'Шанхай, район Цзинъань, Нанкинская западная ул., 88',
-      metro: '人民广场 · People’s Square, линия 2',
+      chineseAddress: '上海市静安区示例路88号',
+      translatedAddress: 'Шанхай, район Цзинъань, Примерная ул., 88',
+      metro: '静安寺 · Jing’an Temple',
       rating: 4.7,
       reviewCount: 96,
       priceRange: '¥¥¥',
       distanceKm: 2.4,
-      latitude: 31.2317,
-      longitude: 121.4661,
+      latitude: 31.2235,
+      longitude: 121.4458,
       openNow: true,
       russianSpeaking: false,
       englishSpeaking: true,
       paymentMethods: ['Alipay', 'WeChat Pay', 'Зарубежные карты'],
-      tags: ['Принимают иностранцев', 'Говорят по-английски', 'Нужен паспорт'],
+      tags: ['Принимают иностранцев', 'Говорят по-английски', 'Можно забронировать'],
       requirements: BusinessRequirement(
         foreignersAccepted: true,
         passportRequired: true,
-        reservationRequired: true,
-      ),
-    ),
-    Business(
-      id: 'demo-beijing-duck',
-      name: LocalizedText(
-        ru: 'Пекинская утка Цзиньюй',
-        zhHans: '京御烤鸭',
-        en: 'Jingyu Roast Duck',
-      ),
-      description: LocalizedText(
-        ru: 'Демонстрационный ресторан пекинской кухни недалеко от Ванфуцзина.',
-        zhHans: '王府井附近的演示北京菜餐厅。',
-        en: 'Demo Beijing restaurant near Wangfujing.',
-      ),
-      category: 'Рестораны',
-      city: 'Пекин',
-      district: 'Дунчэн',
-      chineseAddress: '北京市东城区王府井大街120号',
-      translatedAddress: 'Пекин, район Дунчэн, ул. Ванфуцзин, 120',
-      metro: '王府井 · Wangfujing, линия 1',
-      rating: 4.6,
-      reviewCount: 542,
-      priceRange: '¥¥',
-      distanceKm: 0.8,
-      latitude: 39.9139,
-      longitude: 116.4125,
-      openNow: false,
-      russianSpeaking: true,
-      englishSpeaking: true,
-      paymentMethods: ['Alipay', 'WeChat Pay', 'Наличные'],
-      tags: ['Говорят по-русски', 'Принимают иностранцев', 'Нужна бронь'],
-      requirements: BusinessRequirement(
-        foreignersAccepted: true,
         reservationRequired: true,
       ),
     ),
@@ -151,6 +238,12 @@ class DemoDiscoveryRepository implements DiscoveryRepository {
 
   @override
   ValueListenable<Set<String>> get savedIds => _saved;
+
+  @override
+  ValueListenable<int> get revision => _revision;
+
+  @override
+  Future<void> ensureLoaded({bool force = false}) async {}
 
   @override
   List<Business> businesses({String? city, String query = ''}) {

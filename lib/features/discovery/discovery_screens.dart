@@ -12,9 +12,12 @@ import '../../core/auth/cognito_auth_service.dart';
 import '../../core/theme/theme.dart';
 import '../../data/discovery/business.dart';
 import '../../data/discovery/discovery_repository.dart';
+import '../../data/platform/platform_api.dart';
 import '../../l10n/app_strings.dart';
 import '../../ui/screens/auth/auth_required_prompt.dart';
 import '../../ui/screens/profile/settings_screen.dart';
+import '../../services/theme_mode_service.dart';
+import '../../ui/widgets/buttons/toggle.dart';
 import 'amap_map_view.dart';
 import 'discovery_preferences.dart';
 import '../platform/platform_screens.dart';
@@ -340,6 +343,13 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
     preferences.addListener(_syncPreferences);
     preferences.load();
     _city = preferences.city;
+    final repo = DiscoveryRepositories.current;
+    repo.revision.addListener(_onDirectoryChanged);
+    repo.ensureLoaded();
+  }
+
+  void _onDirectoryChanged() {
+    if (mounted) setState(() {});
   }
 
   void _syncPreferences() {
@@ -350,6 +360,7 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
   @override
   void dispose() {
     DiscoveryPreferences.instance.removeListener(_syncPreferences);
+    DiscoveryRepositories.current.revision.removeListener(_onDirectoryChanged);
     super.dispose();
   }
 
@@ -623,6 +634,156 @@ class BusinessCard extends StatelessWidget {
   }
 }
 
+class _BusinessCatalogSection extends StatefulWidget {
+  final String businessId;
+  const _BusinessCatalogSection({required this.businessId});
+
+  @override
+  State<_BusinessCatalogSection> createState() =>
+      _BusinessCatalogSectionState();
+}
+
+class _BusinessCatalogSectionState extends State<_BusinessCatalogSection> {
+  final _api = PlatformApi();
+  late Future<List<dynamic>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<List<dynamic>> _load() async {
+    final data = await _api.getPublic(
+      '/businesses/${widget.businessId}/catalogs',
+    );
+    if (data is List) return data;
+    return const [];
+  }
+
+  String _text(dynamic value) {
+    if (value is Map) {
+      final map = value.map((k, v) => MapEntry(k.toString(), v));
+      return (map['ru'] ??
+              map['en'] ??
+              map['zh-Hans'] ??
+              (map.values.isEmpty ? '' : map.values.first) ??
+              '')
+          .toString();
+    }
+    return value?.toString() ?? '';
+  }
+
+  String _price(dynamic item) {
+    final minor = item is Map ? item['price_minor'] : null;
+    if (minor is! num) return '';
+    final amount = minor / 100;
+    final formatted = amount == amount.roundToDouble()
+        ? amount.toInt().toString()
+        : amount.toStringAsFixed(2);
+    return '¥$formatted';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return FutureBuilder<List<dynamic>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const SizedBox.shrink();
+        }
+        final catalogs = snapshot.data ?? const [];
+        if (catalogs.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final catalog in catalogs) ...[
+              Text(
+                _text(catalog is Map ? catalog['title'] : null).isEmpty
+                    ? 'Меню / каталог'
+                    : _text(catalog is Map ? catalog['title'] : null),
+                style: theme.text.title,
+              ),
+              const SizedBox(height: 10),
+              if (catalog is Map &&
+                  catalog['photos'] is List &&
+                  (catalog['photos'] as List).isNotEmpty)
+                SizedBox(
+                  height: 110,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: (catalog['photos'] as List).length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final photo = (catalog['photos'] as List)[index];
+                      final url = photo is Map ? photo['url']?.toString() : null;
+                      if (url == null || url.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return ClipRRect(
+                        borderRadius: BorderRadius.circular(14),
+                        child: Image.network(
+                          url,
+                          width: 110,
+                          height: 110,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => ColoredBox(
+                            color: theme.surface,
+                            child: const SizedBox(width: 110, height: 110),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              if (catalog is Map && catalog['photos'] is List)
+                const SizedBox(height: 12),
+              for (final section
+                  in (catalog is Map && catalog['sections'] is List)
+                      ? catalog['sections'] as List
+                      : const []) ...[
+                Text(
+                  _text(section is Map ? section['title'] : null),
+                  style: theme.text.label,
+                ),
+                const SizedBox(height: 6),
+                _InfoPanel(
+                  children: [
+                    for (final item
+                        in (section is Map && section['items'] is List)
+                            ? section['items'] as List
+                            : const [])
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _text(item is Map ? item['title'] : null),
+                                style: theme.text.body,
+                              ),
+                            ),
+                            Text(
+                              _price(item),
+                              style: theme.text.label,
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
 class BusinessDetailScreen extends StatelessWidget {
   final Business business;
   const BusinessDetailScreen({super.key, required this.business});
@@ -703,16 +864,23 @@ class BusinessDetailScreen extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: _GlassButton(
-                              label: 'Написать',
+                              label: 'Написать бизнесу',
                               icon: HugeIcons.strokeRoundedMessageMultiple01,
                               onTap: () => Navigator.push(
                                 context,
-                                platformRoute(const ConversationsScreen()),
+                                platformRoute(
+                                  ConversationsScreen(
+                                    businessId: business.id,
+                                    businessName: business.name.ru,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ],
                       ),
+                      const SizedBox(height: 22),
+                      _BusinessCatalogSection(businessId: business.id),
                       const SizedBox(height: 22),
                       GestureDetector(
                         behavior: HitTestBehavior.opaque,
@@ -879,6 +1047,23 @@ class DiscoveryPlacesScreen extends StatefulWidget {
 class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
   String _query = '';
   String? _category;
+
+  @override
+  void initState() {
+    super.initState();
+    DiscoveryRepositories.current.revision.addListener(_onDirectoryChanged);
+    DiscoveryRepositories.current.ensureLoaded();
+  }
+
+  void _onDirectoryChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    DiscoveryRepositories.current.revision.removeListener(_onDirectoryChanged);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1895,6 +2080,31 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen> {
                         const SizedBox(width: 8),
                         _ProfileStat('${_guides.length}', 'Гидов'),
                       ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            _GlassSurface(
+              radius: 28,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Оформление', style: theme.text.title),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Светлая, тёмная или как в системе',
+                    style: theme.text.caption,
+                  ),
+                  const SizedBox(height: 12),
+                  ValueListenableBuilder<AppThemeMode>(
+                    valueListenable: ThemeModeService.modeListenable,
+                    builder: (context, mode, _) => ThemeModeToggle(
+                      value: mode,
+                      onChanged: ThemeModeService.setMode,
+                      showIcons: true,
                     ),
                   ),
                 ],

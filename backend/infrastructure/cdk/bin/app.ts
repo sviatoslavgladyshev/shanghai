@@ -23,6 +23,9 @@ if (process.env.GOOGLE_IDP_SECRET_ARN) {
 if (process.env.APPLE_IDP_SECRET_ARN) {
   configuration.appleIdentityProviderSecretArn = process.env.APPLE_IDP_SECRET_ARN;
 }
+if (process.env.OPENAI_SECRET_ARN) {
+  configuration.openaiSecretArn = process.env.OPENAI_SECRET_ARN;
+}
 if (process.env.GOOGLE_OAUTH_CLIENT_IDS) {
   configuration.googleOauthClientIds = process.env.GOOGLE_OAUTH_CLIENT_IDS;
 }

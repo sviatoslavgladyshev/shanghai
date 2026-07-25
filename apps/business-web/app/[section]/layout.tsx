@@ -1,5 +1,5 @@
 const sections = [
-  "overview", "calendar", "bookings", "messages", "services", "staff",
+  "overview", "calendar", "bookings", "scan", "messages", "catalog", "services", "staff",
   "availability", "coupons", "customers", "notifications", "analytics",
   "locations", "settings",
 ];

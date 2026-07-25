@@ -60,6 +60,8 @@ type Configuration = {
   googleWebClientId?: string;
   appleOauthClientIds?: string;
   appleServicesClientId?: string;
+  /** Optional Secrets Manager ARN with JSON `{ "apiKey": "sk-..." }` for menu AI. */
+  openaiSecretArn?: string;
 };
 
 export class AtenoPlatformStack extends Stack {
@@ -461,11 +463,17 @@ export class AtenoPlatformStack extends Stack {
     if (c.businessInviteFromEmail) {
       apiEnvironment.BUSINESS_INVITE_FROM_EMAIL = c.businessInviteFromEmail;
     }
-    const secretEnvironment = {
+    const secretEnvironment: Record<string, ecs.Secret> = {
       DB_USER: ecs.Secret.fromSecretsManager(databaseSecret, "username"),
       DB_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, "password"),
       SOCIAL_AUTH_PEPPER: ecs.Secret.fromSecretsManager(socialAuthPepper)
     };
+    const openaiSecret = c.openaiSecretArn
+      ? secrets.Secret.fromSecretCompleteArn(this, "OpenAiSecret", c.openaiSecretArn)
+      : undefined;
+    if (openaiSecret) {
+      secretEnvironment.OPENAI_API_KEY = ecs.Secret.fromSecretsManager(openaiSecret, "apiKey");
+    }
     const certificate = c.certificateArn
       ? acm.Certificate.fromCertificateArn(this, "ApiCertificate", c.certificateArn)
       : undefined;
@@ -529,6 +537,7 @@ export class AtenoPlatformStack extends Stack {
     database.connections.allowDefaultPortFrom(service.service);
     databaseSecret.grantRead(service.taskDefinition.executionRole!);
     socialAuthPepper.grantRead(service.taskDefinition.executionRole!);
+    openaiSecret?.grantRead(service.taskDefinition.executionRole!);
     media.grantReadWrite(service.taskDefinition.taskRole);
     service.taskDefinition.taskRole.addToPrincipalPolicy(new iam.PolicyStatement({
       actions: [

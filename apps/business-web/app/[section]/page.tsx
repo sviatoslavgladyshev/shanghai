@@ -7,15 +7,19 @@ import { useParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { DashboardShell } from "@/components/dashboard-shell";
 import {
-  apiFetch, Booking, Conversation, Coupon, Message, Notification,
+  apiFetch, Booking, Conversation, Coupon, DirectoryBusiness, Message, Notification,
 } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { subscribeToWebPush } from "@/lib/web-push";
+import { ScanPanel } from "@/components/scan-panel";
+import { CatalogPanel } from "@/components/catalog-panel";
+import { ThemeToggle } from "@/lib/theme";
 
 const titles: Record<string, string> = {
   overview: "Обзор", calendar: "Календарь", bookings: "Бронирования",
-  messages: "Сообщения", services: "Услуги", staff: "Сотрудники",
+  scan: "Сканер QR", messages: "Сообщения", catalog: "Каталог / меню",
+  services: "Услуги", staff: "Сотрудники",
   availability: "Доступность", coupons: "Купоны", customers: "Клиенты",
   notifications: "Уведомления", analytics: "Аналитика", locations: "Локации",
   settings: "Настройки",
@@ -34,6 +38,8 @@ export default function DashboardSection() {
       <div className="page-heading"><div><span>Ateno China</span><h1>{titles[section] ?? section}</h1></div></div>
       {section === "overview" && <Overview enabled={authenticated}/>}
       {(section === "bookings" || section === "calendar") && <Bookings enabled={authenticated} calendar={section === "calendar"}/>}
+      {section === "scan" && <ScanPanel enabled={authenticated}/>}
+      {section === "catalog" && <CatalogPanel enabled={authenticated}/>}
       {section === "messages" && <Messages enabled={authenticated}/>}
       {section === "coupons" && <Coupons enabled={authenticated}/>}
       {section === "notifications" && <Notifications enabled={authenticated}/>}
@@ -63,7 +69,7 @@ function BusinessSettings({enabled}:{enabled:boolean}){
  const details=useQuery({queryKey:["business",id,"profile"],queryFn:()=>apiFetch<Record<string,unknown>>(`/businesses/${id}`),enabled:enabled&&!!id});
  const save=useMutation({mutationFn:(body:Record<string,string>)=>apiFetch(`/businesses/${id}`,{method:"PATCH",body:JSON.stringify(body)}),onSuccess:async()=>{setMessage("Настройки сохранены");await Promise.all([qc.invalidateQueries({queryKey:["business",id,"profile"]}),business.refreshBusinesses()])},onError:e=>setMessage(e.message)});
  const data=details.data;
- return <div className="settings-grid"><section className="panel"><h2>Профиль пользователя</h2><dl className="profile-list"><div><dt>Имя</dt><dd>{profile.data?.user.displayName||"—"}</dd></div><div><dt>Email</dt><dd>{profile.data?.user.email||"—"}</dd></div><div><dt>Cognito sub</dt><dd><code>{profile.data?.user.sub}</code></dd></div><div><dt>Роль</dt><dd>{business.role}</dd></div></dl><a className="button" href="/settings/team">Команда и доступ</a></section>
+ return <div className="settings-grid"><section className="panel"><h2>Профиль пользователя</h2><dl className="profile-list"><div><dt>Имя</dt><dd>{profile.data?.user.displayName||"—"}</dd></div><div><dt>Email</dt><dd>{profile.data?.user.email||"—"}</dd></div><div><dt>Cognito sub</dt><dd><code>{profile.data?.user.sub}</code></dd></div><div><dt>Роль</dt><dd>{business.role}</dd></div></dl><div className="theme-settings"><h3>Оформление</h3><p className="muted-line">Светлая, тёмная или как в системе</p><ThemeToggle/></div><a className="button" href="/settings/team">Команда и доступ</a></section>
  <section className="panel"><h2>Настройки бизнеса</h2>{data&&<form className="settings-form" onSubmit={event=>{event.preventDefault();save.mutate(Object.fromEntries(new FormData(event.currentTarget)) as Record<string,string>)}}>
  {([["name","Название"],["category","Категория"],["countryRegion","Страна / регион"],["city","Город"],["address","Адрес"],["contactEmail","Email"],["phone","Телефон"],["timezone","Часовой пояс"]] as const).map(([name,label])=><label key={name}>{label}<input name={name} className="input" defaultValue={String(data[name]??"")}/></label>)}
  <label>Описание<textarea name="description" className="input" rows={4} defaultValue={String(data.description??"")}/></label>{message&&<p>{message}</p>}<button className="button" disabled={save.isPending}>Сохранить</button></form>}</section></div>
@@ -89,26 +95,153 @@ function Bookings({ enabled, calendar }: { enabled:boolean; calendar:boolean }) 
   const [status,setStatus]=useState("");
   const id=useBusiness().activeBusinessId;
   const query=useQuery({queryKey:["business",id,"bookings",status],queryFn:()=>apiFetch<Booking[]>(`/business/bookings?businessId=${id}${status?`&status=${status}`:""}`),enabled:enabled&&!!id});
-  return <section className="panel"><div className="toolbar"><div className="segments"><button className={calendar?"active":""}>День</button><button>Неделя</button><button>Повестка</button></div><select value={status} onChange={e=>setStatus(e.target.value)}><option value="">Все статусы</option><option value="PENDING">Ожидают</option><option value="CONFIRMED">Подтверждены</option><option value="COMPLETED">Завершены</option></select></div>{query.isLoading?<Empty text="Загрузка…"/>:<BookingRows items={query.data??[]} enabled={enabled}/>}</section>;
+  return <section className="panel"><div className="toolbar"><div className="segments"><button className={calendar?"active":""}>День</button><button>Неделя</button><button>Повестка</button></div><select value={status} onChange={e=>setStatus(e.target.value)}><option value="">Все статусы</option><option value="PENDING">Ожидают</option><option value="CONFIRMED">Подтверждены</option><option value="CHECKED_IN">Отмечены</option><option value="COMPLETED">Завершены</option></select></div>{query.isLoading?<Empty text="Загрузка…"/>:<BookingRows items={query.data??[]} enabled={enabled}/>}</section>;
 }
 
 function BookingRows({items,enabled=true}:{items:Booking[];enabled?:boolean}) {
   const qc=useQueryClient();
-  const action=useMutation({mutationFn:({id,status}:{id:string;status:string})=>apiFetch(`/business/bookings/${id}/status`,{method:"PATCH",body:JSON.stringify({status})}),onSuccess:()=>qc.invalidateQueries({queryKey:["bookings"]})});
+  const businessId=useBusiness().activeBusinessId;
+  const action=useMutation({
+    mutationFn:({id,status}:{id:string;status:string})=>apiFetch(`/business/bookings/${id}/status`,{method:"PATCH",body:JSON.stringify({status})}),
+    onSuccess:()=>qc.invalidateQueries({queryKey:["business",businessId,"bookings"]}),
+  });
   if(!items.length)return <Empty text="Бронирований пока нет"/>;
-  return <div className="table"><div className="table-head"><span>Дата</span><span>Клиент</span><span>Код</span><span>Статус</span><span/></div>{items.map(x=><div className="table-row" key={x.id}><span>{format(new Date(x.starts_at),"d MMM, HH:mm",{locale:ru})}</span><b>{x.customer_name}</b><code>{x.confirmation_code}</code><span className={`badge ${x.status.toLowerCase()}`}>{x.status}</span><span className="actions">{enabled&&x.status==="PENDING"&&<><button onClick={()=>action.mutate({id:x.id,status:"CONFIRMED"})}>Подтвердить</button><button onClick={()=>action.mutate({id:x.id,status:"REJECTED"})}>Отклонить</button></>}</span></div>)}</div>;
+  return <div className="table"><div className="table-head"><span>Дата</span><span>Клиент</span><span>Код</span><span>Статус</span><span/></div>{items.map(x=><div className="table-row" key={x.id}><span>{format(new Date(x.starts_at),"d MMM, HH:mm",{locale:ru})}</span><b>{x.customer_name}</b><code>{x.confirmation_code}</code><span className={`badge ${x.status.toLowerCase()}`}>{x.status}</span><span className="actions">{enabled&&x.status==="PENDING"&&<><button onClick={()=>action.mutate({id:x.id,status:"CONFIRMED"})}>Подтвердить</button><button onClick={()=>action.mutate({id:x.id,status:"REJECTED"})}>Отклонить</button></>}{enabled&&x.status==="CONFIRMED"&&<button onClick={()=>action.mutate({id:x.id,status:"CHECKED_IN"})}>Отметить</button>}</span></div>)}</div>;
 }
 
 function Messages({enabled}:{enabled:boolean}) {
   const [selected,setSelected]=useState<string>();
   const [draft,setDraft]=useState("");
+  const [kind,setKind]=useState<"ALL"|"CUSTOMER"|"B2B">("ALL");
+  const [composeOpen,setComposeOpen]=useState(false);
+  const [search,setSearch]=useState("");
+  const [peerId,setPeerId]=useState("");
+  const [firstMessage,setFirstMessage]=useState("");
   const qc=useQueryClient();
   const id=useBusiness().activeBusinessId;
-  const conversations=useQuery({queryKey:["business",id,"conversations"],queryFn:()=>apiFetch<Conversation[]>(`/business/conversations?businessId=${id}`),enabled:enabled&&!!id,refetchInterval:enabled&&!!id?5000:false});
-  useEffect(()=>{if(!selected&&conversations.data?.[0])setSelected(conversations.data[0].id)},[conversations.data,selected]);
-  const messages=useQuery({queryKey:["messages",selected],queryFn:()=>apiFetch<Message[]>(`/business/conversations/${selected}/messages`),enabled:enabled&&!!selected,refetchInterval:enabled?3000:false});
-  const send=useMutation({mutationFn:()=>apiFetch(`/business/conversations/${selected}/messages`,{method:"POST",body:JSON.stringify({body:draft,clientMessageId:crypto.randomUUID()})}),onSuccess:()=>{setDraft("");qc.invalidateQueries({queryKey:["messages",selected]})}});
-  return <div className="inbox"><aside>{(conversations.data??[]).map(c=><button className={selected===c.id?"selected":""} key={c.id} onClick={()=>setSelected(c.id)}><b>{c.subject||c.category}</b><small>{c.status}</small>{c.unread_count>0&&<i>{c.unread_count}</i>}</button>)}</aside><section><div className="messages">{(messages.data??[]).slice().reverse().map(m=><article className={m.sender_role==="BUSINESS"?"mine":""} key={m.id}><p>{m.body}</p><small>{format(new Date(m.sent_at),"HH:mm")}</small></article>)}</div><div className="composer"><textarea value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Ответ клиенту…"/><button disabled={!draft.trim()||send.isPending} onClick={()=>send.mutate()}>Отправить</button></div></section></div>;
+  const conversations=useQuery({
+    queryKey:["business",id,"conversations",kind],
+    queryFn:()=>apiFetch<Conversation[]>(`/business/conversations?businessId=${id}&kind=${kind}`),
+    enabled:enabled&&!!id,
+    refetchInterval:enabled&&!!id?5000:false,
+  });
+  const directory=useQuery({
+    queryKey:["business",id,"directory",search],
+    queryFn:()=>apiFetch<DirectoryBusiness[]>(`/business/directory?businessId=${id}&search=${encodeURIComponent(search)}`),
+    enabled:enabled&&!!id&&composeOpen,
+  });
+  useEffect(()=>{
+    if(!conversations.data?.length){setSelected(undefined);return;}
+    if(!selected||!conversations.data.some(c=>c.id===selected))setSelected(conversations.data[0].id);
+  },[conversations.data,selected]);
+  useEffect(()=>{
+    if(!enabled||!selected||!id)return;
+    void apiFetch(`/business/conversations/${selected}/read?businessId=${id}`,{
+      method:"POST",
+      body:JSON.stringify({businessId:id}),
+    }).then(()=>{
+      void qc.invalidateQueries({queryKey:["business",id,"conversations"]});
+    }).catch(()=>undefined);
+  },[enabled,selected,id,qc]);
+  const messages=useQuery({
+    queryKey:["messages",selected],
+    queryFn:()=>apiFetch<Message[]>(`/business/conversations/${selected}/messages`),
+    enabled:enabled&&!!selected,
+    refetchInterval:enabled?3000:false,
+  });
+  const send=useMutation({
+    mutationFn:()=>apiFetch(`/business/conversations/${selected}/messages?businessId=${id}`,{
+      method:"POST",
+      body:JSON.stringify({body:draft,clientMessageId:crypto.randomUUID()}),
+    }),
+    onSuccess:()=>{
+      setDraft("");
+      void qc.invalidateQueries({queryKey:["messages",selected]});
+      void qc.invalidateQueries({queryKey:["business",id,"conversations"]});
+    },
+  });
+  const startB2b=useMutation({
+    mutationFn:()=>apiFetch<Conversation>(`/business/conversations`,{
+      method:"POST",
+      body:JSON.stringify({
+        businessId:id,
+        peerBusinessId:peerId,
+        message:firstMessage,
+        clientMessageId:crypto.randomUUID(),
+        category:"SUPPLIER",
+        subject:"B2B",
+      }),
+    }),
+    onSuccess:(row)=>{
+      setComposeOpen(false);
+      setFirstMessage("");
+      setPeerId("");
+      setSearch("");
+      setKind("B2B");
+      setSelected(row.id);
+      void qc.invalidateQueries({queryKey:["business",id,"conversations"]});
+    },
+  });
+  const selectedConversation=conversations.data?.find(c=>c.id===selected);
+  return <>
+    <div className="toolbar">
+      <div className="segments">
+        <button className={kind==="ALL"?"active":""} onClick={()=>setKind("ALL")}>Все</button>
+        <button className={kind==="CUSTOMER"?"active":""} onClick={()=>setKind("CUSTOMER")}>Клиенты</button>
+        <button className={kind==="B2B"?"active":""} onClick={()=>setKind("B2B")}>Бизнесы</button>
+      </div>
+      <button className="button" onClick={()=>setComposeOpen(v=>!v)}>Написать бизнесу</button>
+    </div>
+    {composeOpen&&<section className="panel b2b-compose">
+      <h2>Новый чат с бизнесом</h2>
+      <p className="scan-hint">Для поставщиков, партнёров и других организаций на Ateno.</p>
+      <input className="input" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск бизнеса…"/>
+      <div className="choice-list">
+        {(directory.data??[]).map(b=><button key={b.id} type="button" className={peerId===b.id?"selected":""} onClick={()=>setPeerId(b.id)}>
+          <span><b>{b.name}</b><small>{[b.category,b.city].filter(Boolean).join(" · ")||"Бизнес"}</small></span>
+          <small>{peerId===b.id?"Выбран":"Выбрать"}</small>
+        </button>)}
+      </div>
+      <textarea className="input" rows={3} value={firstMessage} onChange={e=>setFirstMessage(e.target.value)} placeholder="Первое сообщение…"/>
+      <button className="button" disabled={!peerId||!firstMessage.trim()||startB2b.isPending} onClick={()=>startB2b.mutate()}>
+        {startB2b.isPending?"Отправка…":"Начать переписку"}
+      </button>
+      {startB2b.error&&<p className="auth-alert error">{(startB2b.error as Error).message}</p>}
+    </section>}
+    <div className="inbox">
+      <aside>
+        {(conversations.data??[]).map(c=>
+          <button className={selected===c.id?"selected":""} key={c.id} onClick={()=>setSelected(c.id)}>
+            <b>{c.counterpart_name||c.subject||c.category}</b>
+            <small>{c.kind==="B2B"?"Бизнес":"Клиент"} · {c.last_message||c.status}</small>
+            {c.unread_count>0&&<i>{c.unread_count}</i>}
+          </button>
+        )}
+        {!conversations.data?.length&&<div className="empty">Диалогов пока нет</div>}
+      </aside>
+      <section>
+        <div className="messages">
+          {(messages.data??[]).slice().reverse().map(m=>{
+            const mine=selectedConversation?.kind==="B2B"
+              ? m.sender_business_id===id
+              : m.sender_role==="BUSINESS";
+            return <article className={mine?"mine":""} key={m.id}>
+              <p>{m.body}</p>
+              <small>{format(new Date(m.sent_at),"HH:mm")}</small>
+            </article>;
+          })}
+        </div>
+        <div className="composer">
+          <textarea
+            value={draft}
+            onChange={e=>setDraft(e.target.value)}
+            placeholder={selectedConversation?.kind==="B2B"?"Сообщение бизнесу…":"Ответ клиенту…"}
+          />
+          <button disabled={!draft.trim()||send.isPending||!selected} onClick={()=>send.mutate()}>Отправить</button>
+        </div>
+      </section>
+    </div>
+  </>;
 }
 
 function Coupons({enabled}:{enabled:boolean}) {

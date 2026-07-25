@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { loadRuntimeConfig, type RuntimeConfig } from "@/lib/runtime-config";
 import { CognitoAuthProvider } from "@/lib/auth-context";
 import { BusinessProvider } from "@/lib/business-context";
+import { ThemeProvider } from "@/lib/theme";
 import { PortalApiError } from "@/lib/api";
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -31,8 +32,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }
   if (!config) return <main className="configuration-loading">Загрузка…</main>;
   return (
-    <CognitoAuthProvider config={config}>
-      <QueryClientProvider client={queryClient}><BusinessProvider>{children}</BusinessProvider></QueryClientProvider>
-    </CognitoAuthProvider>
+    <ThemeProvider>
+      <CognitoAuthProvider config={config}>
+        <QueryClientProvider client={queryClient}>
+          <BusinessProvider>{children}</BusinessProvider>
+        </QueryClientProvider>
+      </CognitoAuthProvider>
+    </ThemeProvider>
   );
 }

@@ -25,15 +25,20 @@ class PlatformApi {
   Future<dynamic> delete(String path, {Object? body}) =>
       _send('DELETE', path, body: body);
 
+  /// Public endpoints (published catalogs, etc.) — auth optional.
+  Future<dynamic> getPublic(String path, {Map<String, String>? query}) =>
+      _send('GET', path, query: query, requireAuth: false);
+
   Future<dynamic> _send(
     String method,
     String path, {
     Object? body,
     Map<String, String>? query,
     String? idempotencyKey,
+    bool requireAuth = true,
   }) async {
     final token = await CognitoAuthService.instance.accessToken();
-    if (token == null) {
+    if (requireAuth && token == null) {
       throw const PlatformApiException(
         'AUTH_REQUIRED',
         'Войдите в аккаунт Cognito.',
@@ -43,9 +48,11 @@ class PlatformApi {
     final base = Uri.parse(ApiConfig.endpoint(path));
     final uri = query == null ? base : base.replace(queryParameters: query);
     final request = http.Request(method, uri)
-      ..headers['authorization'] = 'Bearer $token'
       ..headers['content-type'] = 'application/json'
       ..headers['accept-language'] = 'ru';
+    if (token != null) {
+      request.headers['authorization'] = 'Bearer $token';
+    }
     if (idempotencyKey != null) {
       request.headers['idempotency-key'] = idempotencyKey;
     }

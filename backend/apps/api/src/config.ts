@@ -35,7 +35,11 @@ const schema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().optional(),
   S3_FORCE_PATH_STYLE: z.coerce.boolean().default(false),
   AMAP_SERVER_KEY: z.string().optional(),
-  AMAP_BASE_URL: z.string().url().default("https://restapi.amap.com")
+  AMAP_BASE_URL: z.string().url().default("https://restapi.amap.com"),
+  /** Optional — enables menu/photo → structured catalog extraction. */
+  OPENAI_API_KEY: z.string().min(1).optional(),
+  OPENAI_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
+  OPENAI_VISION_MODEL: z.string().min(1).default("gpt-4o-mini"),
 }).superRefine((value, context) => {
   if (value.EMAIL_DELIVERY_MODE === "ses" && !value.SES_REGION) {
     context.addIssue({

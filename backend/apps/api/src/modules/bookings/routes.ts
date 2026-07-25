@@ -257,6 +257,67 @@ export async function bookingRoutes(app: FastifyInstance) {
       [query.businessId,query.locationId??null,query.status??null,query.from??null,query.to??null,query.limit]);
     return {data:result.rows,meta:{limit:query.limit}};
   });
+  app.get("/business/bookings/by-code/:code", async (request) => {
+    const { code } = z.object({ code: z.string().min(3).max(40) }).parse(request.params);
+    const query = z.object({ businessId: uuid }).parse(request.query);
+    await requireBusinessAccess(pool, request, query.businessId);
+    const normalized = normalizeConfirmationCode(code);
+    const result = await pool.query<any>(
+      `SELECT b.*,coalesce(json_agg(h ORDER BY h.created_at) FILTER(WHERE h.id IS NOT NULL),'[]') history
+         FROM bookings b LEFT JOIN booking_status_history h ON h.booking_id=b.id
+        WHERE b.business_id=$1 AND upper(b.confirmation_code)=$2 AND b.deleted_at IS NULL
+        GROUP BY b.id`,
+      [query.businessId, normalized]
+    );
+    if (!result.rows[0]) throw new ApiError(404, "BOOKING_NOT_FOUND", "Booking was not found.");
+    return { data: result.rows[0] };
+  });
+  app.post("/business/bookings/check-in", async (request) => {
+    const auth = requireUser(request);
+    const body = z.object({
+      businessId: uuid,
+      confirmationCode: z.string().min(3).max(40),
+      reason: z.string().max(1000).optional(),
+    }).parse(request.body);
+    await requireBusinessAccess(pool, request, body.businessId);
+    const normalized = normalizeConfirmationCode(body.confirmationCode);
+    return inTransaction(async (client) => {
+      const current = (await client.query<{
+        id: string; business_id: string; location_id: string; customer_id: string; status: string;
+      }>(
+        `SELECT id,business_id,location_id,customer_id,status FROM bookings
+          WHERE business_id=$1 AND upper(confirmation_code)=$2 AND deleted_at IS NULL FOR UPDATE`,
+        [body.businessId, normalized]
+      )).rows[0];
+      if (!current) throw new ApiError(404, "BOOKING_NOT_FOUND", "Booking was not found.");
+      await requireBusinessAccess(client, request, current.business_id, current.location_id);
+      if (current.status === "CHECKED_IN") {
+        return { data: { id: current.id, status: "CHECKED_IN", alreadyCheckedIn: true } };
+      }
+      try { assertBookingTransition(current.status, "CHECKED_IN", "BUSINESS"); }
+      catch { throw new ApiError(409, "INVALID_BOOKING_TRANSITION", "This booking cannot be checked in."); }
+      await client.query(
+        "UPDATE bookings SET status='CHECKED_IN',updated_at=now() WHERE id=$1",
+        [current.id]
+      );
+      await client.query(
+        "INSERT INTO booking_status_history(booking_id,previous_status,next_status,actor_id,actor_role,reason) VALUES($1,$2,'CHECKED_IN',$3,$4,$5)",
+        [current.id, current.status, auth.sub, auth.role, body.reason ?? "Checked in via scan"]
+      );
+      await createNotificationEvent(client, {
+        type: "BOOKING_CHECKED_IN",
+        aggregateType: "BOOKING",
+        aggregateId: current.id,
+        recipientId: current.customer_id,
+        actorId: auth.sub,
+        businessId: current.business_id,
+        locationId: current.location_id,
+        deduplicationKey: `booking-status:${current.id}:CHECKED_IN`,
+        deepLink: `/bookings/${current.id}`,
+      });
+      return { data: { id: current.id, status: "CHECKED_IN", alreadyCheckedIn: false } };
+    });
+  });
   app.get("/business/bookings/:bookingId",async(request)=>{
     const {bookingId}=z.object({bookingId:uuid}).parse(request.params);
     const result=await pool.query<any>(
@@ -287,6 +348,12 @@ export async function bookingRoutes(app: FastifyInstance) {
     const body=z.object({startsAt:z.string().datetime(),staffId:uuid.nullable().optional()}).parse(request.body);
     return rescheduleBooking(request,bookingId,body.startsAt,body.staffId,auth.sub,true);
   });
+}
+
+function normalizeConfirmationCode(raw: string) {
+  const trimmed = raw.trim();
+  const prefixed = trimmed.match(/^ateno:booking:(.+)$/i);
+  return (prefixed?.[1] ?? trimmed).toUpperCase();
 }
 
 async function rescheduleBooking(request:any,bookingId:string,newStartsAt:string,staffId:string|null|undefined,actorId:string,businessOverride:boolean){

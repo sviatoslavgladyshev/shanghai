@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Building2 } from "lucide-react";
+import { ThemeToggle } from "@/lib/theme";
 import { Card } from "./ui";
 
 export function AuthFrame({
@@ -18,12 +19,15 @@ export function AuthFrame({
   return (
     <main className="auth-page">
       <Card>
-        <Link className="auth-logo" href="/sign-in">
-          <span className="auth-logo-mark" aria-hidden>
-            <Building2 size={16} strokeWidth={2} />
-          </span>
-          <span>Ateno Business</span>
-        </Link>
+        <div className="auth-topbar">
+          <Link className="auth-logo" href="/sign-in">
+            <span className="auth-logo-mark" aria-hidden>
+              <Building2 size={16} strokeWidth={2} />
+            </span>
+            <span>Ateno Business</span>
+          </Link>
+          <ThemeToggle compact />
+        </div>
         <h1>{title}</h1>
         <p>{description}</p>
         {children}

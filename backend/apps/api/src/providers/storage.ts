@@ -32,3 +32,15 @@ export async function createDownload(key: string) {
     { expiresIn: 300 },
   );
 }
+
+export async function getObjectBytes(key: string) {
+  const response = await client.send(
+    new GetObjectCommand({ Bucket: config.S3_BUCKET, Key: key }),
+  );
+  if (!response.Body) throw new Error(`S3 object has no body: ${key}`);
+  const bytes = await response.Body.transformToByteArray();
+  return {
+    bytes: Buffer.from(bytes),
+    contentType: response.ContentType ?? "application/octet-stream",
+  };
+}

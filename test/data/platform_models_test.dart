@@ -38,8 +38,11 @@ void main() {
       'category': 'BOOKING_QUESTION',
       'last_message': 'Можно прийти раньше?',
       'unread_count': '3',
+      'business_name': 'Tea House',
+      'subject': 'Написать бизнесу',
     });
     expect(conversation.unreadCount, 3);
+    expect(conversation.title, 'Tea House');
   });
 
   test('parses notification deep-link metadata', () {

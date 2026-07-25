@@ -49,6 +49,7 @@ class CouponSummary {
 
 class ConversationSummary {
   final String id, status, category, lastMessage;
+  final String? businessName, subject;
   final int unreadCount;
   const ConversationSummary({
     required this.id,
@@ -56,6 +57,8 @@ class ConversationSummary {
     required this.category,
     required this.lastMessage,
     required this.unreadCount,
+    this.businessName,
+    this.subject,
   });
   factory ConversationSummary.fromJson(Map<String, dynamic> j) =>
       ConversationSummary(
@@ -64,7 +67,17 @@ class ConversationSummary {
         category: j['category'],
         lastMessage: j['last_message']?.toString() ?? '',
         unreadCount: int.parse((j['unread_count'] ?? 0).toString()),
+        businessName: j['business_name']?.toString(),
+        subject: j['subject']?.toString(),
       );
+
+  String get title {
+    final named = businessName?.trim();
+    if (named != null && named.isNotEmpty) return named;
+    final subjectName = subject?.trim();
+    if (subjectName != null && subjectName.isNotEmpty) return subjectName;
+    return category;
+  }
 }
 
 class NotificationSummary {

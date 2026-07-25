@@ -56,10 +56,14 @@ export async function requireBusinessPermission(
 const notificationCopy: Record<string, { title: string; body: string }> = {
   BOOKING_CREATED: { title: "Заявка отправлена", body: "Бронирование создано и ожидает подтверждения." },
   BOOKING_CONFIRMED: { title: "Бронирование подтверждено", body: "Бизнес подтвердил ваше бронирование." },
+  BOOKING_CHECKED_IN: { title: "Вы отмечены", body: "Бизнес отметил ваше прибытие." },
   BOOKING_CANCELLED_BY_CUSTOMER: { title: "Бронирование отменено", body: "Отмена бронирования сохранена." },
   BOOKING_RESCHEDULED: { title: "Время изменено", body: "Бронирование перенесено на новое время." },
   MESSAGE_RECEIVED: { title: "Новое сообщение", body: "Вам ответили в чате с бизнесом." },
-  COUPON_CLAIMED: { title: "Купон сохранён", body: "Купон добавлен в ваш кошелёк." }
+  UNREAD_CUSTOMER_MESSAGE: { title: "Новое сообщение", body: "Клиент написал в чат." },
+  UNREAD_BUSINESS_MESSAGE: { title: "Сообщение от бизнеса", body: "Вам написал другой бизнес." },
+  COUPON_CLAIMED: { title: "Купон сохранён", body: "Купон добавлен в ваш кошелёк." },
+  COUPON_REDEEMED: { title: "Купон использован", body: "Купон погашен при визите." },
 };
 
 export async function createNotificationEvent(
@@ -91,4 +95,33 @@ export async function createNotificationEvent(
       { ...(input.payload ?? {}), deepLink: input.deepLink }, `notification:${input.deduplicationKey}`]
   );
   return event.rows[0]!.id;
+}
+
+export async function notifyBusinessMembers(
+  db: Queryable,
+  input: {
+    type: string; aggregateType: string; aggregateId: string;
+    actorId?: string; businessId: string; locationId?: string;
+    payload?: Record<string, unknown>; deduplicationKeyPrefix: string; deepLink?: string;
+  }
+) {
+  const members = await db.query<{ user_id: string }>(
+    `SELECT user_id FROM business_memberships
+      WHERE business_id=$1 AND status='active' AND user_id IS DISTINCT FROM $2`,
+    [input.businessId, input.actorId ?? null]
+  );
+  for (const member of members.rows) {
+    await createNotificationEvent(db, {
+      type: input.type,
+      aggregateType: input.aggregateType,
+      aggregateId: input.aggregateId,
+      recipientId: member.user_id,
+      actorId: input.actorId,
+      businessId: input.businessId,
+      locationId: input.locationId,
+      payload: input.payload,
+      deduplicationKey: `${input.deduplicationKeyPrefix}:${member.user_id}`,
+      deepLink: input.deepLink,
+    });
+  }
 }

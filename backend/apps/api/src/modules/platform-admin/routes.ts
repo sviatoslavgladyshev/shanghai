@@ -142,7 +142,11 @@ export async function platformAdminRoutes(app: FastifyInstance) {
         (SELECT count(*)::int FROM users) AS users,
         (SELECT count(*)::int FROM businesses) AS businesses,
         (SELECT count(*)::int FROM business_memberships WHERE status='active') AS memberships,
-        (SELECT count(*)::int FROM business_invitations WHERE status='pending') AS "pendingInvitations"`
+        (SELECT count(*)::int FROM business_invitations WHERE status='pending') AS "pendingInvitations",
+        (SELECT count(*)::int FROM bookings WHERE deleted_at IS NULL) AS bookings,
+        (SELECT count(*)::int FROM conversations) AS conversations,
+        (SELECT count(*)::int FROM coupons WHERE deleted_at IS NULL) AS coupons,
+        (SELECT count(*)::int FROM business_catalogs WHERE status='PUBLISHED') AS "publishedCatalogs"`
     );
     return { data: result.rows[0] };
   });
@@ -223,7 +227,7 @@ export async function platformAdminRoutes(app: FastifyInstance) {
               created_at AS "createdAt" FROM businesses WHERE id=$1`,[businessId]
     )).rows[0];
     if(!business) throw new ApiError(404,"BUSINESS_NOT_FOUND","Business was not found.");
-    const [members,invitations,audit]=await Promise.all([
+    const [members,invitations,audit,activity]=await Promise.all([
       pool.query(`SELECT u.id AS "userSub",u.email,u.display_name AS "displayName",
         bm.business_role AS role,bm.status FROM business_memberships bm
         JOIN users u ON u.id=bm.user_id WHERE bm.business_id=$1 ORDER BY bm.created_at`,[businessId]),
@@ -231,9 +235,18 @@ export async function platformAdminRoutes(app: FastifyInstance) {
         FROM business_invitations WHERE business_id=$1 ORDER BY created_at DESC`,[businessId]),
       pool.query(`SELECT id,actor_sub AS "actorSub",actor_type AS "actorType",action,reason,
         metadata,created_at AS "createdAt" FROM platform_audit_events
-        WHERE business_id=$1 ORDER BY created_at DESC LIMIT 100`,[businessId])
+        WHERE business_id=$1 ORDER BY created_at DESC LIMIT 100`,[businessId]),
+      pool.query(
+        `SELECT
+          (SELECT count(*)::int FROM bookings WHERE business_id=$1 AND deleted_at IS NULL) AS bookings,
+          (SELECT count(*)::int FROM conversations WHERE business_id=$1) AS conversations,
+          (SELECT count(*)::int FROM coupons WHERE business_id=$1 AND deleted_at IS NULL) AS coupons,
+          (SELECT count(*)::int FROM services WHERE business_id=$1 AND deleted_at IS NULL) AS services,
+          (SELECT count(*)::int FROM business_catalogs WHERE business_id=$1) AS catalogs`,
+        [businessId],
+      ),
     ]);
-    return {data:{business,members:members.rows,invitations:invitations.rows,audit:audit.rows}};
+    return {data:{business,members:members.rows,invitations:invitations.rows,audit:audit.rows,activity:activity.rows[0]}};
   });
 
   app.get("/platform-admin/audit", async request => {

@@ -6,6 +6,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../services/theme_mode_service.dart';
 import '../../services/push_notification_service.dart';
+import '../../data/discovery/discovery_repository.dart';
 import 'api_config.dart';
 import 'app_environment.dart';
 
@@ -19,6 +20,8 @@ Future<void> bootstrapApp() async {
 
   await ThemeModeService.initialize();
   await PushNotificationService.instance.initialize();
+  // Load live business directory so place cards share IDs with bookings/coupons/messages.
+  unawaited(DiscoveryRepositories.current.ensureLoaded());
   // Pre-warm the shared glass navigation treatment before the discovery
   // shell is shown.
   unawaited(LiquidGlassWidgets.initialize());

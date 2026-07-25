@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Ateno test QR</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#0f1419;color:#f4f7fb}
+  h1{font-size:1.25rem;margin:0 0 8px}
+  p{opacity:.75;margin:0 0 24px}
+  .grid{display:grid;gap:24px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+  figure{margin:0;padding:16px;background:#1a222c;border-radius:12px;text-align:center}
+  img{width:100%;max-width:280px;background:#fff;border-radius:8px}
+  code{display:block;margin-top:12px;font-size:12px;word-break:break-all;opacity:.9}
+</style></head><body>
+<h1>Test QR для сканера</h1>
+<p>Откройте на телефоне или втором мониторе и сканируйте в business portal → Сканер.</p>
+<p><b>Важно:</b> эти коды учебные. После скана на компьютере должно появиться «Код считан» с текстом payload. Полная бронь/купон — только из приложения гостя.</p>
+<div class="grid">
+  <figure><img src="booking-ateno.png" alt="booking"/><figcaption><b>Booking (ateno)</b><code>ateno:booking:AT-TEST01</code></figcaption></figure>
+  <figure><img src="booking-code.png" alt="AT code"/><figcaption><b>Booking (код)</b><code>AT-TEST01</code></figcaption></figure>
+  <figure><img src="coupon-claim.png" alt="coupon"/><figcaption><b>Coupon claim</b><code>ateno:coupon-claim:…:test-customer-sub</code></figcaption></figure>
+</div>
+</body></html>

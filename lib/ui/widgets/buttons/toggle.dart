@@ -35,19 +35,19 @@ class ThemeModeToggle extends StatelessWidget {
     // Visible order: Light (0), Dark (1), Auto/System (2)
     final segments = [
       GlassSegment(
-        label: 'Light',
+        label: 'Светлая',
         icon: showIcons
             ? const _ThemedHugeIcon(icon: HugeIcons.strokeRoundedSun01)
             : null,
       ),
       GlassSegment(
-        label: 'Dark',
+        label: 'Тёмная',
         icon: showIcons
             ? const _ThemedHugeIcon(icon: HugeIcons.strokeRoundedMoon02)
             : null,
       ),
       GlassSegment(
-        label: 'Auto',
+        label: 'Авто',
         icon: showIcons
             ? const _ThemedHugeIcon(icon: HugeIcons.strokeRoundedComputer)
             : null,

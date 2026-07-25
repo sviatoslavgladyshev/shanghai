@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/auth/cognito_auth_service.dart';
 import '../../core/theme/theme.dart';
 import '../../data/platform/platform_api.dart';
@@ -19,6 +21,43 @@ PageRoute<T> platformRoute<T>(Widget page) => PageRouteBuilder<T>(
     child: page,
   ),
 );
+
+Future<String?> currentUserSub() async {
+  final token = await CognitoAuthService.instance.accessToken();
+  if (token == null) return null;
+  final parts = token.split('.');
+  if (parts.length < 2) return null;
+  try {
+    final normalized = base64Url.normalize(parts[1]);
+    final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+    if (payload is Map && payload['sub'] != null) {
+      return payload['sub'].toString();
+    }
+  } catch (_) {}
+  return null;
+}
+
+Widget _qrPanel(BuildContext context, String data, String caption) {
+  return LiquidGlassCard(
+    child: Column(
+      children: [
+        Text(caption, style: context.appTheme.text.caption),
+        const SizedBox(height: 12),
+        ColoredBox(
+          color: const Color(0xFFFFFFFF),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: QrImageView(
+              data: data,
+              size: 200,
+              backgroundColor: const Color(0xFFFFFFFF),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
 class _Page extends StatelessWidget {
   final String title;
@@ -375,6 +414,12 @@ class _BookingDetailScreenState extends State<BookingDetailScreen> {
                   ],
                 ),
               ),
+              const SizedBox(height: 12),
+              _qrPanel(
+                context,
+                'ateno:booking:${booking['confirmation_code']}',
+                'Покажите QR на входе для отметки',
+              ),
               LiquidGlassCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -508,10 +553,14 @@ class _CouponDiscoveryScreenState extends State<CouponDiscoveryScreen> {
 class _CouponWalletScreenState extends State<CouponWalletScreen> {
   final api = PlatformApi();
   late Future<List<CouponSummary>> future;
+  String? userSub;
   @override
   void initState() {
     super.initState();
     future = load();
+    currentUserSub().then((sub) {
+      if (mounted) setState(() => userSub = sub);
+    });
   }
 
   Future<List<CouponSummary>> load() async =>
@@ -552,6 +601,25 @@ class _CouponWalletScreenState extends State<CouponWalletScreen> {
                           ),
                         ],
                       ),
+                      if (userSub != null) ...[
+                        const SizedBox(height: 14),
+                        ColoredBox(
+                          color: const Color(0xFFFFFFFF),
+                          child: Padding(
+                            padding: const EdgeInsets.all(10),
+                            child: QrImageView(
+                              data: 'ateno:coupon-claim:${c.id}:$userSub',
+                              size: 160,
+                              backgroundColor: const Color(0xFFFFFFFF),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Покажите QR сотруднику для погашения',
+                          style: context.appTheme.text.caption,
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -564,7 +632,9 @@ class _CouponWalletScreenState extends State<CouponWalletScreen> {
 }
 
 class ConversationsScreen extends StatefulWidget {
-  const ConversationsScreen({super.key});
+  final String? businessId;
+  final String? businessName;
+  const ConversationsScreen({super.key, this.businessId, this.businessName});
   @override
   State<ConversationsScreen> createState() => _ConversationsScreenState();
 }
@@ -572,10 +642,26 @@ class ConversationsScreen extends StatefulWidget {
 class _ConversationsScreenState extends State<ConversationsScreen> {
   final api = PlatformApi();
   late Future<List<ConversationSummary>> future;
+  Timer? poller;
   @override
   void initState() {
     super.initState();
     future = load();
+    poller = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted) return;
+      setState(() => future = load());
+    });
+    if (widget.businessId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openCompose();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    poller?.cancel();
+    super.dispose();
   }
 
   Future<List<ConversationSummary>> load() async =>
@@ -584,6 +670,28 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
             (e) => ConversationSummary.fromJson(Map<String, dynamic>.from(e)),
           )
           .toList();
+
+  Future<void> _openCompose() async {
+    final businessId = widget.businessId;
+    if (businessId == null) return;
+    final createdId = await Navigator.push<String>(
+      context,
+      platformRoute(
+        StartConversationScreen(
+          businessId: businessId,
+          businessName: widget.businessName,
+        ),
+      ),
+    );
+    if (createdId != null && mounted) {
+      await Navigator.push(
+        context,
+        platformRoute(ConversationScreen(createdId)),
+      );
+      if (mounted) setState(() => future = load());
+    }
+  }
+
   @override
   Widget build(BuildContext context) => _Page(
     'Сообщения',
@@ -598,9 +706,27 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
           );
         }
         if (!s.hasData) return const Center(child: Text('Загрузка…'));
+        final items = s.data!;
+        if (items.isEmpty) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Пока нет диалогов'),
+                if (widget.businessId != null) ...[
+                  const SizedBox(height: 12),
+                  LiquidGlassButton(
+                    label: 'Написать бизнесу',
+                    onTap: _openCompose,
+                  ),
+                ],
+              ],
+            ),
+          );
+        }
         return ListView(
           padding: const EdgeInsets.all(16),
-          children: s.data!
+          children: items
               .map(
                 (c) => GestureDetector(
                   onTap: () => Navigator.push(
@@ -615,7 +741,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                c.category,
+                                c.title,
                                 style: context.appTheme.text.title,
                               ),
                               Text(
@@ -635,6 +761,107 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
               .toList(),
         );
       },
+    ),
+  );
+}
+
+class StartConversationScreen extends StatefulWidget {
+  final String businessId;
+  final String? businessName;
+  const StartConversationScreen({
+    super.key,
+    required this.businessId,
+    this.businessName,
+  });
+  @override
+  State<StartConversationScreen> createState() =>
+      _StartConversationScreenState();
+}
+
+class _StartConversationScreenState extends State<StartConversationScreen> {
+  final api = PlatformApi();
+  final controller = TextEditingController();
+  final focusNode = FocusNode();
+  bool sending = false;
+  String? error;
+
+  @override
+  void dispose() {
+    controller.dispose();
+    focusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> send() async {
+    final message = controller.text.trim();
+    if (message.isEmpty || sending) return;
+    setState(() {
+      sending = true;
+      error = null;
+    });
+    try {
+      final created = await api.post(
+        '/conversations',
+        body: {
+          'businessId': widget.businessId,
+          'message': message,
+          'clientMessageId':
+              'c-${DateTime.now().millisecondsSinceEpoch}-${Random().nextInt(999999)}',
+          'category': 'GENERAL_INQUIRY',
+          if (widget.businessName != null) 'subject': widget.businessName,
+        },
+      );
+      final id = created is Map ? created['id']?.toString() : null;
+      if (id == null) throw Exception('Conversation was not created.');
+      if (mounted) Navigator.pop(context, id);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          sending = false;
+          error = '$e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _Page(
+    widget.businessName == null
+        ? 'Написать бизнесу'
+        : 'Написать бизнесу: ${widget.businessName}',
+    ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        LiquidGlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Первое сообщение',
+                style: context.appTheme.text.caption,
+              ),
+              const SizedBox(height: 10),
+              EditableText(
+                controller: controller,
+                focusNode: focusNode,
+                style: context.appTheme.text.body,
+                cursorColor: context.appTheme.accent,
+                backgroundCursorColor: context.appTheme.border,
+                maxLines: 6,
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 10),
+                Text(error!, style: context.appTheme.text.caption),
+              ],
+              const SizedBox(height: 14),
+              LiquidGlassButton(
+                label: sending ? 'Отправка…' : 'Отправить',
+                onTap: sending ? null : send,
+              ),
+            ],
+          ),
+        ),
+      ],
     ),
   );
 }

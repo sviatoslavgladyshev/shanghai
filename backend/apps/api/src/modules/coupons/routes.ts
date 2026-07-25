@@ -75,6 +75,115 @@ export async function couponRoutes(app:FastifyInstance){
     const result=await pool.query("SELECT * FROM coupons WHERE business_id=$1 AND ($2::coupon_status IS NULL OR status=$2) AND deleted_at IS NULL ORDER BY created_at DESC",[query.businessId,query.status??null]);
     return {data:result.rows};
   });
+  app.get("/business/coupons/by-code/:code", async (request) => {
+    const { code } = z.object({ code: z.string().min(1).max(80) }).parse(request.params);
+    const query = z.object({ businessId: uuid, customerId: uuid.optional() }).parse(request.query);
+    await requireBusinessAccess(pool, request, query.businessId);
+    const parsed = parseCouponScanPayload(code);
+    const coupon = await findBusinessCoupon(query.businessId, parsed);
+    const claim = query.customerId || parsed.customerId
+      ? (await pool.query<any>(
+          "SELECT * FROM customer_coupons WHERE coupon_id=$1 AND customer_id=$2",
+          [coupon.id, query.customerId ?? parsed.customerId]
+        )).rows[0] ?? null
+      : null;
+    const used = await pool.query<{ total: number; customer: number }>(
+      `SELECT count(*)::int total,
+              count(*) FILTER(WHERE customer_id=$2)::int customer
+         FROM coupon_redemptions WHERE coupon_id=$1 AND status='REDEEMED'`,
+      [coupon.id, query.customerId ?? parsed.customerId ?? null]
+    );
+    const counts = used.rows[0] ?? { total: 0, customer: 0 };
+    return {
+      data: {
+        ...coupon,
+        claim,
+        redemptionCounts: counts,
+        canRedeem: canRedeemCoupon(coupon, claim, counts, query.customerId ?? parsed.customerId),
+      },
+    };
+  });
+  app.post("/business/coupons/redeem", async (request) => {
+    const auth = requireUser(request);
+    const body = z.object({
+      businessId: uuid,
+      code: z.string().min(1).max(80).optional(),
+      couponId: uuid.optional(),
+      customerId: uuid.optional(),
+    }).refine((x) => Boolean(x.code || x.couponId), {
+      message: "code or couponId is required",
+    }).parse(request.body);
+    await requireBusinessAccess(pool, request, body.businessId);
+    const parsed = body.code ? parseCouponScanPayload(body.code) : {
+      couponId: body.couponId,
+      couponCode: undefined as string | undefined,
+      customerId: body.customerId,
+    };
+    const customerId = body.customerId ?? parsed.customerId;
+    if (!customerId) {
+      throw new ApiError(422, "COUPON_CUSTOMER_REQUIRED", "Scan the customer's coupon wallet QR to redeem.");
+    }
+    return inTransaction(async (client) => {
+      const coupon = await findBusinessCoupon(body.businessId, parsed, client);
+      await client.query("SELECT id FROM coupons WHERE id=$1 FOR UPDATE", [coupon.id]);
+      const claim = (await client.query<any>(
+        "SELECT * FROM customer_coupons WHERE coupon_id=$1 AND customer_id=$2 FOR UPDATE",
+        [coupon.id, customerId]
+      )).rows[0] ?? null;
+      const used = (await client.query<{ total: number; customer: number }>(
+        `SELECT count(*)::int total,
+                count(*) FILTER(WHERE customer_id=$2)::int customer
+           FROM coupon_redemptions WHERE coupon_id=$1 AND status='REDEEMED'`,
+        [coupon.id, customerId]
+      )).rows[0]!;
+      if (!canRedeemCoupon(coupon, claim, used, customerId)) {
+        if (!coupon.active || coupon.status !== "ACTIVE") {
+          throw new ApiError(422, "COUPON_INACTIVE", "Coupon is inactive.");
+        }
+        if (new Date() >= new Date(coupon.expires_at)) {
+          throw new ApiError(422, "COUPON_EXPIRED", "Coupon is expired.");
+        }
+        if (coupon.requires_claim && !claim) {
+          throw new ApiError(422, "COUPON_CLAIM_REQUIRED", "Customer must claim this coupon first.");
+        }
+        if (coupon.total_redemption_limit && used.total >= coupon.total_redemption_limit) {
+          throw new ApiError(409, "COUPON_EXHAUSTED", "Coupon redemption limit was reached.");
+        }
+        if (used.customer >= coupon.per_customer_limit) {
+          throw new ApiError(409, "COUPON_ALREADY_USED", "Per-customer redemption limit was reached.");
+        }
+        throw new ApiError(422, "COUPON_NOT_REDEEMABLE", "Coupon cannot be redeemed.");
+      }
+      // Non-claim coupons can still be door-redeemed for a known customer without a prior claim row.
+      if (!claim && !coupon.requires_claim) {
+        await client.query(
+          "INSERT INTO customer_coupons(coupon_id,customer_id,status) VALUES($1,$2,'CLAIMED') ON CONFLICT DO NOTHING",
+          [coupon.id, customerId]
+        );
+      }
+      const discountMinor = Number(coupon.discount_minor ?? 0);
+      const redemption = (await client.query(
+        `INSERT INTO coupon_redemptions(coupon_id,customer_id,booking_id,business_id,discount_minor,status)
+         VALUES($1,$2,NULL,$3,$4,'REDEEMED') RETURNING *`,
+        [coupon.id, customerId, body.businessId, discountMinor]
+      )).rows[0];
+      await client.query(
+        "UPDATE customer_coupons SET status='REDEEMED' WHERE coupon_id=$1 AND customer_id=$2",
+        [coupon.id, customerId]
+      );
+      await createNotificationEvent(client, {
+        type: "COUPON_REDEEMED",
+        aggregateType: "COUPON",
+        aggregateId: coupon.id,
+        recipientId: customerId,
+        actorId: auth.sub,
+        businessId: body.businessId,
+        deduplicationKey: `coupon-redeemed:${redemption.id}`,
+        deepLink: `/coupons/${coupon.id}`,
+      });
+      return { data: redemption };
+    });
+  });
   app.post("/business/coupons",async(request,reply)=>{
     const body=couponBody.parse(request.body);await requireBusinessAccess(pool,request,body.businessId);
     const result=await pool.query(
@@ -98,4 +207,56 @@ async function couponStatus(request:any,status:string,active:boolean){
   await requireBusinessAccess(pool,request,c.business_id);
   const result=await pool.query("UPDATE coupons SET status=$2,active=$3,updated_at=now() WHERE id=$1 RETURNING *",[couponId,status,active]);
   return {data:result.rows[0]};
+}
+
+function parseCouponScanPayload(raw: string) {
+  const trimmed = raw.trim();
+  const claim = trimmed.match(/^ateno:coupon-claim:([^:]+):([^:]+)$/i);
+  if (claim) {
+    return { couponId: claim[1], couponCode: undefined as string | undefined, customerId: claim[2] };
+  }
+  const coded = trimmed.match(/^ateno:coupon:(.+)$/i);
+  if (coded) {
+    return { couponId: undefined as string | undefined, couponCode: coded[1], customerId: undefined as string | undefined };
+  }
+  if (z.string().uuid().safeParse(trimmed).success) {
+    return { couponId: trimmed, couponCode: undefined as string | undefined, customerId: undefined as string | undefined };
+  }
+  return { couponId: undefined as string | undefined, couponCode: trimmed, customerId: undefined as string | undefined };
+}
+
+async function findBusinessCoupon(
+  businessId: string,
+  parsed: { couponId?: string; couponCode?: string },
+  db: typeof pool | Parameters<Parameters<typeof inTransaction>[0]>[0] = pool
+) {
+  let coupon;
+  if (parsed.couponId) {
+    coupon = (await db.query<any>(
+      "SELECT * FROM coupons WHERE id=$1 AND business_id=$2 AND deleted_at IS NULL",
+      [parsed.couponId, businessId]
+    )).rows[0];
+  } else if (parsed.couponCode) {
+    coupon = (await db.query<any>(
+      "SELECT * FROM coupons WHERE business_id=$1 AND lower(code)=lower($2) AND deleted_at IS NULL",
+      [businessId, parsed.couponCode]
+    )).rows[0];
+  }
+  if (!coupon) throw new ApiError(404, "COUPON_NOT_FOUND", "Coupon was not found.");
+  return coupon;
+}
+
+function canRedeemCoupon(
+  coupon: any,
+  claim: any | null,
+  used: { total: number; customer: number },
+  customerId?: string
+) {
+  if (!coupon.active || coupon.status !== "ACTIVE") return false;
+  if (new Date() < new Date(coupon.starts_at) || new Date() >= new Date(coupon.expires_at)) return false;
+  if (coupon.requires_claim && !claim) return false;
+  if (coupon.total_redemption_limit && used.total >= coupon.total_redemption_limit) return false;
+  if (customerId && used.customer >= coupon.per_customer_limit) return false;
+  if (!customerId && coupon.requires_claim) return false;
+  return true;
 }
