@@ -5,6 +5,7 @@ import { z } from "zod";
 import { config } from "../../config.js";
 import { inTransaction, pool } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
+import { deliveryErrorMetadata } from "../../mail/email-service.js";
 import { requireUser } from "../../plugins/auth.js";
 import {
   requireBusinessAccess, requireBusinessPermission, type BusinessRole
@@ -26,6 +27,52 @@ function assertGrantable(actor:BusinessRole,target:BusinessRole){
  };
  if(!allowed[actor].includes(target))throw new ApiError(403,"BUSINESS_PERMISSION_REQUIRED",
    "Your role cannot grant the requested role.");
+}
+
+function invitationDeliveryApiError(code: string, fallbackMessage: string): ApiError {
+ if (code === "SES_SANDBOX_RECIPIENT_NOT_VERIFIED") {
+  return new ApiError(
+   422,
+   "SES_SANDBOX_RECIPIENT_NOT_VERIFIED",
+   "Amazon SES is still in sandbox mode. This recipient must be verified in SES before an invitation email can be delivered."
+  );
+ }
+ if (code === "INVITATION_EMAIL_NOT_CONFIGURED") {
+  return new ApiError(
+   503,
+   "INVITATION_EMAIL_NOT_CONFIGURED",
+   "Invitation email sender is not configured for SES delivery."
+  );
+ }
+ if (code === "SES_REGION_NOT_CONFIGURED") {
+  return new ApiError(
+   500,
+   "SES_REGION_NOT_CONFIGURED",
+   "SES region is not configured. Set SES_REGION for invitation delivery."
+  );
+ }
+ if (code === "SES_ACCESS_DENIED") {
+  return new ApiError(
+   503,
+   "SES_ACCESS_DENIED",
+   "Amazon SES denied the invitation email request."
+  );
+ }
+ if (code === "SES_MESSAGE_REJECTED") {
+  return new ApiError(
+   503,
+   "SES_MESSAGE_REJECTED",
+   "Amazon SES rejected the invitation email request."
+  );
+ }
+ if (code === "SES_DELIVERY_FAILED") {
+  return new ApiError(
+   503,
+   "SES_DELIVERY_FAILED",
+   "Invitation email delivery failed."
+  );
+ }
+ return new ApiError(503, "INVITATION_EMAIL_UNAVAILABLE", fallbackMessage);
 }
 
 async function audit(
@@ -52,6 +99,8 @@ async function authenticatedEmail(request: FastifyRequest) {
 }
 
 export async function businessManagementRoutes(app: FastifyInstance) {
+  const defaultInvitationDays = Math.max(1, Math.floor(config.BUSINESS_INVITATION_TTL_HOURS / 24));
+
   app.get("/businesses/:businessId", async request => {
     const {businessId}=z.object({businessId:uuid}).parse(request.params);
     const membership=await requireBusinessAccess(pool,request,businessId);
@@ -183,6 +232,10 @@ export async function businessManagementRoutes(app: FastifyInstance) {
     await requireBusinessPermission(pool,request,businessId,"members.manage");
     const result=await pool.query(
       `SELECT bi.id,bi.email_normalized AS email,bi.role,bi.status,
+              bi.delivery_status AS "deliveryStatus",
+              bi.delivery_error_code AS "deliveryErrorCode",
+              bi.delivery_error_category AS "deliveryErrorCategory",
+              bi.provider_message_id AS "providerMessageId",
               bi.personal_message AS "personalMessage",bi.expires_at AS "expiresAt",
               bi.accepted_at AS "acceptedAt",bi.revoked_at AS "revokedAt",
               bi.last_sent_at AS "lastSentAt",bi.created_at AS "createdAt",
@@ -199,7 +252,7 @@ export async function businessManagementRoutes(app: FastifyInstance) {
     const actor=await requireBusinessPermission(pool,request,businessId,"members.manage");
     const body=z.object({email:z.string().email(),role:invitibleRole,
       personalMessage:z.string().trim().max(1000).optional(),
-      expiresInDays:z.number().int().min(1).max(30).default(7)}).parse(request.body);
+      expiresInDays:z.number().int().min(1).max(30).default(defaultInvitationDays)}).parse(request.body);
     assertGrantable(actor.businessRole,body.role);
     const rawToken=randomBytes(32).toString("base64url");
     const tokenHash=createHash("sha256").update(rawToken).digest("hex");
@@ -221,20 +274,35 @@ export async function businessManagementRoutes(app: FastifyInstance) {
     const context=(await pool.query(`SELECT b.public_name AS "businessName",
       u.display_name AS "inviterName" FROM businesses b JOIN users u ON u.id=$2 WHERE b.id=$1`,
       [businessId,auth.sub])).rows[0];
+    let deliveryStatus: "sent" | "logged" | "disabled" = "logged";
+    let providerMessageId: string | null = null;
     try{
-      await teamInvitationMailer.send({to:invitation.email,role:invitation.role,
+      const delivery = await teamInvitationMailer.send({to:invitation.email,role:invitation.role,
         expiresAt:invitation.expiresAt,businessName:context.businessName,
         inviterName:context.inviterName,personalMessage:body.personalMessage,
         acceptanceUrl:`${config.BUSINESS_PORTAL_URL}/invite/business?token=${encodeURIComponent(rawToken)}`});
-      await pool.query("UPDATE business_invitations SET delivery_status='sent' WHERE id=$1",[invitation.id]);
+      deliveryStatus = delivery.status;
+      providerMessageId = delivery.providerMessageId;
+      await pool.query(`UPDATE business_invitations
+        SET delivery_status=$2,delivery_error_code=NULL,delivery_error_category=NULL,
+            provider_message_id=$3,send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`, [invitation.id, delivery.status, delivery.providerMessageId]);
     }catch(error){
-      await pool.query(`UPDATE business_invitations SET delivery_status='failed',
-        delivery_error_code=$2 WHERE id=$1`,[invitation.id,
-        error&&typeof error==="object"&&"code" in error?String(error.code):"DELIVERY_FAILED"]);
-      throw new ApiError(503,"INVITATION_EMAIL_UNAVAILABLE","Invitation was saved but email delivery is not configured.");
+      const metadata = deliveryErrorMetadata(error);
+      await pool.query(`UPDATE business_invitations
+        SET delivery_status='failed',delivery_error_code=$2,delivery_error_category=$3,
+            provider_message_id=NULL,send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`, [invitation.id, metadata.code, metadata.category]);
+      throw invitationDeliveryApiError(
+        metadata.code,
+        "Invitation was saved but email delivery failed."
+      );
     }
-    return reply.code(201).send({data:{invitation,
-      ...(config.NODE_ENV==="production"?{}:{developmentAcceptanceToken:rawToken})}});
+    return reply.code(201).send({data:{
+      invitation,
+      deliveryStatus,
+      providerMessageId
+    }});
   });
 
   app.get("/business-invitations/preview",async request=>{
@@ -251,7 +319,7 @@ export async function businessManagementRoutes(app: FastifyInstance) {
   app.post("/businesses/:businessId/invitations/:invitationId/resend",async request=>{
     const auth=requireUser(request);const params=z.object({businessId:uuid,invitationId:uuid}).parse(request.params);
     const actor=await requireBusinessPermission(pool,request,params.businessId,"members.manage");
-    const {reason,expiresInDays=7}=z.object({reason:z.string().trim().min(3).max(500),
+    const {reason,expiresInDays=defaultInvitationDays}=z.object({reason:z.string().trim().min(3).max(500),
       expiresInDays:z.number().int().min(1).max(30).optional()}).parse(request.body);
     const current=(await pool.query(`SELECT * FROM business_invitations
       WHERE id=$1 AND business_id=$2`,[params.invitationId,params.businessId])).rows[0];
@@ -268,17 +336,33 @@ export async function businessManagementRoutes(app: FastifyInstance) {
       [params.invitationId,tokenHash,expiresInDays]);
     const context=(await pool.query(`SELECT b.public_name AS "businessName",u.display_name AS "inviterName"
       FROM businesses b JOIN users u ON u.id=$2 WHERE b.id=$1`,[params.businessId,auth.sub])).rows[0];
-    try{await teamInvitationMailer.send({to:current.email_normalized,role:current.role,
+    let deliveryStatus: "sent" | "logged" | "disabled" = "logged";
+    let providerMessageId: string | null = null;
+    try{
+      const delivery = await teamInvitationMailer.send({to:current.email_normalized,role:current.role,
       expiresAt:new Date(Date.now()+expiresInDays*86400000),businessName:context.businessName,
       inviterName:context.inviterName,personalMessage:current.personal_message,
       acceptanceUrl:`${config.BUSINESS_PORTAL_URL}/invite/business?token=${encodeURIComponent(rawToken)}`});
-      await pool.query("UPDATE business_invitations SET delivery_status='sent' WHERE id=$1",[params.invitationId]);
-    }catch{await pool.query("UPDATE business_invitations SET delivery_status='failed' WHERE id=$1",[params.invitationId]);
-      throw new ApiError(503,"INVITATION_EMAIL_UNAVAILABLE","Invitation token rotated but email delivery failed.");}
+      deliveryStatus = delivery.status;
+      providerMessageId = delivery.providerMessageId;
+      await pool.query(`UPDATE business_invitations
+        SET delivery_status=$2,delivery_error_code=NULL,delivery_error_category=NULL,
+            provider_message_id=$3,send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`, [params.invitationId, delivery.status, delivery.providerMessageId]);
+    }catch(error){
+      const metadata = deliveryErrorMetadata(error);
+      await pool.query(`UPDATE business_invitations
+        SET delivery_status='failed',delivery_error_code=$2,delivery_error_category=$3,
+            provider_message_id=NULL,send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`, [params.invitationId, metadata.code, metadata.category]);
+      throw invitationDeliveryApiError(
+        metadata.code,
+        "Invitation token rotated but email delivery failed."
+      );}
     await pool.query(`INSERT INTO platform_audit_events(actor_sub,actor_type,business_id,action,
       reason,metadata,request_id) VALUES($1,'user',$2,'business.invitation_resent',$3,$4,$5)`,
       [auth.sub,params.businessId,reason,{invitationId:params.invitationId},request.id]);
-    return {data:{id:params.invitationId,status:"pending"}};
+    return {data:{id:params.invitationId,status:"pending",deliveryStatus,providerMessageId}};
   });
 
   app.post("/businesses/:businessId/invitations/:invitationId/revoke",async request=>{

@@ -9,7 +9,12 @@ export type TokenClaims = {
   token_use?: string; iss?: string; client_id?: string; sub?: string; email?: string;
 };
 export class ApiError extends Error {
-  constructor(message:string, public readonly status?:number,public readonly identity:SafeIdentity={}) { super(message); }
+  constructor(
+    message:string,
+    public readonly status?:number,
+    public readonly identity:SafeIdentity={},
+    public readonly code?: string
+  ) { super(message); }
 }
 
 let configured: Promise<RuntimeConfig> | undefined;
@@ -75,8 +80,9 @@ async function request<T>(path:string,init:RequestInit|undefined,forceRefresh:bo
   let body:unknown;
   try { body=await response.json(); } catch { body=undefined; }
   if(!response.ok) {
-    const message=(body as {error?:{message?:string}})?.error?.message??`Request failed (${response.status}).`;
-    throw new ApiError(message,response.status,identity);
+    const errorPayload = (body as {error?:{code?:string;message?:string}})?.error;
+    const message = errorPayload?.message ?? `Request failed (${response.status}).`;
+    throw new ApiError(message, response.status, identity, errorPayload?.code);
   }
   return {data:(body as {data:T}).data,identity,status:response.status};
 }

@@ -51,4 +51,24 @@ describe("platform admin invitation routes", () => {
     expect(routesSource).toContain("platform_admin.role_changed");
     expect(routesSource).toContain("platform_admin.deactivated");
   });
+
+  it("persists non-SES delivery statuses and returns delivery metadata", () => {
+    expect(routesSource).toContain("SET delivery_status=$2");
+    expect(routesSource).toContain("provider_message_id=$3");
+    expect(routesSource).toContain("SET delivery_status='failed'");
+    expect(routesSource).toContain("delivery_error_code=$2");
+    expect(routesSource).toContain("delivery_error_category=$3");
+    expect(routesSource).toContain("send_attempt_count=send_attempt_count+1");
+    expect(routesSource).toContain("deliveryStatus");
+    expect(routesSource).toContain("providerMessageId");
+    expect(routesSource).not.toContain("developmentAcceptanceToken");
+  });
+
+  it("maps SES delivery errors to clear API codes", () => {
+    expect(routesSource).toContain("SES_SANDBOX_RECIPIENT_NOT_VERIFIED");
+    expect(routesSource).toContain("recipient must be verified in SES");
+    expect(routesSource).toContain("SES_ACCESS_DENIED");
+    expect(routesSource).toContain("SES_MESSAGE_REJECTED");
+    expect(routesSource).toContain("SES_DELIVERY_FAILED");
+  });
 });

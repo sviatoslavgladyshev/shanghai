@@ -1,19 +1,26 @@
+import { resolveBusinessInvitationSender } from "../../config.js";
+import { emailService, type EmailSendResult } from "../../mail/email-service.js";
+import { renderBusinessInvitationTemplate } from "../../mail/templates/business-team-invitation.js";
+
 export type TeamInvitationMessage={
-  to:string;inviterName:string;businessName:string;role:string;expiresAt:Date;
+  to:string;inviterName:string;businessName:string;role:"owner"|"admin"|"manager"|"staff"|"viewer";expiresAt:Date;
   acceptanceUrl:string;personalMessage?:string;
 };
-export interface TeamInvitationMailer{send(message:TeamInvitationMessage):Promise<void>}
-class DevelopmentInvitationMailer implements TeamInvitationMailer{
- async send(message:TeamInvitationMessage){
-  // Deliberately omit the one-time URL/token from logs.
-  console.info(JSON.stringify({event:"team_invitation_delivery",transport:"development",
-    to:message.to,businessName:message.businessName,role:message.role,
-    expiresAt:message.expiresAt.toISOString()}));
+export interface TeamInvitationMailer{send(message:TeamInvitationMessage):Promise<EmailSendResult>}
+
+class SharedTeamInvitationMailer implements TeamInvitationMailer {
+ async send(message:TeamInvitationMessage): Promise<EmailSendResult> {
+  const fromEmail = resolveBusinessInvitationSender();
+  const template = renderBusinessInvitationTemplate(message);
+  return emailService.send({
+   fromEmail,
+   toEmail: message.to,
+   subject: template.subject,
+   html: template.html,
+   text: template.text,
+   workflow: "business_invitation"
+  });
  }
 }
-class MissingProductionMailer implements TeamInvitationMailer{
- async send(){throw Object.assign(new Error("Production team invitation email transport is not configured."),
-   {code:"INVITATION_EMAIL_NOT_CONFIGURED"});}
-}
-export const teamInvitationMailer:TeamInvitationMailer=
- process.env.NODE_ENV==="production"?new MissingProductionMailer():new DevelopmentInvitationMailer();
+
+export const teamInvitationMailer:TeamInvitationMailer = new SharedTeamInvitationMailer();

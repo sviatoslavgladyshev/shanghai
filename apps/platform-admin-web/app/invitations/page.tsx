@@ -12,6 +12,10 @@ type InvitationRow = {
 	email: string;
 	role: AdminRole;
 	status: InvitationStatus;
+	deliveryStatus?: "pending" | "sent" | "failed" | "logged" | "disabled";
+	providerMessageId?: string | null;
+	deliveryErrorCode?: string | null;
+	deliveryErrorCategory?: string | null;
 	createdAt: string;
 	expiresAt: string;
 	invitedByEmail?: string;
@@ -91,7 +95,7 @@ export default function Invitations() {
 			setFlash("Invitation created and email delivery triggered.");
 			await load();
 		} catch (error) {
-			setNetworkError(error instanceof Error ? error.message : String(error));
+			setNetworkError(invitationDeliveryMessage(error));
 		} finally {
 			setSubmittingInvite(false);
 		}
@@ -109,7 +113,7 @@ export default function Invitations() {
 			setFlash(action === "resend" ? "Invitation resent." : "Invitation revoked.");
 			await load();
 		} catch (error) {
-			setNetworkError(error instanceof Error ? error.message : String(error));
+			setNetworkError(invitationDeliveryMessage(error));
 		}
 	}
 
@@ -126,7 +130,7 @@ export default function Invitations() {
 			setFlash("Administrator role updated.");
 			await load();
 		} catch (error) {
-			setNetworkError(error instanceof Error ? error.message : String(error));
+			setNetworkError(invitationDeliveryMessage(error));
 		}
 	}
 
@@ -142,7 +146,7 @@ export default function Invitations() {
 			setFlash("Administrator access updated.");
 			await load();
 		} catch (error) {
-			setNetworkError(error instanceof Error ? error.message : String(error));
+			setNetworkError(invitationDeliveryMessage(error));
 		}
 	}
 
@@ -183,11 +187,12 @@ export default function Invitations() {
 			{loading && <p className="muted">Loading invitation state…</p>}
 			{!loading && emptyInvites && <p className="muted">No platform administrator invitations yet. Invite a developer to give them reviewer, support, or super-admin access.</p>}
 			{!loading && !emptyInvites && <div style={{ overflowX: "auto" }}><table><thead><tr>
-				<th>Email</th><th>Role</th><th>Status</th><th>Invited by</th><th>Created</th><th>Expires</th><th>Actions</th>
+				<th>Email</th><th>Role</th><th>Status</th><th>Delivery</th><th>Invited by</th><th>Created</th><th>Expires</th><th>Actions</th>
 			</tr></thead><tbody>{invitations.map(row => <tr key={row.id}>
 				<td>{row.email}</td>
 				<td>{row.role}</td>
 				<td>{row.status}</td>
+				<td>{deliverySummary(row)}</td>
 				<td>{row.invitedByEmail ?? "—"}</td>
 				<td>{new Date(row.createdAt).toLocaleString()}</td>
 				<td>{new Date(row.expiresAt).toLocaleString()}</td>
@@ -228,4 +233,22 @@ export default function Invitations() {
 function truncateSub(value: string): string {
 	if (value.length <= 16) return value;
 	return `${value.slice(0, 8)}…${value.slice(-4)}`;
+}
+
+function invitationDeliveryMessage(error: unknown): string {
+	if (error instanceof ApiError && error.code === "SES_SANDBOX_RECIPIENT_NOT_VERIFIED") {
+		return "Amazon SES is still in sandbox mode. This recipient must be verified in SES before an invitation email can be delivered.";
+	}
+	return error instanceof Error ? error.message : String(error);
+}
+
+function deliverySummary(row: InvitationRow): string {
+	if (!row.deliveryStatus || row.deliveryStatus === "pending") return "pending";
+	if (row.deliveryStatus === "failed") {
+		return row.deliveryErrorCode ? `failed (${row.deliveryErrorCode})` : "failed";
+	}
+	if (row.deliveryStatus === "sent" && row.providerMessageId) {
+		return `sent (${row.providerMessageId})`;
+	}
+	return row.deliveryStatus;
 }

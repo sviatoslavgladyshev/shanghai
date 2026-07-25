@@ -29,6 +29,14 @@ describe("platform-admin invitation UI", () => {
     expect(source).toContain("Read-only mode. Only super admins can invite");
   });
 
+  it("shows clear SES sandbox guidance and invitation delivery metadata", () => {
+    expect(source).toContain("SES_SANDBOX_RECIPIENT_NOT_VERIFIED");
+    expect(source).toContain("recipient must be verified in SES");
+    expect(source).toContain("Delivery");
+    expect(source).toContain("deliveryStatus");
+    expect(source).toContain("providerMessageId");
+  });
+
   it("supports invitation acceptance flow with sign-in redirect and server confirmation", () => {
     expect(acceptSource).toContain('"/platform-admin/invitations/accept"');
     expect(acceptSource).toContain('"/platform-admin/me"');

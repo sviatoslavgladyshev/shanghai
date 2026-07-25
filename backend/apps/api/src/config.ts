@@ -4,6 +4,9 @@ const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(8080),
   LOG_LEVEL: z.string().default("info"),
+  EMAIL_DELIVERY_MODE: z.enum(["disabled", "log", "ses"]).default("log"),
+  SES_REGION: z.string().min(1).optional(),
+  AWS_REGION: z.string().min(1).optional(),
   DATABASE_URL: z.string().min(1).optional(),
   DB_HOST: z.string().min(1).optional(),
   DB_PORT: z.coerce.number().int().positive().default(5432),
@@ -16,8 +19,11 @@ const schema = z.object({
   COGNITO_DOMAIN: z.string().url().optional(),
   BUSINESS_PORTAL_URL: z.string().url().default("http://localhost:3000"),
   PLATFORM_ADMIN_PORTAL_URL: z.string().url().default("http://localhost:3001"),
-  PLATFORM_ADMIN_INVITE_FROM_EMAIL: z.string().email().optional(),
+  INVITATION_FROM_EMAIL: z.string().trim().email().optional(),
+  PLATFORM_ADMIN_INVITE_FROM_EMAIL: z.string().trim().email().optional(),
+  BUSINESS_INVITE_FROM_EMAIL: z.string().trim().email().optional(),
   PLATFORM_ADMIN_INVITATION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(72),
+  BUSINESS_INVITATION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
   CORS_ORIGINS: z.string().default("http://localhost:3000"),
   S3_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().default("ap-east-1"),
@@ -28,6 +34,14 @@ const schema = z.object({
   AMAP_SERVER_KEY: z.string().optional(),
   AMAP_BASE_URL: z.string().url().default("https://restapi.amap.com")
 }).superRefine((value, context) => {
+  if (value.EMAIL_DELIVERY_MODE === "ses" && !value.SES_REGION) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SES_REGION"],
+      message: "SES_REGION is required when EMAIL_DELIVERY_MODE=ses"
+    });
+  }
+
   if (value.NODE_ENV === "production") {
     for (const key of ["COGNITO_USER_POOL_ID", "COGNITO_CLIENT_IDS"] as const) {
       if (!value[key]) context.addIssue({
@@ -36,12 +50,23 @@ const schema = z.object({
         message: `${key} is required in production`
       });
     }
-    if (!value.PLATFORM_ADMIN_INVITE_FROM_EMAIL) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["PLATFORM_ADMIN_INVITE_FROM_EMAIL"],
-        message: "PLATFORM_ADMIN_INVITE_FROM_EMAIL is required in production"
-      });
+    if (value.EMAIL_DELIVERY_MODE === "ses") {
+      const platformSender = value.PLATFORM_ADMIN_INVITE_FROM_EMAIL ?? value.INVITATION_FROM_EMAIL;
+      const businessSender = value.BUSINESS_INVITE_FROM_EMAIL ?? value.INVITATION_FROM_EMAIL;
+      if (!platformSender) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["PLATFORM_ADMIN_INVITE_FROM_EMAIL"],
+          message: "A platform-admin invitation sender is required when EMAIL_DELIVERY_MODE=ses"
+        });
+      }
+      if (!businessSender) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["BUSINESS_INVITE_FROM_EMAIL"],
+          message: "A business invitation sender is required when EMAIL_DELIVERY_MODE=ses"
+        });
+      }
     }
   }
   if (value.DATABASE_URL) return;
@@ -58,6 +83,37 @@ const schema = z.object({
 
 export type AppConfig = z.infer<typeof schema>;
 export const config = schema.parse(process.env);
+
+export class ConfigurationError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code: string) {
+    super(message);
+    this.name = "ConfigurationError";
+    this.code = code;
+  }
+}
+
+export type EmailDeliveryMode = AppConfig["EMAIL_DELIVERY_MODE"];
+
+export function resolvePlatformAdminInvitationSender(): string | null {
+  return config.PLATFORM_ADMIN_INVITE_FROM_EMAIL ?? config.INVITATION_FROM_EMAIL ?? null;
+}
+
+export function resolveBusinessInvitationSender(): string | null {
+  return config.BUSINESS_INVITE_FROM_EMAIL ?? config.INVITATION_FROM_EMAIL ?? null;
+}
+
+export function invitationMailRegion(): string {
+  if (!config.SES_REGION) {
+    throw new ConfigurationError(
+      "SES_REGION is required when EMAIL_DELIVERY_MODE=ses.",
+      "SES_REGION_NOT_CONFIGURED"
+    );
+  }
+  return config.SES_REGION;
+}
+
 export const databaseUrl = config.DATABASE_URL ?? new URL(
   `postgresql://${encodeURIComponent(config.DB_USER!)}:${encodeURIComponent(config.DB_PASSWORD!)}@${config.DB_HOST}:${config.DB_PORT}/${encodeURIComponent(config.DB_NAME)}`
 ).toString();

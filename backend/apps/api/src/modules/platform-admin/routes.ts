@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { inTransaction, pool } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
+import { deliveryErrorMetadata } from "../../mail/email-service.js";
 import { requireUser } from "../../plugins/auth.js";
 import {CognitoIdentityProviderClient,GetUserCommand,ListUsersCommand} from "@aws-sdk/client-cognito-identity-provider";
 import {config} from "../../config.js";
@@ -54,6 +55,52 @@ function invitationStatus(status: string, expiresAt: Date): PlatformAdminInvitat
   if (status === "pending" && expiresAt.getTime() <= Date.now()) return "expired";
   if (status === "accepted" || status === "revoked" || status === "expired") return status;
   return "pending";
+}
+
+function invitationDeliveryApiError(code: string, fallbackMessage: string): ApiError {
+  if (code === "SES_SANDBOX_RECIPIENT_NOT_VERIFIED") {
+    return new ApiError(
+      422,
+      "SES_SANDBOX_RECIPIENT_NOT_VERIFIED",
+      "Amazon SES is still in sandbox mode. This recipient must be verified in SES before an invitation email can be delivered."
+    );
+  }
+  if (code === "INVITATION_EMAIL_NOT_CONFIGURED") {
+    return new ApiError(
+      503,
+      "INVITATION_EMAIL_NOT_CONFIGURED",
+      "Invitation email sender is not configured for SES delivery."
+    );
+  }
+  if (code === "SES_REGION_NOT_CONFIGURED") {
+    return new ApiError(
+      500,
+      "SES_REGION_NOT_CONFIGURED",
+      "SES region is not configured. Set SES_REGION for invitation delivery."
+    );
+  }
+  if (code === "SES_ACCESS_DENIED") {
+    return new ApiError(
+      503,
+      "SES_ACCESS_DENIED",
+      "Amazon SES denied the invitation email request."
+    );
+  }
+  if (code === "SES_MESSAGE_REJECTED") {
+    return new ApiError(
+      503,
+      "SES_MESSAGE_REJECTED",
+      "Amazon SES rejected the invitation email request."
+    );
+  }
+  if (code === "SES_DELIVERY_FAILED") {
+    return new ApiError(
+      503,
+      "SES_DELIVERY_FAILED",
+      "Invitation email delivery failed."
+    );
+  }
+  return new ApiError(503, "INVITATION_EMAIL_UNAVAILABLE", fallbackMessage);
 }
 
 async function authenticatedEmail(request: FastifyRequest): Promise<string> {
@@ -203,6 +250,10 @@ export async function platformAdminRoutes(app: FastifyInstance) {
     await requirePlatformAdmin(request);
     const result=await pool.query(`SELECT i.id,i.email_normalized AS email,i.role,
       CASE WHEN i.status='pending' AND i.expires_at<=now() THEN 'expired' ELSE i.status END AS status,
+      i.delivery_status AS "deliveryStatus",
+      i.delivery_error_code AS "deliveryErrorCode",
+      i.delivery_error_category AS "deliveryErrorCategory",
+      i.provider_message_id AS "providerMessageId",
       i.expires_at AS "expiresAt",i.created_at AS "createdAt",i.updated_at AS "updatedAt",
       i.accepted_at AS "acceptedAt",i.revoked_at AS "revokedAt",
       i.invited_by_sub AS "invitedBySub",inviter.email AS "invitedByEmail",
@@ -262,25 +313,39 @@ export async function platformAdminRoutes(app: FastifyInstance) {
       return created;
     });
 
+    let deliveryStatus: "sent" | "logged" | "disabled" = "logged";
+    let providerMessageId: string | null = null;
     try {
-      await platformAdminInvitationMailer.send({
+      const delivery = await platformAdminInvitationMailer.send({
         to: invitation.email,
         inviterEmail: request.auth?.username,
         role: invitation.role,
         expiresAt,
         acceptanceUrl: `${config.PLATFORM_ADMIN_PORTAL_URL}/invite/platform-admin?token=${encodeURIComponent(token)}`
       });
+      deliveryStatus = delivery.status;
+      providerMessageId = delivery.providerMessageId;
+      await pool.query(`UPDATE platform_admin_invitations
+        SET delivery_status=$2,delivery_error_code=NULL,delivery_error_category=NULL,
+            provider_message_id=$3,send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`, [invitation.id, delivery.status, delivery.providerMessageId]);
     } catch (error) {
-      const code = error && typeof error === "object" && "code" in error
-        ? String((error as { code: unknown }).code)
-        : "DELIVERY_FAILED";
-      throw new ApiError(503, "INVITATION_EMAIL_UNAVAILABLE", `Invitation created but email delivery failed (${code}).`);
+      const metadata = deliveryErrorMetadata(error);
+      await pool.query(`UPDATE platform_admin_invitations
+        SET delivery_status='failed',delivery_error_code=$2,delivery_error_category=$3,
+            provider_message_id=NULL,send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`, [invitation.id, metadata.code, metadata.category]);
+      throw invitationDeliveryApiError(
+        metadata.code,
+        `Invitation created but email delivery failed (${metadata.code}).`
+      );
     }
 
     return reply.code(201).send({
       data: {
         ...invitation,
-        ...(config.NODE_ENV === "production" ? {} : { developmentAcceptanceToken: token })
+        deliveryStatus,
+        providerMessageId
       }
     });
   });
@@ -374,18 +439,34 @@ export async function platformAdminRoutes(app: FastifyInstance) {
         { invitationId, role: updated.role, expiresAt: nowIsoTimestamp(expiresAt) }, request.id]);
       return updated;
     });
+    let deliveryStatus: "sent" | "logged" | "disabled" = "logged";
+    let providerMessageId: string | null = null;
     try {
-      await platformAdminInvitationMailer.send({
+      const delivery = await platformAdminInvitationMailer.send({
         to: invitation.email,
         inviterEmail: request.auth?.username,
         role: invitation.role,
         expiresAt,
         acceptanceUrl: `${config.PLATFORM_ADMIN_PORTAL_URL}/invite/platform-admin?token=${encodeURIComponent(token)}`
       });
-    } catch {
-      throw new ApiError(503, "INVITATION_EMAIL_UNAVAILABLE", "Invitation token rotated but email delivery failed.");
+      deliveryStatus = delivery.status;
+      providerMessageId = delivery.providerMessageId;
+      await pool.query(`UPDATE platform_admin_invitations
+        SET delivery_status=$2,delivery_error_code=NULL,delivery_error_category=NULL,
+            provider_message_id=$3,send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`, [invitationId, delivery.status, delivery.providerMessageId]);
+    } catch (error) {
+      const metadata = deliveryErrorMetadata(error);
+      await pool.query(`UPDATE platform_admin_invitations
+        SET delivery_status='failed',delivery_error_code=$2,delivery_error_category=$3,
+            provider_message_id=NULL,send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`, [invitationId, metadata.code, metadata.category]);
+      throw invitationDeliveryApiError(
+        metadata.code,
+        "Invitation token rotated but email delivery failed."
+      );
     }
-    return {data:{id:invitationId,status:"pending"}};
+    return {data:{id:invitationId,status:"pending",deliveryStatus,providerMessageId}};
   });
 
   app.post("/platform-admin/invitations/:invitationId/revoke", async request => {
@@ -485,12 +566,21 @@ export async function platformAdminRoutes(app: FastifyInstance) {
       RETURNING id,email_normalized AS email,role,expires_at AS "expiresAt"`,
       [businessId,body.email.trim().toLowerCase(),body.role,hash,admin.sub,
         body.personalMessage??null,body.expiresInDays])).rows[0];
-    try{await teamInvitationMailer.send({to:invitation.email,role:invitation.role,
+    try{
+      const delivery = await teamInvitationMailer.send({to:invitation.email,role:invitation.role,
       expiresAt:invitation.expiresAt,businessName:business.name,inviterName:"Ateno Support",
       personalMessage:body.personalMessage,
       acceptanceUrl:`${config.BUSINESS_PORTAL_URL}/invite/business?token=${encodeURIComponent(token)}`});
-      await pool.query("UPDATE business_invitations SET delivery_status='sent' WHERE id=$1",[invitation.id]);
-    }catch{await pool.query("UPDATE business_invitations SET delivery_status='failed' WHERE id=$1",[invitation.id]);
+      await pool.query(`UPDATE business_invitations
+        SET delivery_status='sent',delivery_error_code=NULL,delivery_error_category=NULL,
+            provider_message_id=$2,send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`,[invitation.id, delivery.providerMessageId]);
+    }catch(error){
+      const metadata = deliveryErrorMetadata(error);
+      await pool.query(`UPDATE business_invitations
+        SET delivery_status='failed',delivery_error_code=$2,delivery_error_category=$3,
+            send_attempt_count=send_attempt_count+1,updated_at=now()
+        WHERE id=$1`,[invitation.id, metadata.code, metadata.category]);
       throw new ApiError(503,"INVITATION_EMAIL_UNAVAILABLE","Invitation saved but email delivery failed.");}
     await adminAudit({actor:admin.sub,businessId,action:"admin.invitation_created",
       reason:body.reason,requestId:request.id,metadata:{invitationId:invitation.id,role:body.role}});

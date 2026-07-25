@@ -39,6 +39,9 @@ type Configuration = {
   deletionProtection: boolean;
   corsOrigins: string;
   workerEnabled: boolean;
+  emailDeliveryMode?: "disabled" | "log" | "ses";
+  sesRegion?: string;
+  invitationFromEmail?: string;
   vapidSecretArn?: string;
   vapidPublicKey?: string;
   apnsSecretArn?: string;
@@ -46,7 +49,9 @@ type Configuration = {
   mobileCallbackUrls?: string[];
   webCallbackUrls?: string[];
   platformAdminInvitationTtlHours?: number;
+  businessInvitationTtlHours?: number;
   platformAdminInviteFromEmail?: string;
+  businessInviteFromEmail?: string;
   domainName?: string;
   certificateArn?: string;
   googleIdentityProviderSecretArn?: string;
@@ -353,32 +358,52 @@ export class AtenoPlatformStack extends Stack {
         "**/.vite/**"
       ]
     });
-    const environment: Record<string, string> = {
+    const migrationEnvironment: Record<string, string> = {
       NODE_ENV: "production",
       PORT: "8080",
       LOG_LEVEL: "info",
+      AWS_REGION: this.region,
       DB_HOST: database.dbInstanceEndpointAddress,
       DB_PORT: database.dbInstanceEndpointPort,
       DB_NAME: "ateno_china",
       DB_SSL: "true",
       DB_SSL_CA_PATH: "/app/certs/rds-global-bundle.pem",
+      S3_REGION: this.region,
+      AMAP_BASE_URL: "https://restapi.amap.com"
+    };
+    const apiEnvironment: Record<string, string> = {
+      ...migrationEnvironment,
       COGNITO_USER_POOL_ID: userPool.userPoolId,
       COGNITO_CLIENT_IDS: `${mobileClient.userPoolClientId},${webClient.userPoolClientId},${adminClient.userPoolClientId}`,
       COGNITO_DOMAIN: cognitoHostedUiDomain,
       BUSINESS_PORTAL_URL: portalUrl,
       PLATFORM_ADMIN_PORTAL_URL: adminPortalUrl,
       PLATFORM_ADMIN_INVITATION_TTL_HOURS: String(c.platformAdminInvitationTtlHours ?? 72),
+      BUSINESS_INVITATION_TTL_HOURS: String(c.businessInvitationTtlHours ?? 168),
       CORS_ORIGINS: [portalUrl, adminPortalUrl, "http://localhost:3001",
         ...localWebOrigins, ...c.corsOrigins.split(",")]
         .map((origin) => origin.trim()).filter(Boolean)
         .filter((value, index, values) => values.indexOf(value) === index).join(","),
       S3_BUCKET: media.bucketName,
-      S3_REGION: this.region,
       S3_FORCE_PATH_STYLE: "false",
-      AMAP_BASE_URL: "https://restapi.amap.com"
+      EMAIL_DELIVERY_MODE: c.emailDeliveryMode
+        ?? ((c.invitationFromEmail || c.platformAdminInviteFromEmail || c.businessInviteFromEmail)
+          ? "ses"
+          : "log")
     };
+    const sesRegion = c.sesRegion ?? "ap-southeast-2";
+    apiEnvironment.SES_REGION = sesRegion;
+    const invitationFromEmail = c.invitationFromEmail
+      ?? c.platformAdminInviteFromEmail
+      ?? c.businessInviteFromEmail;
+    if (invitationFromEmail) {
+      apiEnvironment.INVITATION_FROM_EMAIL = invitationFromEmail;
+    }
     if (c.platformAdminInviteFromEmail) {
-      environment.PLATFORM_ADMIN_INVITE_FROM_EMAIL = c.platformAdminInviteFromEmail;
+      apiEnvironment.PLATFORM_ADMIN_INVITE_FROM_EMAIL = c.platformAdminInviteFromEmail;
+    }
+    if (c.businessInviteFromEmail) {
+      apiEnvironment.BUSINESS_INVITE_FROM_EMAIL = c.businessInviteFromEmail;
     }
     const secretEnvironment = {
       DB_USER: ecs.Secret.fromSecretsManager(databaseSecret, "username"),
@@ -407,7 +432,7 @@ export class AtenoPlatformStack extends Stack {
         image: apiImage,
         containerName: "api",
         containerPort: 8080,
-        environment,
+        environment: apiEnvironment,
         secrets: secretEnvironment,
         logDriver: ecs.LogDrivers.awsLogs({
           streamPrefix: "api",
@@ -426,7 +451,7 @@ export class AtenoPlatformStack extends Stack {
       image: apiImage,
       essential: false,
       command: ["node", "dist/database/migrate.js"],
-      environment,
+      environment: migrationEnvironment,
       secrets: secretEnvironment,
       logging: ecs.LogDrivers.awsLogs({
         streamPrefix: "migration",
@@ -451,10 +476,18 @@ export class AtenoPlatformStack extends Stack {
       actions: ["cognito-idp:ListUsers"],
       resources: [userPool.userPoolArn]
     }));
-    service.taskDefinition.taskRole.addToPrincipalPolicy(new iam.PolicyStatement({
-      actions: ["ses:SendEmail", "ses:SendRawEmail"],
-      resources: ["*"]
-    }));
+    if (invitationFromEmail) {
+      service.taskDefinition.taskRole.addToPrincipalPolicy(new iam.PolicyStatement({
+        effect: iam.Effect.ALLOW,
+        actions: ["ses:SendEmail"],
+        resources: ["*"],
+        conditions: {
+          StringEquals: {
+            "ses:FromAddress": invitationFromEmail
+          }
+        }
+      }));
+    }
 
     const cloudFrontOrigins = new cr.AwsCustomResource(this, "CloudFrontOriginPrefixList", {
       onUpdate: {

@@ -1,9 +1,9 @@
 import pg from "pg";
 import { postgresPoolConfig } from "@ateno/database-config";
-import { config } from "../config.js";
+import { databaseConfig } from "../config/database.js";
 
 export const pool = new pg.Pool(postgresPoolConfig(process.env, {
-  max: config.NODE_ENV === "production" ? 20 : 10,
+  max: databaseConfig.NODE_ENV === "production" ? 20 : 10,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
   statement_timeout: 10_000

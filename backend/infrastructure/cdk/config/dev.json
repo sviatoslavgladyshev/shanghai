@@ -9,6 +9,9 @@
   "deletionProtection": false,
   "corsOrigins": "http://localhost:3000,http://127.0.0.1:3000",
   "workerEnabled": true
+  ,"emailDeliveryMode": "ses"
+  ,"sesRegion": "ap-southeast-2"
+  ,"invitationFromEmail": "glsvyatoslav@gmail.com"
   ,"cognitoDomainPrefix": "ateno-729545760730-dev"
   ,"mobileCallbackUrls": ["ateno://auth/callback"]
   ,"webCallbackUrls": ["http://localhost:3000/auth/callback"]
