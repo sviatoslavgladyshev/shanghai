@@ -15,15 +15,15 @@
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
-		D1A000442F70000100D10001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		A31F95B52F6C240700F12345 /* ScanLiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31F95B42F6C240700F12345 /* ScanLiveActivityManager.swift */; };
+		CEB6075193D7596C01393B2D /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AFAD0C366268E278113EB505 /* Pods_Runner.framework */; };
 		D1A000012F70000100D10001 /* ScanActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A000102F70000100D10001 /* ScanActivityAttributes.swift */; };
 		D1A000022F70000100D10002 /* ScanActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A000102F70000100D10001 /* ScanActivityAttributes.swift */; };
 		D1A000032F70000100D10003 /* ScanActivityWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A000112F70000100D10001 /* ScanActivityWidgetBundle.swift */; };
-		E725A7A8D936445893CFF916 /* ScanRoomWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA6512E9BF044D8D9E1A9CBC /* ScanRoomWidget.swift */; };
 		D1A000042F70000100D10004 /* ScanActivityWidgetExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = D1A000132F70000100D10001 /* ScanActivityWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		A31F95B52F6C240700F12345 /* ScanLiveActivityManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A31F95B42F6C240700F12345 /* ScanLiveActivityManager.swift */; };
-		CEB6075193D7596C01393B2D /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AFAD0C366268E278113EB505 /* Pods_Runner.framework */; };
+		D1A000442F70000100D10001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
+		E725A7A8D936445893CFF916 /* ScanRoomWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA6512E9BF044D8D9E1A9CBC /* ScanRoomWidget.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -92,10 +92,10 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A31F95B42F6C240700F12345 /* ScanLiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanLiveActivityManager.swift; sourceTree = "<group>"; };
 		AFAD0C366268E278113EB505 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		BA6512E9BF044D8D9E1A9CBC /* ScanRoomWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanRoomWidget.swift; sourceTree = "<group>"; };
 		C3CA54C5E97A31941ED0EDD7 /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
 		D1A000102F70000100D10001 /* ScanActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanActivityAttributes.swift; sourceTree = "<group>"; };
 		D1A000112F70000100D10001 /* ScanActivityWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanActivityWidgetBundle.swift; sourceTree = "<group>"; };
-		BA6512E9BF044D8D9E1A9CBC /* ScanRoomWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanRoomWidget.swift; sourceTree = "<group>"; };
 		D1A000122F70000100D10001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D1A000132F70000100D10001 /* ScanActivityWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ScanActivityWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		E1B2C3D42F70000100A10001 /* Profile.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Profile.xcconfig; path = Flutter/Profile.xcconfig; sourceTree = "<group>"; };
@@ -260,6 +260,7 @@
 				1BA792851237FDA504876ABA /* [CP] Embed Pods Frameworks */,
 				A8C2F34E8B3D4AFA9D3C9B11 /* Generate Native Asset dSYMs */,
 				B52D8B7A5C8E4E6EB4F4B5B1 /* Generate Embedded Framework dSYMs */,
+				AE15E8BBB7F31CDD5BDE718E /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
 			);
@@ -267,8 +268,6 @@
 				D1A000512F70000100D10001 /* PBXTargetDependency */,
 			);
 			name = Runner;
-			packageProductDependencies = (
-			);
 			productName = Runner;
 			productReference = 97C146EE1CF9000F007C117D /* Runner.app */;
 			productType = "com.apple.product-type.application";
@@ -327,8 +326,6 @@
 				Base,
 			);
 			mainGroup = 97C146E51CF9000F007C117D;
-			packageReferences = (
-			);
 			productRefGroup = 97C146EF1CF9000F007C117D /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -440,8 +437,8 @@
 			shellPath = /bin/sh;
 			shellScript = "/bin/sh \"$FLUTTER_ROOT/packages/flutter_tools/bin/xcode_backend.sh\" build";
 		};
-			A8C2F34E8B3D4AFA9D3C9B11 /* Generate Native Asset dSYMs */ = {
-				isa = PBXShellScriptBuildPhase;
+		A8C2F34E8B3D4AFA9D3C9B11 /* Generate Native Asset dSYMs */ = {
+			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -452,25 +449,42 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-				shellScript = "set -e\n\nif [ \"${CONFIGURATION}\" != \"Release\" ] && [ \"${CONFIGURATION}\" != \"Profile\" ]; then\n  exit 0\nfi\n\nFRAMEWORK_DIR=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/objective_c.framework\"\nFRAMEWORK_BINARY=\"${FRAMEWORK_DIR}/objective_c\"\nDSYM_OUTPUT=\"${DWARF_DSYM_FOLDER_PATH}/objective_c.framework.dSYM\"\nNATIVE_ASSET_CACHE_DIR=\"${SRCROOT}/../.dart_tool/hooks_runner/shared/objective_c/build\"\n\nplatform_for_binary() {\n  xcrun vtool -show-build \"$1\" 2>/dev/null | awk '/platform / { print $2; exit }'\n}\n\nif [ -f \"${FRAMEWORK_BINARY}\" ]; then\n  CURRENT_PLATFORM=\"$(platform_for_binary \"${FRAMEWORK_BINARY}\")\"\n\n  if [ \"${CURRENT_PLATFORM}\" != \"IOS\" ]; then\n    REPLACEMENT_BINARY=\"\"\n\n    for CANDIDATE in $(/bin/ls -t ${NATIVE_ASSET_CACHE_DIR}/*/objective_c.dylib 2>/dev/null); do\n      if [ \"$(platform_for_binary \"${CANDIDATE}\")\" = \"IOS\" ]; then\n        REPLACEMENT_BINARY=\"${CANDIDATE}\"\n        break\n      fi\n    done\n\n    if [ -z \"${REPLACEMENT_BINARY}\" ]; then\n      echo \"error: Could not find an iOS-built objective_c native asset to replace platform ${CURRENT_PLATFORM:-unknown}.\" >&2\n      exit 1\n    fi\n\n    echo \"Repairing objective_c.framework using ${REPLACEMENT_BINARY}\"\n    cp \"${REPLACEMENT_BINARY}\" \"${FRAMEWORK_BINARY}\"\n    rm -rf \"${FRAMEWORK_DIR}/_CodeSignature\"\n\n    if [ -n \"${EXPANDED_CODE_SIGN_IDENTITY}\" ] && [ \"${EXPANDED_CODE_SIGN_IDENTITY}\" != \"-\" ]; then\n      /usr/bin/codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY}\" --preserve-metadata=identifier,entitlements \"${FRAMEWORK_DIR}\"\n    fi\n  fi\n\n  mkdir -p \"${DWARF_DSYM_FOLDER_PATH}\"\n  xcrun dsymutil \"${FRAMEWORK_BINARY}\" -o \"${DSYM_OUTPUT}\" || true\nfi\n";
-				showEnvVarsInLog = 0;
-			};
-			B52D8B7A5C8E4E6EB4F4B5B1 /* Generate Embedded Framework dSYMs */ = {
-				isa = PBXShellScriptBuildPhase;
-				alwaysOutOfDate = 1;
-				buildActionMask = 2147483647;
-				files = (
-				);
-				inputPaths = (
-					"${SRCROOT}/Runner/generate_embedded_framework_dsyms.sh",
-				);
-				name = "Generate Embedded Framework dSYMs";
-				outputPaths = (
-				);
-				runOnlyForDeploymentPostprocessing = 0;
-				shellPath = /bin/sh;
-				shellScript = "/bin/sh \"${SRCROOT}/Runner/generate_embedded_framework_dsyms.sh\"\n";
-			};
+			shellScript = "set -e\n\nif [ \"${CONFIGURATION}\" != \"Release\" ] && [ \"${CONFIGURATION}\" != \"Profile\" ]; then\n  exit 0\nfi\n\nFRAMEWORK_DIR=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}/objective_c.framework\"\nFRAMEWORK_BINARY=\"${FRAMEWORK_DIR}/objective_c\"\nDSYM_OUTPUT=\"${DWARF_DSYM_FOLDER_PATH}/objective_c.framework.dSYM\"\nNATIVE_ASSET_CACHE_DIR=\"${SRCROOT}/../.dart_tool/hooks_runner/shared/objective_c/build\"\n\nplatform_for_binary() {\n  xcrun vtool -show-build \"$1\" 2>/dev/null | awk '/platform / { print $2; exit }'\n}\n\nif [ -f \"${FRAMEWORK_BINARY}\" ]; then\n  CURRENT_PLATFORM=\"$(platform_for_binary \"${FRAMEWORK_BINARY}\")\"\n\n  if [ \"${CURRENT_PLATFORM}\" != \"IOS\" ]; then\n    REPLACEMENT_BINARY=\"\"\n\n    for CANDIDATE in $(/bin/ls -t ${NATIVE_ASSET_CACHE_DIR}/*/objective_c.dylib 2>/dev/null); do\n      if [ \"$(platform_for_binary \"${CANDIDATE}\")\" = \"IOS\" ]; then\n        REPLACEMENT_BINARY=\"${CANDIDATE}\"\n        break\n      fi\n    done\n\n    if [ -z \"${REPLACEMENT_BINARY}\" ]; then\n      echo \"error: Could not find an iOS-built objective_c native asset to replace platform ${CURRENT_PLATFORM:-unknown}.\" >&2\n      exit 1\n    fi\n\n    echo \"Repairing objective_c.framework using ${REPLACEMENT_BINARY}\"\n    cp \"${REPLACEMENT_BINARY}\" \"${FRAMEWORK_BINARY}\"\n    rm -rf \"${FRAMEWORK_DIR}/_CodeSignature\"\n\n    if [ -n \"${EXPANDED_CODE_SIGN_IDENTITY}\" ] && [ \"${EXPANDED_CODE_SIGN_IDENTITY}\" != \"-\" ]; then\n      /usr/bin/codesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY}\" --preserve-metadata=identifier,entitlements \"${FRAMEWORK_DIR}\"\n    fi\n  fi\n\n  mkdir -p \"${DWARF_DSYM_FOLDER_PATH}\"\n  xcrun dsymutil \"${FRAMEWORK_BINARY}\" -o \"${DSYM_OUTPUT}\" || true\nfi\n";
+			showEnvVarsInLog = 0;
+		};
+		AE15E8BBB7F31CDD5BDE718E /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-resources-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			name = "[CP] Copy Pods Resources";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-Runner/Pods-Runner-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		B52D8B7A5C8E4E6EB4F4B5B1 /* Generate Embedded Framework dSYMs */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"${SRCROOT}/Runner/generate_embedded_framework_dsyms.sh",
+			);
+			name = "Generate Embedded Framework dSYMs";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"${SRCROOT}/Runner/generate_embedded_framework_dsyms.sh\"\n";
+		};
 		C4E5FDE5C77DE4A0C0CBDB1C /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -620,8 +634,8 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = Runner/RunnerProfile.entitlements;
+				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = D826CAY3JP;
 				ENABLE_BITCODE = NO;
@@ -688,87 +702,6 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
-			};
-			name = Profile;
-		};
-		D1A000402F70000100D10001 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
-				DEVELOPMENT_TEAM = D826CAY3JP;
-				ENABLE_DEBUG_DYLIB = NO;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = ScanActivityWidget/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				MARKETING_VERSION = 1.0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.ateno.shanghai.widget;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
-				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
-			};
-			name = Debug;
-		};
-		D1A000412F70000100D10001 /* Release */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
-				DEVELOPMENT_TEAM = D826CAY3JP;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = ScanActivityWidget/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				MARKETING_VERSION = 1.0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.ateno.shanghai.widget;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
-			};
-			name = Release;
-		};
-		D1A000422F70000100D10001 /* Profile */ = {
-			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
-			buildSettings = {
-				APPLICATION_EXTENSION_API_ONLY = YES;
-				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
-				DEVELOPMENT_TEAM = D826CAY3JP;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = ScanActivityWidget/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@executable_path/../../Frameworks",
-				);
-				MARKETING_VERSION = 1.0.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.ateno.shanghai.widget;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SKIP_INSTALL = YES;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Profile;
 		};
@@ -891,8 +824,8 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = Runner/RunnerProfile.entitlements;
+				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = D826CAY3JP;
 				ENABLE_BITCODE = NO;
@@ -920,8 +853,8 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
-				CODE_SIGN_STYLE = Automatic;
 				CODE_SIGN_ENTITLEMENTS = Runner/RunnerRelease.entitlements;
+				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = D826CAY3JP;
 				ENABLE_BITCODE = NO;
@@ -940,6 +873,87 @@
 				VERSIONING_SYSTEM = "apple-generic";
 			};
 			name = Release;
+		};
+		D1A000402F70000100D10001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEVELOPMENT_TEAM = D826CAY3JP;
+				ENABLE_DEBUG_DYLIB = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ScanActivityWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ateno.shanghai.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		D1A000412F70000100D10001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEVELOPMENT_TEAM = D826CAY3JP;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ScanActivityWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ateno.shanghai.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		D1A000422F70000100D10001 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB31CF90195004384FC /* Generated.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEVELOPMENT_TEAM = D826CAY3JP;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ScanActivityWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ateno.shanghai.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Profile;
 		};
 /* End XCBuildConfiguration section */
 
@@ -985,7 +999,6 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
-
 	};
 	rootObject = 97C146E61CF9000F007C117D /* Project object */;
 }

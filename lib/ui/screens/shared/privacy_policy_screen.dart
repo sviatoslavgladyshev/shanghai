@@ -10,8 +10,8 @@ class PrivacyPolicyScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return WebViewScreen(
       url: LegalConfig.privacyPolicyUrl,
-      title: 'Privacy Policy',
-      subtitle: 'Hosted legal document',
+      title: 'Политика конфиденциальности',
+      subtitle: 'Юридический документ',
     );
   }
 }

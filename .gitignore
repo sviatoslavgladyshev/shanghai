@@ -54,3 +54,9 @@ app.*.map.json
 functions/venv/
 # Apple APNs signing keys must never be committed.
 AuthKey_*.p8
+*.p8
+# Google OAuth downloads (web client_secret JSON must never be committed).
+client_secret_*.json
+client_*.apps.googleusercontent.com.json
+client_*.apps.googleusercontent.com.plist
+GoogleService-Info.plist

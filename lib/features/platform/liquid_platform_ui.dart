@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:hugeicons/hugeicons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
 import '../../core/theme/theme.dart';
 
@@ -69,7 +70,7 @@ class LiquidGlassButton extends StatefulWidget {
   final String label;
   final VoidCallback? onTap;
   final bool selected;
-  final IconData? icon;
+  final List<List<dynamic>>? icon;
 
   const LiquidGlassButton({
     super.key,
@@ -89,6 +90,7 @@ class _LiquidGlassButtonState extends State<LiquidGlassButton> {
   @override
   Widget build(BuildContext context) {
     final t = context.appTheme;
+    final resolvedIcon = widget.icon;
     return GestureDetector(
       onTap: widget.onTap,
       onTapDown: widget.onTap == null
@@ -120,8 +122,12 @@ class _LiquidGlassButtonState extends State<LiquidGlassButton> {
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                if (widget.icon != null) ...[
-                  Icon(widget.icon, size: 20),
+                if (resolvedIcon != null) ...[
+                  HugeIcon(
+                    icon: resolvedIcon,
+                    size: 20,
+                    color: widget.selected ? t.accent : t.textPrimary,
+                  ),
                   const SizedBox(width: 8),
                 ],
                 Text(

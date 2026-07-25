@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math';
-import 'package:flutter/material.dart' show Icons;
+import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
@@ -38,7 +38,7 @@ class _Page extends StatelessWidget {
                 children: [
                   GestureDetector(
                     onTap: () => Navigator.maybePop(context),
-                    child: Icon(Icons.arrow_back_rounded, color: t.textPrimary),
+                    child: HugeIcon(icon: HugeIcons.strokeRoundedArrowLeft01, color: t.textPrimary),
                   ),
                   const SizedBox(width: 14),
                   Expanded(child: Text(title, style: t.text.screenTitle)),
@@ -53,19 +53,73 @@ class _Page extends StatelessWidget {
   }
 }
 
-class PlatformHubScreen extends StatelessWidget {
+class PlatformHubScreen extends StatefulWidget {
   const PlatformHubScreen({super.key});
+
+  @override
+  State<PlatformHubScreen> createState() => _PlatformHubScreenState();
+}
+
+class _PlatformHubScreenState extends State<PlatformHubScreen> {
+  bool _authInProgress = false;
+  String? _authError;
+
+  Future<void> _checkSession() async {
+    if (_authInProgress) return;
+    setState(() {
+      _authInProgress = true;
+      _authError = null;
+    });
+
+    try {
+      await CognitoAuthService.instance.verifyCurrentUser();
+      await PushNotificationService.instance.registerCurrentToken();
+      if (!mounted) return;
+      setState(() => _authInProgress = false);
+    } on PlatformApiException catch (error) {
+      if (error.status == 401 || error.status == 403) {
+        await CognitoAuthService.instance.signOut();
+      }
+      if (!mounted) return;
+      setState(() {
+        _authInProgress = false;
+        _authError = _mapPlatformAuthError(error);
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _authInProgress = false;
+        _authError =
+            'Не удалось завершить вход через Cognito. Проверьте настройки и повторите попытку.\n\n$error';
+      });
+    }
+  }
+
+  String _mapPlatformAuthError(PlatformApiException error) {
+    switch (error.code) {
+      case 'AUTH_REQUIRED':
+      case 'INVALID_ACCESS_TOKEN':
+        return 'Токен Cognito недействителен. Войдите снова.';
+      case 'COGNITO_NOT_CONFIGURED':
+        return 'Cognito не настроен на сервере для mobile flow.';
+      case 'COGNITO_USER_NOT_FOUND':
+        return 'Аккаунт Cognito не найден. Создайте его через Hosted UI.';
+      default:
+        return 'Вход выполнен, но профиль не подтвердился: ${error.message}';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.appTheme;
     final items = [
-      ('Бронирования', Icons.calendar_month_rounded, const MyBookingsScreen()),
-      ('Купоны', Icons.local_offer_rounded, const CouponWalletScreen()),
-      ('Найти купоны', Icons.explore_rounded, const CouponDiscoveryScreen()),
-      ('Сообщения', Icons.forum_rounded, const ConversationsScreen()),
+      ('Бронирования', HugeIcons.strokeRoundedCalendar01, const MyBookingsScreen()),
+      ('Купоны', HugeIcons.strokeRoundedCoupon01, const CouponWalletScreen()),
+      ('Найти купоны', HugeIcons.strokeRoundedDiscoverCircle, const CouponDiscoveryScreen()),
+      ('Сообщения', HugeIcons.strokeRoundedMessageMultiple01, const ConversationsScreen()),
       (
         'Уведомления',
-        Icons.notifications_rounded,
+        HugeIcons.strokeRoundedNotification01,
         const NotificationCenterScreen(),
       ),
     ];
@@ -86,35 +140,27 @@ class PlatformHubScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 LiquidGlassButton(
-                  label: 'Войти или создать аккаунт',
-                  onTap: () async {
-                    await CognitoAuthService.instance.signIn();
-                    await PushNotificationService.instance
-                        .registerCurrentToken();
-                  },
+                  label: _authInProgress
+                      ? 'Проверяем сессию Cognito...'
+                      : 'Проверить текущую сессию',
+                  onTap: _authInProgress ? null : _checkSession,
                 ),
-                if (CognitoAuthService.supportsSocialProvider('Google')) ...[
+                const SizedBox(height: 10),
+                LiquidGlassButton(
+                  label: 'Выйти из аккаунта',
+                  onTap: _authInProgress
+                      ? null
+                      : () => CognitoAuthService.instance.signOut(),
+                ),
+                if (_authError != null) ...[
                   const SizedBox(height: 10),
-                  LiquidGlassButton(
-                    label: 'Продолжить с Google',
-                    icon: Icons.g_mobiledata_rounded,
-                    onTap: () async {
-                      await CognitoAuthService.instance.signInWithGoogle();
-                      await PushNotificationService.instance
-                          .registerCurrentToken();
-                    },
-                  ),
+                  Text(_authError!, style: t.text.caption),
                 ],
-                if (CognitoAuthService.supportsSocialProvider('Apple')) ...[
+                if (_authError == null) ...[
                   const SizedBox(height: 10),
-                  LiquidGlassButton(
-                    label: 'Продолжить с Apple',
-                    icon: Icons.apple_rounded,
-                    onTap: () async {
-                      await CognitoAuthService.instance.signInWithApple();
-                      await PushNotificationService.instance
-                          .registerCurrentToken();
-                    },
+                  Text(
+                    'Авторизация выполняется через форму внутри приложения.',
+                    style: t.text.caption,
                   ),
                 ],
               ],
@@ -126,10 +172,10 @@ class PlatformHubScreen extends StatelessWidget {
               child: LiquidGlassCard(
                 child: Row(
                   children: [
-                    Icon(x.$2, color: t.accent),
+                    HugeIcon(icon: x.$2, color: t.accent),
                     const SizedBox(width: 14),
                     Expanded(child: Text(x.$1, style: t.text.title)),
-                    Icon(Icons.chevron_right_rounded, color: t.textSecondary),
+                    HugeIcon(icon: HugeIcons.strokeRoundedArrowRight01, color: t.textSecondary),
                   ],
                 ),
               ),

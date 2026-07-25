@@ -6,7 +6,9 @@
   "cognitoHostedUiDomain": "https://replace-me.auth.ap-east-1.amazoncognito.com",
   "cognitoIssuer": "https://cognito-idp.ap-east-1.amazonaws.com/ap-east-1_replace-me",
   "cognitoWebClientId": "replace-me",
-  "socialProviders": [],
+  "socialProviders": ["Google", "Apple"],
+  "googleClientId": "replace-with-google-web-client-id.apps.googleusercontent.com",
+  "appleClientId": "com.ateno.shanghai.web",
   "businessId": "replace-with-business-uuid",
   "vapidPublicKey": "replace-with-public-vapid-key"
 }

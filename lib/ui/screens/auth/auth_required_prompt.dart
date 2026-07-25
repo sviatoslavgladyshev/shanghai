@@ -1,10 +1,10 @@
 import 'package:flutter/widgets.dart';
 import 'package:hugeicons/hugeicons.dart';
 
+import '../../../core/auth/cognito_auth_service.dart';
 import '../../../core/theme/theme.dart';
 import '../../widgets/misc/button_custom.dart';
 import '../../widgets/misc/slide_route.dart';
-import '../../../services/auth_service.dart';
 
 Future<void> showAuthRequiredPrompt(
   BuildContext context, {
@@ -29,10 +29,13 @@ class AuthRequiredPrompt extends StatelessWidget {
   });
 
   Future<void> _handleSignIn(BuildContext context) async {
-    await AuthService.exitGuestMode();
+    await CognitoAuthService.instance.exitGuestMode();
     if (!context.mounted) return;
     Navigator.of(context).pop();
-    Navigator.of(context, rootNavigator: true).popUntil((route) => route.isFirst);
+    Navigator.of(
+      context,
+      rootNavigator: true,
+    ).popUntil((route) => route.isFirst);
   }
 
   @override
@@ -92,13 +95,13 @@ class AuthRequiredPrompt extends StatelessWidget {
                   ),
                   const SizedBox(height: AppDimens.gapL),
                   AtenoButton(
-                    label: 'Sign In',
+                    label: 'Войти',
                     icon: HugeIcons.strokeRoundedArrowRight01,
                     onTap: () => _handleSignIn(context),
                   ),
                   const SizedBox(height: AppDimens.gapS),
                   AtenoButton(
-                    label: 'Not Now',
+                    label: 'Не сейчас',
                     variant: ButtonVariant.secondary,
                     onTap: () => Navigator.of(context).pop(),
                   ),

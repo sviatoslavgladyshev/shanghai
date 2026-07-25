@@ -1,8 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
 
+import '../../../core/auth/cognito_auth_service.dart';
 import '../../../core/theme/theme.dart';
-import '../../../services/auth_service.dart';
 import '../../../services/theme_mode_service.dart';
 import '../../widgets/buttons/toggle.dart';
 import '../../widgets/misc/action_row.dart';
@@ -23,18 +23,19 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _deletingAccount = false;
-  bool get _isGuest => AuthService.isGuestSession;
+
+  bool get _isGuest => CognitoAuthService.instance.isGuestSession;
 
   Future<void> _confirmSignOut() async {
     final confirmed = await showConfirmDialog(
       context,
-      title: 'Sign Out',
-      body: 'Are you sure you want to sign out?',
-      confirmLabel: 'Sign Out',
+      title: 'Выйти из аккаунта',
+      body: 'Вы уверены, что хотите выйти?',
+      confirmLabel: 'Выйти',
     );
 
     if (confirmed == true) {
-      await AuthService.signOut();
+      await CognitoAuthService.instance.signOut();
       if (mounted) {
         Navigator.of(context).popUntil((r) => r.isFirst);
       }
@@ -44,10 +45,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _confirmDeleteAccount() async {
     final confirmed = await showConfirmDialog(
       context,
-      title: 'Delete Account',
+      title: 'Удалить аккаунт',
       body:
-          'Your account will be scheduled for deletion and can be recovered by signing back in within 14 days. After that, deletion becomes permanent.',
-      confirmLabel: 'Delete Account',
+          'Аккаунт будет удалён безвозвратно. Сохранённые данные и сессии перестанут быть доступны.',
+      confirmLabel: 'Удалить аккаунт',
       isDestructive: true,
     );
 
@@ -55,9 +56,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() => _deletingAccount = true);
 
       try {
-        await AuthService.deleteAccount();
+        await CognitoAuthService.instance.deleteAccount();
       } catch (e) {
         debugPrint('[Settings] Delete failed: $e');
+        if (mounted) {
+          setState(() => _deletingAccount = false);
+        }
+        return;
       }
 
       if (mounted) {
@@ -69,61 +74,75 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _promptForSignIn() {
     return showAuthRequiredPrompt(
       context,
-      title: 'Create an account to manage your settings',
+      title: 'Войдите, чтобы управлять аккаунтом',
       message:
-          'Create an account to manage your profile, saved designs, and sync across devices.',
+          'Создайте аккаунт или войдите, чтобы выходить из профиля, удалять аккаунт и синхронизировать данные.',
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return ScreenScaffold(
-      header: const AppHeader(showBackButton: true, title: 'Settings'),
-      children: [
-        Expanded(
-          child: SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            clipBehavior: Clip.none,
-            child: AppPageContent(
-              maxWidth: AppDimens.compactContentMaxWidth,
-              minHorizontalPadding: AppDimens.gapL,
-              maxHorizontalPadding: AppDimens.gapXL,
-              child: Column(
-                children: [
-                  _buildSectionLabel('APPEARANCE'),
-                  const SizedBox(height: AppDimens.gapS),
-                  ValueListenableBuilder<AppThemeMode>(
-                    valueListenable: ThemeModeService.modeListenable,
-                    builder: (context, mode, _) => ThemeModeToggle(
-                      value: mode,
-                      onChanged: ThemeModeService.setMode,
-                      showIcons: true,
-                    ),
-                  ),
-                  const SizedBox(height: AppDimens.gapL),
-                  _buildSectionLabel('ACCOUNT'),
-                  const SizedBox(height: AppDimens.gapS),
-                  _SettingsRow(
-                    title: _isGuest ? 'Create Account' : 'Sign Out',
-                    onTap: _isGuest ? _promptForSignIn : _confirmSignOut,
-                  ),
-                  if (!_isGuest) ...[
-                    const SizedBox(height: AppDimens.gapL),
-                    _buildSectionLabel('DANGER ZONE'),
-                    const SizedBox(height: AppDimens.gapS),
-                    _SettingsRow(
-                      title: 'Delete Account',
-                      isDestructive: true,
-                      isLoading: _deletingAccount,
-                      onTap: _confirmDeleteAccount,
-                    ),
-                  ],
-                ],
+    return ValueListenableBuilder<bool>(
+      valueListenable: CognitoAuthService.instance.guestModeListenable,
+      builder: (context, _, child) {
+        return ValueListenableBuilder<StartupAuthState>(
+          valueListenable: CognitoAuthService.instance.authState,
+          builder: (context, _, child) {
+            final isGuest = _isGuest;
+            return ScreenScaffold(
+              header: const AppHeader(
+                showBackButton: true,
+                title: 'Аккаунт',
               ),
-            ),
-          ),
-        ),
-      ],
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    physics: const BouncingScrollPhysics(),
+                    clipBehavior: Clip.none,
+                    child: AppPageContent(
+                      maxWidth: AppDimens.compactContentMaxWidth,
+                      minHorizontalPadding: AppDimens.gapL,
+                      maxHorizontalPadding: AppDimens.gapXL,
+                      child: Column(
+                        children: [
+                          _buildSectionLabel('ОФОРМЛЕНИЕ'),
+                          const SizedBox(height: AppDimens.gapS),
+                          ValueListenableBuilder<AppThemeMode>(
+                            valueListenable: ThemeModeService.modeListenable,
+                            builder: (context, mode, _) => ThemeModeToggle(
+                              value: mode,
+                              onChanged: ThemeModeService.setMode,
+                              showIcons: true,
+                            ),
+                          ),
+                          const SizedBox(height: AppDimens.gapL),
+                          _buildSectionLabel('АККАУНТ'),
+                          const SizedBox(height: AppDimens.gapS),
+                          _SettingsRow(
+                            title: isGuest ? 'Войти или создать аккаунт' : 'Выйти',
+                            onTap: isGuest ? _promptForSignIn : _confirmSignOut,
+                          ),
+                          if (!isGuest) ...[
+                            const SizedBox(height: AppDimens.gapL),
+                            _buildSectionLabel('ОПАСНАЯ ЗОНА'),
+                            const SizedBox(height: AppDimens.gapS),
+                            _SettingsRow(
+                              title: 'Удалить аккаунт',
+                              isDestructive: true,
+                              isLoading: _deletingAccount,
+                              onTap: _confirmDeleteAccount,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 
@@ -219,7 +238,7 @@ class _SettingsRowState extends State<_SettingsRow> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(radius),
                 child: AppActionRow(
-                  title: widget.isLoading ? 'Deleting…' : widget.title,
+                  title: widget.isLoading ? 'Удаляем…' : widget.title,
                   onTap: widget.onTap,
                   enabled: !widget.isLoading,
                   destructive: widget.isDestructive,

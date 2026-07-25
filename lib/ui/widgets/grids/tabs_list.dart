@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+
 import '../../../core/theme/icons.dart';
 
 typedef TabIconBuilder = Widget Function(Color color, {bool selected});
@@ -46,10 +47,10 @@ class TabBuilders {
       AppIcons.designs(color: color, size: 24);
 
   static TabIconBuilder map = (color, {bool selected = false}) =>
-      Icon(Icons.map_outlined, color: color, size: 24);
+      AppIcons.map(color: color, size: 24);
 
   static TabIconBuilder search = (color, {bool selected = false}) =>
-      Icon(Icons.search_rounded, color: color, size: 24);
+      AppIcons.search(color: color, size: 24);
 
   static TabIconBuilder activity = (color, {bool selected = false}) =>
       AppIcons.bar(color: color, width: 24, height: 4);

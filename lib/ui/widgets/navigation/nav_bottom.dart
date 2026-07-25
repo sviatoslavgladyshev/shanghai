@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+import 'package:hugeicons/hugeicons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
 
 import '../../../core/theme/theme.dart';
@@ -369,26 +370,40 @@ class _CustomBottomNavState extends State<CustomBottomNav> {
       );
     }
 
-    return Icon(_iconFor(index, widget.labels[index]), size: 20, color: color);
+    return HugeIcon(
+      icon: _iconFor(index, widget.labels[index]),
+      size: 20,
+      color: color,
+    );
   }
 
-  IconData _iconFor(int index, String label) {
+  List<List<dynamic>> _iconFor(int index, String label) {
     final normalized = label.toLowerCase();
-    if (normalized.contains('profile') || normalized.contains('account')) {
-      return Icons.person_rounded;
+    if (normalized.contains('profile') ||
+        normalized.contains('account') ||
+        normalized.contains('профиль')) {
+      return HugeIcons.strokeRoundedUser;
     }
-    if (normalized.contains('design')) return Icons.auto_awesome_rounded;
-    if (normalized.contains('scan')) return Icons.view_in_ar_rounded;
-    if (normalized.contains('activity')) return Icons.stacked_bar_chart_rounded;
-    if (normalized.contains('home')) return Icons.home_rounded;
+    if (normalized.contains('design') || normalized.contains('места')) {
+      return HugeIcons.strokeRoundedSearch01;
+    }
+    if (normalized.contains('scan')) return HugeIcons.strokeRoundedCube;
+    if (normalized.contains('activity') || normalized.contains('поездк')) {
+      return HugeIcons.strokeRoundedFavourite;
+    }
+    if (normalized.contains('home') || normalized.contains('главн')) {
+      return HugeIcons.strokeRoundedHome01;
+    }
 
     switch (index) {
       case 1:
-        return Icons.person_rounded;
+        return HugeIcons.strokeRoundedSearch01;
       case 2:
-        return Icons.auto_awesome_rounded;
+        return HugeIcons.strokeRoundedFavourite;
+      case 3:
+        return HugeIcons.strokeRoundedUser;
       default:
-        return Icons.home_rounded;
+        return HugeIcons.strokeRoundedHome01;
     }
   }
 }

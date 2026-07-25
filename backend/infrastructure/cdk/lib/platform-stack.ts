@@ -56,6 +56,10 @@ type Configuration = {
   certificateArn?: string;
   googleIdentityProviderSecretArn?: string;
   appleIdentityProviderSecretArn?: string;
+  googleOauthClientIds?: string;
+  googleWebClientId?: string;
+  appleOauthClientIds?: string;
+  appleServicesClientId?: string;
 };
 
 export class AtenoPlatformStack extends Stack {
@@ -138,14 +142,31 @@ export class AtenoPlatformStack extends Stack {
     };
     const socialProviders: Array<"Google" | "Apple"> = [];
     const clientProviders = [cognito.UserPoolClientIdentityProvider.COGNITO];
+    const googleOauthClientIds = new Set(
+      (c.googleOauthClientIds ?? "").split(",").map((value) => value.trim()).filter(Boolean)
+    );
+    const appleOauthClientIds = new Set(
+      (c.appleOauthClientIds ?? "").split(",").map((value) => value.trim()).filter(Boolean)
+    );
+    let googleWebClientId = (c.googleWebClientId ?? "").trim();
+    let appleServicesClientId = (c.appleServicesClientId ?? "").trim();
+    if (googleWebClientId) {
+      googleOauthClientIds.add(googleWebClientId);
+    }
+    if (appleServicesClientId) {
+      appleOauthClientIds.add(appleServicesClientId);
+    }
     let googleProvider: cognito.UserPoolIdentityProviderGoogle | undefined;
     if (c.googleIdentityProviderSecretArn) {
       const secret = secrets.Secret.fromSecretCompleteArn(
         this, "GoogleIdentityProviderSecret", c.googleIdentityProviderSecretArn
       );
+      const googleClientId = secret.secretValueFromJson("clientId").unsafeUnwrap();
+      googleWebClientId = googleClientId;
+      googleOauthClientIds.add(googleClientId);
       googleProvider = new cognito.UserPoolIdentityProviderGoogle(this, "GoogleIdentityProvider", {
         userPool,
-        clientId: secret.secretValueFromJson("clientId").unsafeUnwrap(),
+        clientId: googleClientId,
         clientSecretValue: secret.secretValueFromJson("clientSecret"),
         scopes: ["openid", "email", "profile"],
         attributeMapping: {
@@ -154,16 +175,18 @@ export class AtenoPlatformStack extends Stack {
         }
       });
       clientProviders.push(cognito.UserPoolClientIdentityProvider.GOOGLE);
-      socialProviders.push("Google");
     }
     let appleProvider: cognito.UserPoolIdentityProviderApple | undefined;
     if (c.appleIdentityProviderSecretArn) {
       const secret = secrets.Secret.fromSecretCompleteArn(
         this, "AppleIdentityProviderSecret", c.appleIdentityProviderSecretArn
       );
+      const appleServicesId = secret.secretValueFromJson("servicesId").unsafeUnwrap();
+      appleServicesClientId = appleServicesId;
+      appleOauthClientIds.add(appleServicesId);
       appleProvider = new cognito.UserPoolIdentityProviderApple(this, "AppleIdentityProvider", {
         userPool,
-        clientId: secret.secretValueFromJson("servicesId").unsafeUnwrap(),
+        clientId: appleServicesId,
         teamId: secret.secretValueFromJson("teamId").unsafeUnwrap(),
         keyId: secret.secretValueFromJson("keyId").unsafeUnwrap(),
         privateKeyValue: secret.secretValueFromJson("privateKey"),
@@ -174,8 +197,25 @@ export class AtenoPlatformStack extends Stack {
         }
       });
       clientProviders.push(cognito.UserPoolClientIdentityProvider.APPLE);
+    }
+    // Native social (GIS / Apple JS / mobile SDKs) enables portal buttons from
+    // OAuth audience allowlists without requiring Cognito Hosted UI IdPs.
+    if (googleOauthClientIds.size > 0) {
+      socialProviders.push("Google");
+    }
+    if (appleOauthClientIds.size > 0) {
       socialProviders.push("Apple");
     }
+
+    const socialAuthPepper = new secrets.Secret(this, "SocialAuthPepper", {
+      generateSecretString: {
+        passwordLength: 48,
+        excludePunctuation: true
+      }
+    });
+    socialAuthPepper.applyRemovalPolicy(
+      c.deletionProtection ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY
+    );
 
     const portalBucket = new s3.Bucket(this, "BusinessPortal", {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -267,6 +307,11 @@ export class AtenoPlatformStack extends Stack {
       accessTokenValidity: Duration.minutes(15), idTokenValidity: Duration.minutes(15),
       refreshTokenValidity: Duration.days(30),
       enableTokenRevocation: true,
+      authFlows: {
+        userPassword: true,
+        userSrp: true,
+        adminUserPassword: true
+      },
       supportedIdentityProviders: clientProviders,
       oAuth: {
         ...oauth,
@@ -279,6 +324,11 @@ export class AtenoPlatformStack extends Stack {
       accessTokenValidity: Duration.minutes(15), idTokenValidity: Duration.minutes(15),
       refreshTokenValidity: Duration.days(30),
       enableTokenRevocation: true,
+      authFlows: {
+        userPassword: true,
+        userSrp: true,
+        adminUserPassword: true
+      },
       supportedIdentityProviders: clientProviders,
       oAuth: {
         ...oauth,
@@ -293,6 +343,10 @@ export class AtenoPlatformStack extends Stack {
       idTokenValidity: Duration.minutes(15),
       refreshTokenValidity: Duration.hours(8),
       enableTokenRevocation: true,
+      authFlows: {
+        userPassword: true,
+        userSrp: true
+      },
       supportedIdentityProviders: [cognito.UserPoolClientIdentityProvider.COGNITO],
       oAuth: {
         ...oauth,
@@ -376,6 +430,8 @@ export class AtenoPlatformStack extends Stack {
       COGNITO_USER_POOL_ID: userPool.userPoolId,
       COGNITO_CLIENT_IDS: `${mobileClient.userPoolClientId},${webClient.userPoolClientId},${adminClient.userPoolClientId}`,
       COGNITO_DOMAIN: cognitoHostedUiDomain,
+      GOOGLE_OAUTH_CLIENT_IDS: [...googleOauthClientIds].join(","),
+      APPLE_OAUTH_CLIENT_IDS: [...appleOauthClientIds].join(","),
       BUSINESS_PORTAL_URL: portalUrl,
       PLATFORM_ADMIN_PORTAL_URL: adminPortalUrl,
       PLATFORM_ADMIN_INVITATION_TTL_HOURS: String(c.platformAdminInvitationTtlHours ?? 72),
@@ -407,7 +463,8 @@ export class AtenoPlatformStack extends Stack {
     }
     const secretEnvironment = {
       DB_USER: ecs.Secret.fromSecretsManager(databaseSecret, "username"),
-      DB_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, "password")
+      DB_PASSWORD: ecs.Secret.fromSecretsManager(databaseSecret, "password"),
+      SOCIAL_AUTH_PEPPER: ecs.Secret.fromSecretsManager(socialAuthPepper)
     };
     const certificate = c.certificateArn
       ? acm.Certificate.fromCertificateArn(this, "ApiCertificate", c.certificateArn)
@@ -471,9 +528,17 @@ export class AtenoPlatformStack extends Stack {
     });
     database.connections.allowDefaultPortFrom(service.service);
     databaseSecret.grantRead(service.taskDefinition.executionRole!);
+    socialAuthPepper.grantRead(service.taskDefinition.executionRole!);
     media.grantReadWrite(service.taskDefinition.taskRole);
     service.taskDefinition.taskRole.addToPrincipalPolicy(new iam.PolicyStatement({
-      actions: ["cognito-idp:ListUsers"],
+      actions: [
+        "cognito-idp:ListUsers",
+        "cognito-idp:AdminGetUser",
+        "cognito-idp:AdminCreateUser",
+        "cognito-idp:AdminSetUserPassword",
+        "cognito-idp:AdminInitiateAuth",
+        "cognito-idp:AdminUpdateUserAttributes"
+      ],
       resources: [userPool.userPoolArn]
     }));
     if (invitationFromEmail) {
@@ -659,6 +724,13 @@ exports.handler=async(event)=>{
           cognitoIssuer,
           cognitoWebClientId: webClient.userPoolClientId,
           socialProviders,
+          googleClientId: googleWebClientId
+            || [...googleOauthClientIds].find((id) => id.includes(".apps.googleusercontent.com"))
+            || "",
+          appleClientId: appleServicesClientId
+            || [...appleOauthClientIds].find((id) => id.endsWith(".web"))
+            || [...appleOauthClientIds][0]
+            || "",
           ...(vapidPublicKey ? { vapidPublicKey } : {})
         }))
       ]

@@ -29,7 +29,7 @@
 			<string>Editor</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>com.googleusercontent.apps.560941459989-6lr5m9v51m8q62o25jas755g4oamflc8</string>
+				<string>com.googleusercontent.apps.560941459989-g4s8qvragosvat9o1ji2e9c7d4gisqb2</string>
 			</array>
 		</dict>
 		<dict>
@@ -44,7 +44,9 @@
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>GIDClientID</key>
-	<string>560941459989-6lr5m9v51m8q62o25jas755g4oamflc8.apps.googleusercontent.com</string>
+	<string>560941459989-g4s8qvragosvat9o1ji2e9c7d4gisqb2.apps.googleusercontent.com</string>
+	<key>GIDServerClientID</key>
+	<string>560941459989-6u7jd6hfnhvd6colm1akggkn7j28eu6l.apps.googleusercontent.com</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>

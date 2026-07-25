@@ -7,6 +7,8 @@ export type RuntimeConfig = {
   cognitoIssuer: string;
   cognitoWebClientId: string;
   socialProviders: Array<"Google" | "Apple">;
+  googleClientId?: string;
+  appleClientId?: string;
   vapidPublicKey?: string;
 };
 
@@ -46,6 +48,12 @@ export function validateRuntimeConfig(value: unknown): RuntimeConfig {
   }
   if (config.authMode !== "cognito") {
     throw new Error("Only real Cognito authentication is supported");
+  }
+  if (config.googleClientId != null && typeof config.googleClientId !== "string") {
+    throw new Error("Runtime configuration googleClientId is invalid");
+  }
+  if (config.appleClientId != null && typeof config.appleClientId !== "string") {
+    throw new Error("Runtime configuration appleClientId is invalid");
   }
   const hostedUi = new URL(String(config.cognitoHostedUiDomain));
   const issuer = new URL(String(config.cognitoIssuer));

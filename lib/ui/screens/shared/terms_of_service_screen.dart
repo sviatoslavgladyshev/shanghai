@@ -10,8 +10,8 @@ class TermsOfServiceScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return WebViewScreen(
       url: LegalConfig.termsOfServiceUrl,
-      title: 'Terms of Service',
-      subtitle: 'Hosted legal document',
+      title: 'Условия использования',
+      subtitle: 'Юридический документ',
     );
   }
 }

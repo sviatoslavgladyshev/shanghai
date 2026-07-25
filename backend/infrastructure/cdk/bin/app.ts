@@ -23,6 +23,18 @@ if (process.env.GOOGLE_IDP_SECRET_ARN) {
 if (process.env.APPLE_IDP_SECRET_ARN) {
   configuration.appleIdentityProviderSecretArn = process.env.APPLE_IDP_SECRET_ARN;
 }
+if (process.env.GOOGLE_OAUTH_CLIENT_IDS) {
+  configuration.googleOauthClientIds = process.env.GOOGLE_OAUTH_CLIENT_IDS;
+}
+if (process.env.GOOGLE_WEB_CLIENT_ID) {
+  configuration.googleWebClientId = process.env.GOOGLE_WEB_CLIENT_ID;
+}
+if (process.env.APPLE_OAUTH_CLIENT_IDS) {
+  configuration.appleOauthClientIds = process.env.APPLE_OAUTH_CLIENT_IDS;
+}
+if (process.env.APPLE_SERVICES_CLIENT_ID) {
+  configuration.appleServicesClientId = process.env.APPLE_SERVICES_CLIENT_ID;
+}
 new AtenoPlatformStack(app, `AtenoChina-${environment}`, {
   env: {
     account: configuration.account ?? process.env.CDK_DEFAULT_ACCOUNT,

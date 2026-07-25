@@ -1,6 +1,6 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart' show Icons;
+import 'package:hugeicons/hugeicons.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter/widgets.dart';
@@ -8,10 +8,13 @@ import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show LightweightLiquidGlass;
 
+import '../../core/auth/cognito_auth_service.dart';
 import '../../core/theme/theme.dart';
 import '../../data/discovery/business.dart';
 import '../../data/discovery/discovery_repository.dart';
 import '../../l10n/app_strings.dart';
+import '../../ui/screens/auth/auth_required_prompt.dart';
+import '../../ui/screens/profile/settings_screen.dart';
 import 'amap_map_view.dart';
 import 'discovery_preferences.dart';
 import '../platform/platform_screens.dart';
@@ -39,7 +42,7 @@ const _categories = [
 const _guides = <_GuideArticle>[
   _GuideArticle(
     title: 'Как настроить Alipay',
-    icon: Icons.account_balance_wallet_rounded,
+    icon: HugeIcons.strokeRoundedWallet01,
     intro:
         'Подготовьте приложение заранее, чтобы оплачивать покупки и транспорт сразу после приезда.',
     sections: [
@@ -62,7 +65,7 @@ const _guides = <_GuideArticle>[
   ),
   _GuideArticle(
     title: 'Как пользоваться WeChat Pay',
-    icon: Icons.chat_bubble_rounded,
+    icon: HugeIcons.strokeRoundedBubbleChat,
     intro:
         'WeChat используется для общения, сервисов и оплаты, но доступность функций зависит от аккаунта.',
     sections: [
@@ -80,7 +83,7 @@ const _guides = <_GuideArticle>[
   ),
   _GuideArticle(
     title: 'Как вызвать такси',
-    icon: Icons.local_taxi_rounded,
+    icon: HugeIcons.strokeRoundedTaxi,
     intro:
         'Сохраните китайский адрес места назначения — водитель может не читать латиницу.',
     sections: [
@@ -98,7 +101,7 @@ const _guides = <_GuideArticle>[
   ),
   _GuideArticle(
     title: 'Как заказать еду',
-    icon: Icons.delivery_dining_rounded,
+    icon: HugeIcons.strokeRoundedScooter01,
     intro:
         'Для доставки обычно нужны точный китайский адрес, номер телефона и понятная точка передачи.',
     sections: [
@@ -116,7 +119,7 @@ const _guides = <_GuideArticle>[
   ),
   _GuideArticle(
     title: 'Как купить SIM-карту',
-    icon: Icons.sim_card_rounded,
+    icon: HugeIcons.strokeRoundedSimcard01,
     intro:
         'Покупайте SIM-карту в официальном салоне оператора и возьмите с собой паспорт.',
     sections: [
@@ -132,7 +135,7 @@ const _guides = <_GuideArticle>[
   ),
   _GuideArticle(
     title: 'Как пользоваться метро',
-    icon: Icons.subway_rounded,
+    icon: HugeIcons.strokeRoundedMetro,
     intro:
         'Метро удобно для поездок по крупным городам; названия станций обычно продублированы на английском.',
     sections: [
@@ -149,7 +152,7 @@ const _guides = <_GuideArticle>[
   ),
   _GuideArticle(
     title: 'Как зарегистрироваться в отеле',
-    icon: Icons.hotel_rounded,
+    icon: HugeIcons.strokeRoundedHotel01,
     intro:
         'Перед бронированием уточните, принимает ли объект иностранных гостей.',
     sections: [
@@ -166,7 +169,7 @@ const _guides = <_GuideArticle>[
   ),
   _GuideArticle(
     title: 'Как показать адрес водителю',
-    icon: Icons.pin_drop_rounded,
+    icon: HugeIcons.strokeRoundedPinLocation01,
     intro:
         'Китайский адрес и название места крупным шрифтом обычно полезнее перевода или транслитерации.',
     sections: [
@@ -183,7 +186,7 @@ const _guides = <_GuideArticle>[
   ),
   _GuideArticle(
     title: 'Экстренные номера',
-    icon: Icons.emergency_rounded,
+    icon: HugeIcons.strokeRoundedAmbulance,
     intro:
         'В экстренной ситуации попросите сотрудника отеля или местного жителя помочь объяснить местоположение.',
     sections: [
@@ -200,7 +203,7 @@ const _guides = <_GuideArticle>[
   ),
   _GuideArticle(
     title: 'Что делать без китайского языка',
-    icon: Icons.translate_rounded,
+    icon: HugeIcons.strokeRoundedTranslate,
     intro:
         'Подготовленные адреса, скриншоты и короткие китайские фразы решают большинство бытовых ситуаций.',
     sections: [
@@ -220,7 +223,7 @@ const _guides = <_GuideArticle>[
 
 class _GuideArticle {
   final String title;
-  final IconData icon;
+  final List<List<dynamic>> icon;
   final String intro;
   final List<_GuideSection> sections;
   const _GuideArticle({
@@ -240,7 +243,7 @@ class _GuideSection {
 class _GuideGroup {
   final String title;
   final String description;
-  final IconData icon;
+  final List<List<dynamic>> icon;
   final List<String> articleTitles;
 
   const _GuideGroup({
@@ -255,13 +258,13 @@ const _guideGroups = [
   _GuideGroup(
     title: 'Деньги и оплата',
     description: 'Alipay, WeChat Pay и безопасные платежи',
-    icon: Icons.account_balance_wallet_rounded,
+    icon: HugeIcons.strokeRoundedWallet01,
     articleTitles: ['Как настроить Alipay', 'Как пользоваться WeChat Pay'],
   ),
   _GuideGroup(
     title: 'Транспорт',
     description: 'Такси, метро и адрес для водителя',
-    icon: Icons.directions_transit_rounded,
+    icon: HugeIcons.strokeRoundedMetro,
     articleTitles: [
       'Как вызвать такси',
       'Как пользоваться метро',
@@ -271,7 +274,7 @@ const _guideGroups = [
   _GuideGroup(
     title: 'Связь и повседневная жизнь',
     description: 'SIM-карта, еда, отель и общение',
-    icon: Icons.travel_explore_rounded,
+    icon: HugeIcons.strokeRoundedMapsGlobal01,
     articleTitles: [
       'Как заказать еду',
       'Как купить SIM-карту',
@@ -282,7 +285,7 @@ const _guideGroups = [
   _GuideGroup(
     title: 'Безопасность',
     description: 'Что подготовить для экстренной ситуации',
-    icon: Icons.health_and_safety_rounded,
+    icon: HugeIcons.strokeRoundedMedicine01,
     articleTitles: ['Экстренные номера'],
   ),
 ];
@@ -290,32 +293,32 @@ const _guideGroups = [
 const double _glassControlRadius = 28;
 const double _glassCardRadius = 30;
 
-IconData _categoryIcon(String category) => switch (category) {
-  'Рестораны' => Icons.restaurant_rounded,
-  'Кафе' => Icons.local_cafe_rounded,
-  'Отели' => Icons.hotel_rounded,
-  'Достопримечательности' => Icons.attractions_rounded,
-  'Аптеки' => Icons.local_pharmacy_rounded,
-  'Клиники' => Icons.medical_services_rounded,
-  'Магазины' => Icons.shopping_bag_rounded,
-  'Транспорт' => Icons.directions_transit_rounded,
-  _ => Icons.place_rounded,
+List<List<dynamic>> _categoryIcon(String category) => switch (category) {
+  'Рестораны' => HugeIcons.strokeRoundedRestaurant01,
+  'Кафе' => HugeIcons.strokeRoundedCafe,
+  'Отели' => HugeIcons.strokeRoundedHotel01,
+  'Достопримечательности' => HugeIcons.strokeRoundedDiscoverCircle,
+  'Аптеки' => HugeIcons.strokeRoundedMedicine01,
+  'Клиники' => HugeIcons.strokeRoundedMedicine01,
+  'Магазины' => HugeIcons.strokeRoundedShoppingBag01,
+  'Транспорт' => HugeIcons.strokeRoundedMetro,
+  _ => HugeIcons.strokeRoundedPinLocation01,
 };
 
-IconData _tagIcon(String tag) {
+List<List<dynamic>> _tagIcon(String tag) {
   final normalized = tag.toLowerCase();
-  if (normalized.contains('иностран')) return Icons.public_rounded;
-  if (normalized.contains('метро')) return Icons.subway_rounded;
-  if (normalized.contains('по-русски')) return Icons.translate_rounded;
-  if (normalized.contains('по-английски')) return Icons.language_rounded;
-  if (normalized.contains('паспорт')) return Icons.badge_rounded;
-  if (normalized.contains('бронь')) return Icons.event_available_rounded;
-  if (normalized.contains('доставк')) return Icons.delivery_dining_rounded;
-  if (normalized.contains('меню')) return Icons.menu_book_rounded;
+  if (normalized.contains('иностран')) return HugeIcons.strokeRoundedGlobe;
+  if (normalized.contains('метро')) return HugeIcons.strokeRoundedMetro;
+  if (normalized.contains('по-русски')) return HugeIcons.strokeRoundedTranslate;
+  if (normalized.contains('по-английски')) return HugeIcons.strokeRoundedTranslate;
+  if (normalized.contains('паспорт')) return HugeIcons.strokeRoundedPassport;
+  if (normalized.contains('бронь')) return HugeIcons.strokeRoundedCalendar01;
+  if (normalized.contains('доставк')) return HugeIcons.strokeRoundedScooter01;
+  if (normalized.contains('меню')) return HugeIcons.strokeRoundedBookOpen01;
   if (normalized.contains('alipay') || normalized.contains('оплат')) {
-    return Icons.account_balance_wallet_rounded;
+    return HugeIcons.strokeRoundedWallet01;
   }
-  return Icons.check_circle_outline_rounded;
+  return HugeIcons.strokeRoundedCheckmarkCircle01;
 }
 
 class DiscoveryHomeScreen extends StatefulWidget {
@@ -382,8 +385,8 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
                             const SizedBox(width: 6),
                             CompositedTransformTarget(
                               link: _cityMenuLink,
-                              child: Icon(
-                                Icons.keyboard_arrow_down_rounded,
+                              child: HugeIcon(
+                                icon: HugeIcons.strokeRoundedArrowDown01,
                                 color: theme.textPrimary,
                               ),
                             ),
@@ -394,7 +397,7 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
                   ),
                 ),
                 _CircleIcon(
-                  icon: Icons.near_me_rounded,
+                  icon: HugeIcons.strokeRoundedNavigation01,
                   label: 'Моё местоположение',
                 ),
               ],
@@ -457,8 +460,8 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
                         _GlassSurface(
                           radius: AppDimens.radiusFull,
                           padding: const EdgeInsets.all(12),
-                          child: Icon(
-                            Icons.explore_rounded,
+                          child: HugeIcon(
+                            icon: HugeIcons.strokeRoundedDiscoverCircle,
                             color: theme.accent,
                             size: 27,
                           ),
@@ -480,8 +483,8 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
                             ],
                           ),
                         ),
-                        Icon(
-                          Icons.chevron_right_rounded,
+                        HugeIcon(
+                          icon: HugeIcons.strokeRoundedArrowRight01,
                           color: theme.textSecondary,
                         ),
                       ],
@@ -567,8 +570,8 @@ class BusinessCard extends StatelessWidget {
                   end: Alignment.bottomRight,
                 ),
               ),
-              child: const Icon(
-                Icons.place_rounded,
+              child: HugeIcon(
+                icon: HugeIcons.strokeRoundedPinLocation01,
                 color: Color(0xFFFFFFFF),
                 size: 34,
               ),
@@ -657,8 +660,8 @@ class BusinessDetailScreen extends StatelessWidget {
                             end: Alignment.bottomRight,
                           ),
                         ),
-                        child: const Icon(
-                          Icons.location_city_rounded,
+                        child: HugeIcon(
+                          icon: HugeIcons.strokeRoundedCity01,
                           size: 72,
                           color: Color(0xFFFFFFFF),
                         ),
@@ -685,7 +688,7 @@ class BusinessDetailScreen extends StatelessWidget {
                           Expanded(
                             child: _GlassButton(
                               label: 'Забронировать',
-                              icon: Icons.calendar_month_rounded,
+                              icon: HugeIcons.strokeRoundedCalendar01,
                               onTap: () => Navigator.push(
                                 context,
                                 platformRoute(
@@ -701,7 +704,7 @@ class BusinessDetailScreen extends StatelessWidget {
                           Expanded(
                             child: _GlassButton(
                               label: 'Написать',
-                              icon: Icons.forum_rounded,
+                              icon: HugeIcons.strokeRoundedMessageMultiple01,
                               onTap: () => Navigator.push(
                                 context,
                                 platformRoute(const ConversationsScreen()),
@@ -724,8 +727,8 @@ class BusinessDetailScreen extends StatelessWidget {
                                     style: theme.text.caption,
                                   ),
                                 ),
-                                Icon(
-                                  Icons.map_rounded,
+                                HugeIcon(
+                                  icon: HugeIcons.strokeRoundedMaps,
                                   color: theme.accent,
                                   size: 20,
                                 ),
@@ -752,7 +755,7 @@ class BusinessDetailScreen extends StatelessWidget {
                                 Expanded(
                                   child: _GlassButton(
                                     label: 'Копировать',
-                                    icon: Icons.copy_rounded,
+                                    icon: HugeIcons.strokeRoundedCopy01,
                                     onTap: () {
                                       Clipboard.setData(
                                         ClipboardData(
@@ -842,7 +845,7 @@ class BusinessDetailScreen extends StatelessWidget {
                       Expanded(
                         child: _GlassButton(
                           label: strings.route,
-                          icon: Icons.directions_rounded,
+                          icon: HugeIcons.strokeRoundedRoute01,
                           onTap: () => _openBusinessMap(context, business),
                         ),
                       ),
@@ -850,8 +853,8 @@ class BusinessDetailScreen extends StatelessWidget {
                       _GlassIconButton(
                         label: strings.save,
                         icon: saved.contains(business.id)
-                            ? Icons.bookmark_rounded
-                            : Icons.bookmark_border_rounded,
+                            ? HugeIcons.strokeRoundedBookmark02
+                            : HugeIcons.strokeRoundedBookmark01,
                         onTap: () => repository.toggleSaved(business.id),
                       ),
                     ],
@@ -917,7 +920,7 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
                   child: _GlassChip(
                     label: category ?? 'Все',
                     icon: category == null
-                        ? Icons.apps_rounded
+                        ? HugeIcons.strokeRoundedGridView
                         : _categoryIcon(category),
                     selected: _category == category,
                     onTap: () => setState(() => _category = category),
@@ -1027,7 +1030,7 @@ class _BusinessMapScreenState extends State<BusinessMapScreen> {
                   padding: const EdgeInsets.all(24),
                   child: _InfoPanel(
                     children: [
-                      Icon(Icons.key_rounded, color: theme.accent, size: 32),
+                      HugeIcon(icon: HugeIcons.strokeRoundedKey01, color: theme.accent, size: 32),
                       const SizedBox(height: 12),
                       Text('Добавьте ключ AMap', style: theme.text.title),
                       const SizedBox(height: 8),
@@ -1093,12 +1096,12 @@ class _BusinessMapScreenState extends State<BusinessMapScreen> {
 }
 
 enum _MapRouteMode {
-  transit('Транспорт', Icons.directions_transit_rounded, 'transit'),
-  walking('Пешком', Icons.directions_walk_rounded, 'walking'),
-  taxi('Такси', Icons.local_taxi_rounded, 'taxi');
+  transit('Транспорт', HugeIcons.strokeRoundedMetro, 'transit'),
+  walking('Пешком', HugeIcons.strokeRoundedWorkoutRun, 'walking'),
+  taxi('Такси', HugeIcons.strokeRoundedTaxi, 'taxi');
 
   final String label;
-  final IconData icon;
+  final List<List<dynamic>> icon;
   final String apiValue;
 
   const _MapRouteMode(this.label, this.icon, this.apiValue);
@@ -1125,7 +1128,7 @@ class _MapTopBar extends StatelessWidget {
               child: const SizedBox(
                 width: 44,
                 height: 44,
-                child: Icon(Icons.arrow_back_rounded, size: 25),
+                child: HugeIcon(icon: HugeIcons.strokeRoundedArrowLeft01, size: 25),
               ),
             ),
             const SizedBox(width: 4),
@@ -1204,8 +1207,8 @@ class _MapPlaceCard extends StatelessWidget {
                     color: Color(0xFF147F77),
                     shape: BoxShape.circle,
                   ),
-                  child: const Icon(
-                    Icons.place_rounded,
+                  child: HugeIcon(
+                    icon: HugeIcons.strokeRoundedPinLocation01,
                     color: Color(0xFFFFFFFF),
                     size: 20,
                   ),
@@ -1258,12 +1261,12 @@ class _MapPlaceCard extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Icon(
+                    HugeIcon(icon: 
                       manualOrigin
-                          ? Icons.location_on_rounded
+                          ? HugeIcons.strokeRoundedGps01
                           : locationFailed
-                          ? Icons.location_off_rounded
-                          : Icons.my_location_rounded,
+                          ? HugeIcons.strokeRoundedGpsOff01
+                          : HugeIcons.strokeRoundedGps01,
                       color: locationFailed
                           ? const Color(0xFF9A6515)
                           : const Color(0xFF147F77),
@@ -1329,7 +1332,7 @@ class _MapPlaceCard extends StatelessWidget {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
+                            HugeIcon(icon: 
                               mode.icon,
                               size: 18,
                               color: selected
@@ -1374,8 +1377,8 @@ class _MapPlaceCard extends StatelessWidget {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(
-                        Icons.directions_rounded,
+                      HugeIcon(
+                        icon: HugeIcons.strokeRoundedRoute01,
                         color: Color(0xFF101717),
                         size: 19,
                       ),
@@ -1419,8 +1422,8 @@ class _ManualOriginPrompt extends StatelessWidget {
                 color: Color(0xFF147F77),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
-                Icons.add_location_alt_rounded,
+              child: HugeIcon(
+                icon: HugeIcons.strokeRoundedLocationAdd01,
                 color: Color(0xFFFFFFFF),
                 size: 22,
               ),
@@ -1452,8 +1455,8 @@ class _ManualOriginPrompt extends StatelessWidget {
               child: SizedBox(
                 width: 44,
                 height: 44,
-                child: Icon(
-                  Icons.close_rounded,
+                child: HugeIcon(
+                  icon: HugeIcons.strokeRoundedCancel01,
                   color: theme.textSecondary,
                   size: 22,
                 ),
@@ -1587,7 +1590,7 @@ class TripsScreen extends StatelessWidget {
                     width: double.infinity,
                     child: _GlassButton(
                       label: 'Открыть бронирования',
-                      icon: Icons.calendar_month_rounded,
+                      icon: HugeIcons.strokeRoundedCalendar01,
                       onTap: () => Navigator.push(
                         context,
                         platformRoute(const MyBookingsScreen()),
@@ -1601,8 +1604,8 @@ class TripsScreen extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Icon(
-                        Icons.luggage_rounded,
+                      HugeIcon(
+                        icon: HugeIcons.strokeRoundedLuggage01,
                         color: theme.accent,
                         size: 28,
                       ),
@@ -1668,58 +1671,148 @@ class TripsScreen extends StatelessWidget {
   }
 }
 
-class DiscoveryProfileScreen extends StatelessWidget {
+class DiscoveryProfileScreen extends StatefulWidget {
   const DiscoveryProfileScreen({super.key});
+
+  @override
+  State<DiscoveryProfileScreen> createState() => _DiscoveryProfileScreenState();
+}
+
+class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen> {
+  String? _displayName;
+  String? _email;
+  bool _loadingProfile = false;
+
+  @override
+  void initState() {
+    super.initState();
+    CognitoAuthService.instance.authState.addListener(_onAuthChanged);
+    CognitoAuthService.instance.guestModeListenable.addListener(_onAuthChanged);
+    _loadProfile();
+  }
+
+  @override
+  void dispose() {
+    CognitoAuthService.instance.authState.removeListener(_onAuthChanged);
+    CognitoAuthService.instance.guestModeListenable.removeListener(
+      _onAuthChanged,
+    );
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    _loadProfile();
+  }
+
+  Future<void> _loadProfile() async {
+    final auth = CognitoAuthService.instance;
+    if (auth.isGuestSession ||
+        auth.authState.value != StartupAuthState.authenticated) {
+      if (!mounted) return;
+      setState(() {
+        _displayName = null;
+        _email = null;
+        _loadingProfile = false;
+      });
+      return;
+    }
+
+    if (_loadingProfile) return;
+    setState(() => _loadingProfile = true);
+    try {
+      final profile = await auth.verifyCurrentUser();
+      if (!mounted) return;
+      final email = profile['email']?.toString();
+      final name = profile['name']?.toString();
+      setState(() {
+        _email = (email != null && email.isNotEmpty) ? email : null;
+        _displayName = (name != null && name.isNotEmpty)
+            ? name
+            : (_email ?? 'Путешественник');
+        _loadingProfile = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _displayName = 'Путешественник';
+        _email = null;
+        _loadingProfile = false;
+      });
+    }
+  }
+
+  Future<void> _openAccountSettings() async {
+    final auth = CognitoAuthService.instance;
+    if (auth.isGuestSession) {
+      await showAuthRequiredPrompt(
+        context,
+        title: 'Войдите, чтобы управлять аккаунтом',
+        message:
+            'Создайте аккаунт или войдите, чтобы выходить из профиля, удалять аккаунт и синхронизировать данные.',
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    await Navigator.push(context, _glassPageRoute(const SettingsScreen()));
+  }
+
   @override
   Widget build(BuildContext context) {
     final preferences = DiscoveryPreferences.instance;
     preferences.load();
     final theme = context.appTheme;
+    final isGuest = CognitoAuthService.instance.isGuestSession;
     final items = <_ProfileDestination>[
+      _ProfileDestination(
+        'Аккаунт',
+        isGuest ? 'Войти или создать аккаунт' : 'Выход и управление',
+        HugeIcons.strokeRoundedUserSettings01,
+      ),
       _ProfileDestination(
         'Текущий город',
         preferences.city,
-        Icons.location_city_rounded,
+        HugeIcons.strokeRoundedCity01,
       ),
       _ProfileDestination(
         'Язык приложения',
         preferences.language,
-        Icons.translate_rounded,
+        HugeIcons.strokeRoundedTranslate,
       ),
       _ProfileDestination(
         'Мои отзывы',
         'Оценки и комментарии',
-        Icons.rate_review_rounded,
+        HugeIcons.strokeRoundedComment01,
       ),
       _ProfileDestination(
         'Недавно просмотренные',
         'Вернуться к местам',
-        Icons.history_rounded,
+        HugeIcons.strokeRoundedClock01,
       ),
       _ProfileDestination(
         'Уведомления',
         'Бронирования, купоны и сообщения',
-        Icons.notifications_none_rounded,
+        HugeIcons.strokeRoundedNotification01,
       ),
       _ProfileDestination(
         'Мой Ateno',
         'Брони, купоны и сообщения',
-        Icons.dashboard_customize_rounded,
+        HugeIcons.strokeRoundedDashboardSquare01,
       ),
       _ProfileDestination(
         'Конфиденциальность',
         'Данные и геопозиция',
-        Icons.shield_outlined,
+        HugeIcons.strokeRoundedShield01,
       ),
       _ProfileDestination(
         'Поддержка',
         'Ответы и обратная связь',
-        Icons.support_agent_rounded,
+        HugeIcons.strokeRoundedCustomerSupport,
       ),
       _ProfileDestination(
         'Предложить место',
         'Помогите дополнить каталог',
-        Icons.add_business_rounded,
+        HugeIcons.strokeRoundedStoreAdd01,
       ),
     ];
     return AnimatedBuilder(
@@ -1755,9 +1848,11 @@ class DiscoveryProfileScreen extends StatelessWidget {
                             ),
                           ],
                         ),
-                        child: const Icon(
-                          Icons.person_rounded,
-                          color: Color(0xFFFFFFFF),
+                        child: HugeIcon(icon: 
+                          isGuest
+                              ? HugeIcons.strokeRoundedUser
+                              : HugeIcons.strokeRoundedUser,
+                          color: const Color(0xFFFFFFFF),
                           size: 34,
                         ),
                       ),
@@ -1766,22 +1861,26 @@ class DiscoveryProfileScreen extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Путешественник', style: theme.text.title),
+                            Text(
+                              isGuest
+                                  ? 'Гость'
+                                  : (_displayName ?? 'Путешественник'),
+                              style: theme.text.title,
+                            ),
                             const SizedBox(height: 3),
                             Text(
-                              'Гостевой профиль · Китай',
+                              isGuest
+                                  ? 'Гостевой профиль · войдите, чтобы сохранить данные'
+                                  : (_email ?? 'Аккаунт Ateno China'),
                               style: theme.text.caption,
                             ),
                           ],
                         ),
                       ),
                       _GlassIconButton(
-                        label: 'Настроить профиль',
-                        icon: Icons.tune_rounded,
-                        onTap: () => _message(
-                          context,
-                          'Основные настройки находятся ниже',
-                        ),
+                        label: 'Настройки аккаунта',
+                        icon: HugeIcons.strokeRoundedSettings01,
+                        onTap: _openAccountSettings,
                       ),
                     ],
                   ),
@@ -1809,16 +1908,22 @@ class DiscoveryProfileScreen extends StatelessWidget {
                 icon: item.icon,
                 label: item.title,
                 subtitle: item.subtitle,
-                onTap: () => Navigator.push(
-                  context,
-                  item.title == 'Уведомления'
-                      ? platformRoute(const NotificationCenterScreen())
-                      : item.title == 'Мой Ateno'
-                      ? platformRoute(const PlatformHubScreen())
-                      : _glassPageRoute(
-                          _ProfileDetailScreen(destination: item),
-                        ),
-                ),
+                onTap: () {
+                  if (item.title == 'Аккаунт') {
+                    _openAccountSettings();
+                    return;
+                  }
+                  Navigator.push(
+                    context,
+                    item.title == 'Уведомления'
+                        ? platformRoute(const NotificationCenterScreen())
+                        : item.title == 'Мой Ateno'
+                        ? platformRoute(const PlatformHubScreen())
+                        : _glassPageRoute(
+                            _ProfileDetailScreen(destination: item),
+                          ),
+                  );
+                },
               ),
             ),
           ],
@@ -1831,7 +1936,7 @@ class DiscoveryProfileScreen extends StatelessWidget {
 class _ProfileDestination {
   final String title;
   final String subtitle;
-  final IconData icon;
+  final List<List<dynamic>> icon;
   const _ProfileDestination(this.title, this.subtitle, this.icon);
 }
 
@@ -1962,7 +2067,7 @@ class _ProfileDetailScreen extends StatelessWidget {
       case 'Уведомления':
         return const [
           _ProfileIntro(
-            icon: Icons.notifications_none_rounded,
+            icon: HugeIcons.strokeRoundedNotification01,
             title: 'Только важное',
             text: 'Выберите, какие обновления получать во время поездки.',
           ),
@@ -1972,21 +2077,21 @@ class _ProfileDetailScreen extends StatelessWidget {
       case 'Конфиденциальность':
         return [
           const _ProfileInfoCard(
-            icon: Icons.location_on_outlined,
+            icon: HugeIcons.strokeRoundedPinLocation01,
             title: 'Геопозиция',
             text:
                 'Используется только для построения маршрута и поиска мест рядом.',
           ),
           const SizedBox(height: 12),
           const _ProfileInfoCard(
-            icon: Icons.storage_rounded,
+            icon: HugeIcons.strokeRoundedHardDrive,
             title: 'Локальные данные',
             text:
                 'Сохранённые места и настройки гостя остаются на этом устройстве.',
           ),
           const SizedBox(height: 12),
           const _ProfileInfoCard(
-            icon: Icons.delete_outline_rounded,
+            icon: HugeIcons.strokeRoundedDelete02,
             title: 'Удаление данных',
             text:
                 'После подключения аккаунта здесь появится управление историей и удалением.',
@@ -1994,7 +2099,7 @@ class _ProfileDetailScreen extends StatelessWidget {
           const SizedBox(height: 18),
           _GlassButton(
             label: 'Очистить локальные данные',
-            icon: Icons.delete_outline_rounded,
+            icon: HugeIcons.strokeRoundedDelete02,
             onTap: () async {
               await DiscoveryPreferences.instance.clear();
               DiscoveryRepositories.current.clearSaved();
@@ -2007,7 +2112,7 @@ class _ProfileDetailScreen extends StatelessWidget {
       case 'Поддержка':
         return [
           const _ProfileIntro(
-            icon: Icons.support_agent_rounded,
+            icon: HugeIcons.strokeRoundedCustomerSupport,
             title: 'Чем помочь?',
             text: 'Популярные вопросы о картах, оплате и поездках.',
           ),
@@ -2019,7 +2124,7 @@ class _ProfileDetailScreen extends StatelessWidget {
             'Проблема с построением маршрута',
           ].map(
             (question) => _GlassListRow(
-              icon: Icons.help_outline_rounded,
+              icon: HugeIcons.strokeRoundedHelpCircle,
               label: question,
               onTap: () => _message(context, 'Открыта справка: $question'),
             ),
@@ -2028,14 +2133,14 @@ class _ProfileDetailScreen extends StatelessWidget {
       default:
         return [
           const _ProfileIntro(
-            icon: Icons.add_business_rounded,
+            icon: HugeIcons.strokeRoundedStoreAdd01,
             title: 'Добавить место в каталог',
             text:
                 'Подготовьте китайское название, адрес и ссылку на официальный источник.',
           ),
           const SizedBox(height: 18),
           const _ProfileInfoCard(
-            icon: Icons.checklist_rounded,
+            icon: HugeIcons.strokeRoundedTask01,
             title: 'Что понадобится',
             text:
                 'Название на китайском · точный адрес · категория · способы оплаты · условия для иностранцев.',
@@ -2043,7 +2148,7 @@ class _ProfileDetailScreen extends StatelessWidget {
           const SizedBox(height: 12),
           _GlassButton(
             label: 'Начать предложение',
-            icon: Icons.arrow_forward_rounded,
+            icon: HugeIcons.strokeRoundedArrowRight01,
             onTap: () => _message(
               context,
               'Форма предложения подготовлена к подключению',
@@ -2055,7 +2160,7 @@ class _ProfileDetailScreen extends StatelessWidget {
 }
 
 class _ProfileIntro extends StatelessWidget {
-  final IconData icon;
+  final List<List<dynamic>> icon;
   final String title;
   final String text;
   const _ProfileIntro({
@@ -2071,7 +2176,7 @@ class _ProfileIntro extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, color: context.appTheme.accent, size: 30),
+        HugeIcon(icon: icon, color: context.appTheme.accent, size: 30),
         const SizedBox(width: 14),
         Expanded(
           child: Column(
@@ -2089,7 +2194,7 @@ class _ProfileIntro extends StatelessWidget {
 }
 
 class _ProfileInfoCard extends StatelessWidget {
-  final IconData icon;
+  final List<List<dynamic>> icon;
   final String title;
   final String text;
   const _ProfileInfoCard({
@@ -2105,7 +2210,7 @@ class _ProfileInfoCard extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, color: context.appTheme.accent, size: 24),
+        HugeIcon(icon: icon, color: context.appTheme.accent, size: 24),
         const SizedBox(width: 12),
         Expanded(
           child: Column(
@@ -2144,8 +2249,8 @@ class _ProfileChoiceRow extends StatelessWidget {
         child: Row(
           children: [
             Expanded(child: Text(label, style: context.appTheme.text.label)),
-            Icon(
-              selected ? Icons.check_circle_rounded : Icons.circle_outlined,
+            HugeIcon(icon: 
+              selected ? HugeIcons.strokeRoundedCheckmarkCircle02 : HugeIcons.strokeRoundedCircle,
               color: selected
                   ? context.appTheme.accent
                   : context.appTheme.textMuted,
@@ -2261,8 +2366,8 @@ class UsefulChinaScreen extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.auto_stories_rounded,
+                        HugeIcon(
+                          icon: HugeIcons.strokeRoundedBook02,
                           color: theme.accent,
                           size: 34,
                         ),
@@ -2302,7 +2407,7 @@ class UsefulChinaScreen extends StatelessWidget {
                         children: [
                           Row(
                             children: [
-                              Icon(group.icon, color: theme.accent, size: 22),
+                              HugeIcon(icon: group.icon, color: theme.accent, size: 22),
                               const SizedBox(width: 9),
                               Expanded(
                                 child: Text(
@@ -2371,7 +2476,7 @@ class _GuideArticleScreen extends StatelessWidget {
                         _GlassSurface(
                           radius: AppDimens.radiusFull,
                           padding: const EdgeInsets.all(14),
-                          child: Icon(
+                          child: HugeIcon(icon: 
                             article.icon,
                             size: 30,
                             color: theme.accent,
@@ -2442,8 +2547,8 @@ class _GuideArticleScreen extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(
-                          Icons.info_outline_rounded,
+                        HugeIcon(
+                          icon: HugeIcons.strokeRoundedInformationCircle,
                           color: theme.textSecondary,
                           size: 20,
                         ),
@@ -2485,7 +2590,7 @@ class _Tag extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(_tagIcon(text), size: 13, color: context.appTheme.textSecondary),
+        HugeIcon(icon: _tagIcon(text), size: 13, color: context.appTheme.textSecondary),
         const SizedBox(width: 5),
         Text(text, style: context.appTheme.text.caption.copyWith(fontSize: 10)),
       ],
@@ -2517,8 +2622,8 @@ class _Requirement extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 5),
     child: Row(
       children: [
-        Icon(
-          value ? Icons.check_circle_rounded : Icons.cancel_rounded,
+        HugeIcon(icon: 
+          value ? HugeIcons.strokeRoundedCheckmarkCircle02 : HugeIcons.strokeRoundedCancel01,
           size: 19,
           color: value ? context.appTheme.success : context.appTheme.textMuted,
         ),
@@ -2582,14 +2687,14 @@ class _PaymentIcon extends StatelessWidget {
       );
     }
     if (normalized.contains('налич') || normalized.contains('cash')) {
-      return Icon(
-        Icons.payments_outlined,
+      return HugeIcon(
+        icon: HugeIcons.strokeRoundedPayment01,
         size: 21,
         color: context.appTheme.success,
       );
     }
-    return Icon(
-      Icons.credit_card_rounded,
+    return HugeIcon(
+      icon: HugeIcons.strokeRoundedCreditCard,
       size: 21,
       color: context.appTheme.textSecondary,
     );
@@ -2611,7 +2716,7 @@ class _EmptyCard extends StatelessWidget {
 }
 
 class _CircleIcon extends StatelessWidget {
-  final IconData icon;
+  final List<List<dynamic>> icon;
   final String label;
   const _CircleIcon({required this.icon, required this.label});
   @override
@@ -2623,7 +2728,7 @@ class _CircleIcon extends StatelessWidget {
       height: 44,
       child: _GlassSurface(
         radius: AppDimens.radiusFull,
-        child: Center(child: Icon(icon, size: 20)),
+        child: Center(child: HugeIcon(icon: icon, size: 20)),
       ),
     ),
   );
@@ -2727,7 +2832,7 @@ class _GlassSearchFieldState extends State<_GlassSearchField> {
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
       child: Row(
         children: [
-          Icon(Icons.search_rounded, color: theme.textSecondary, size: 23),
+          HugeIcon(icon: HugeIcons.strokeRoundedSearch01, color: theme.textSecondary, size: 23),
           const SizedBox(width: 10),
           Expanded(
             child: Stack(
@@ -2815,7 +2920,7 @@ class _GlassSurface extends StatelessWidget {
 
 class _GlassButton extends StatelessWidget {
   final String label;
-  final IconData? icon;
+  final List<List<dynamic>>? icon;
   final VoidCallback onTap;
   const _GlassButton({required this.label, required this.onTap, this.icon});
 
@@ -2823,6 +2928,7 @@ class _GlassButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.appTheme;
     final foreground = theme.textPrimary;
+    final resolvedIcon = icon;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -2833,8 +2939,8 @@ class _GlassButton extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (icon != null) ...[
-              Icon(icon, size: 18, color: foreground),
+            if (resolvedIcon != null) ...[
+              HugeIcon(icon: resolvedIcon, size: 18, color: foreground),
               const SizedBox(width: 7),
             ],
             Flexible(
@@ -2854,7 +2960,7 @@ class _GlassButton extends StatelessWidget {
 
 class _GlassIconButton extends StatelessWidget {
   final String label;
-  final IconData icon;
+  final List<List<dynamic>> icon;
   final VoidCallback onTap;
   const _GlassIconButton({
     required this.label,
@@ -2871,7 +2977,7 @@ class _GlassIconButton extends StatelessWidget {
       child: _GlassSurface(
         radius: AppDimens.radiusFull,
         padding: const EdgeInsets.all(14),
-        child: Icon(icon, color: context.appTheme.textPrimary, size: 22),
+        child: HugeIcon(icon: icon, color: context.appTheme.textPrimary, size: 22),
       ),
     ),
   );
@@ -2879,7 +2985,7 @@ class _GlassIconButton extends StatelessWidget {
 
 class _GlassChip extends StatelessWidget {
   final String label;
-  final IconData icon;
+  final List<List<dynamic>> icon;
   final VoidCallback onTap;
   final bool selected;
   const _GlassChip({
@@ -2900,7 +3006,7 @@ class _GlassChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
+            HugeIcon(icon: 
               icon,
               size: 18,
               color: selected ? theme.accent : theme.textSecondary,
@@ -2922,7 +3028,7 @@ class _GlassChip extends StatelessWidget {
 class _GlassListRow extends StatelessWidget {
   final String label;
   final String? subtitle;
-  final IconData? icon;
+  final List<List<dynamic>>? icon;
   final VoidCallback onTap;
   const _GlassListRow({
     required this.label,
@@ -2934,6 +3040,7 @@ class _GlassListRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
+    final resolvedIcon = icon;
     return GestureDetector(
       onTap: onTap,
       child: Padding(
@@ -2942,8 +3049,8 @@ class _GlassListRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
             children: [
-              if (icon != null) ...[
-                Icon(icon, color: theme.accent, size: 21),
+              if (resolvedIcon != null) ...[
+                HugeIcon(icon: resolvedIcon, color: theme.accent, size: 21),
                 const SizedBox(width: 12),
               ],
               Expanded(
@@ -2958,8 +3065,8 @@ class _GlassListRow extends StatelessWidget {
                   ],
                 ),
               ),
-              Icon(
-                Icons.chevron_right_rounded,
+              HugeIcon(
+                icon: HugeIcons.strokeRoundedArrowRight01,
                 color: theme.textSecondary,
                 size: 20,
               ),
@@ -2983,7 +3090,7 @@ class _GlassHeader extends StatelessWidget {
       children: [
         _GlassIconButton(
           label: 'Назад',
-          icon: Icons.arrow_back_rounded,
+          icon: HugeIcons.strokeRoundedArrowLeft01,
           onTap: onBack,
         ),
         const SizedBox(width: 12),
@@ -3068,8 +3175,8 @@ class _CityGlassPopup extends StatelessWidget {
                                   ),
                                 ),
                                 if (city == currentCity)
-                                  Icon(
-                                    Icons.check_rounded,
+                                  HugeIcon(
+                                    icon: HugeIcons.strokeRoundedTick02,
                                     color: context.appTheme.accent,
                                     size: 19,
                                   ),
@@ -3131,7 +3238,7 @@ class _DriverAddressScreen extends StatelessWidget {
                     const SizedBox(height: 28),
                     _GlassButton(
                       label: '复制地址 · Скопировать',
-                      icon: Icons.copy_rounded,
+                      icon: HugeIcons.strokeRoundedCopy01,
                       onTap: () => Clipboard.setData(
                         ClipboardData(text: business.chineseAddress),
                       ),

@@ -1,3 +1,12 @@
 {
-    "cmake.sourceDirectory": "/Users/sviatoslavgladyshev/Developer/Ateno/mvp/build/ios/SourcePackages/checkouts/nanopb"
+    "cmake.sourceDirectory": "/Users/sviatoslavgladyshev/Developer/Ateno/mvp/build/ios/SourcePackages/checkouts/nanopb",
+    "typescript.tsdk": "backend/node_modules/typescript/lib",
+    "typescript.enablePromptUseWorkspaceTsdk": true,
+    "files.watcherExclude": {
+        "**/cdk.out/**": true
+    },
+    "files.exclude": {},
+    "search.exclude": {
+        "**/cdk.out": true
+    }
 }

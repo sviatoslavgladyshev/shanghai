@@ -12,7 +12,6 @@ import {
   resendSignUpCode,
   signIn as amplifySignIn,
   signOut as amplifySignOut,
-  signInWithRedirect,
   signUp as amplifySignUp,
 } from "aws-amplify/auth";
 import { useRouter } from "next/navigation";
@@ -22,12 +21,27 @@ import {
   beginAuthInitialization, completeAuthInitialization,
   invalidateAuthenticatedRequests,
 } from "./authenticated-fetch";
+import {
+  exchangeSocialToken,
+  requestAppleIdToken,
+  requestGoogleIdToken,
+} from "./native-social";
 import type { RuntimeConfig } from "./runtime-config";
-import {resolvePostAuthDestination} from "./post-auth";
+import { resolvePostAuthDestination } from "./post-auth";
+import {
+  clearStoredAuthTokens,
+  decodeJwtPayload,
+  readStoredAuthTokens,
+  refreshStoredAuthTokens,
+  saveStoredAuthTokens,
+} from "./token-store";
+
+type AmplifyUser = Awaited<ReturnType<typeof getCurrentUser>>;
+type AmplifySession = Awaited<ReturnType<typeof fetchAuthSession>>;
 
 type AuthContextValue = {
-  user: Awaited<ReturnType<typeof getCurrentUser>> | null;
-  session: Awaited<ReturnType<typeof fetchAuthSession>> | null;
+  user: AmplifyUser | null;
+  session: AmplifySession | null;
   accessToken: string;
   isAuthenticated: boolean;
   isLoading: boolean;
@@ -50,12 +64,33 @@ const authEmailKey = "ateno.auth.email";
 const returnToKey = "ateno.auth.returnTo";
 const challengeKey = "ateno.auth.challenge";
 
+function userFromIdToken(idToken: string): AmplifyUser {
+  const payload = decodeJwtPayload(idToken);
+  const username = String(payload["cognito:username"] ?? payload.email ?? payload.sub ?? "user");
+  const userId = String(payload.sub ?? username);
+  return {
+    username,
+    userId,
+    signInDetails: undefined,
+  } as AmplifyUser;
+}
+
+function sessionFromStoredTokens(accessToken: string, idToken: string): AmplifySession {
+  return {
+    tokens: {
+      accessToken: { toString: () => accessToken },
+      idToken: { toString: () => idToken },
+    },
+  } as AmplifySession;
+}
+
 export function CognitoAuthProvider({ config, children }: {
   config: RuntimeConfig; children: React.ReactNode;
 }) {
   const router = useRouter();
   const [user, setUser] = useState<AuthContextValue["user"]>(null);
   const [session, setSession] = useState<AuthContextValue["session"]>(null);
+  const [accessToken, setAccessToken] = useState("");
   const [isLoading, setLoading] = useState(true);
   const [confirmationStage, setConfirmationStage] =
     useState<AuthContextValue["confirmationStage"]>("idle");
@@ -85,19 +120,32 @@ export function CognitoAuthProvider({ config, children }: {
 
   const refreshSession = useCallback(async () => {
     try {
+      let stored = readStoredAuthTokens();
+      if (stored && stored.expiresAt <= Date.now() + 60_000 && stored.refreshToken) {
+        stored = await refreshStoredAuthTokens(config.cognitoIssuer);
+      }
+      if (stored?.accessToken && stored.idToken) {
+        setUser(userFromIdToken(stored.idToken));
+        setSession(sessionFromStoredTokens(stored.accessToken, stored.idToken));
+        setAccessToken(stored.accessToken);
+        return;
+      }
+
       const [nextUser, nextSession] = await Promise.all([
         getCurrentUser(), fetchAuthSession(),
       ]);
       setUser(nextUser);
       setSession(nextSession);
+      setAccessToken(nextSession.tokens?.accessToken?.toString() ?? "");
     } catch {
       setUser(null);
       setSession(null);
+      setAccessToken("");
     } finally {
       setLoading(false);
       completeAuthInitialization();
     }
-  }, []);
+  }, [config.cognitoIssuer]);
   useEffect(() => { void refreshSession(); }, [refreshSession]);
 
   const finish = useCallback(async () => {
@@ -109,7 +157,10 @@ export function CognitoAuthProvider({ config, children }: {
   }, [refreshSession, router]);
 
   const handleSignInStep = useCallback(async (step: string, email: string) => {
-    if (step === "DONE") return finish();
+    if (step === "DONE") {
+      clearStoredAuthTokens();
+      return finish();
+    }
     sessionStorage.setItem(authEmailKey, email);
     if (step === "CONFIRM_SIGN_UP") return router.push("/verify-email");
     if (step === "RESET_PASSWORD") return router.push("/forgot-password");
@@ -123,14 +174,15 @@ export function CognitoAuthProvider({ config, children }: {
 
   const value = useMemo<AuthContextValue>(() => ({
     user, session,
-    accessToken: session?.tokens?.accessToken?.toString() ?? "",
-    isAuthenticated: Boolean(user && session?.tokens?.accessToken),
+    accessToken,
+    isAuthenticated: Boolean(user && accessToken),
     isLoading,
     confirmationStage,
     socialProviders: config.socialProviders,
     async signIn(email, password, returnTo) {
       const normalized = normalizeEmail(email);
       if (returnTo) sessionStorage.setItem(returnToKey, safeReturnTo(returnTo));
+      clearStoredAuthTokens();
       const result = await amplifySignIn({ username: normalized, password });
       await handleSignInStep(result.nextStep.signInStep, normalized);
     },
@@ -175,6 +227,7 @@ export function CognitoAuthProvider({ config, children }: {
         throw new Error("Cognito не создал сессию с access token.");
       }
       setConfirmationStage("loading-workspace");
+      clearStoredAuthTokens();
       await finish();
     },
     async resendConfirmationCode() {
@@ -203,8 +256,9 @@ export function CognitoAuthProvider({ config, children }: {
     },
     async signOut() {
       invalidateAuthenticatedRequests();
-      await amplifySignOut();
-      setUser(null); setSession(null);
+      clearStoredAuthTokens();
+      try { await amplifySignOut(); } catch { /* ignore */ }
+      setUser(null); setSession(null); setAccessToken("");
       sessionStorage.removeItem(challengeKey);
       router.replace("/sign-in");
     },
@@ -213,10 +267,55 @@ export function CognitoAuthProvider({ config, children }: {
         throw new Error(`${provider} не настроен для этого окружения.`);
       }
       if (returnTo) sessionStorage.setItem(returnToKey, safeReturnTo(returnTo));
-      await signInWithRedirect({ provider });
+
+      if (provider === "Google") {
+        if (!config.googleClientId) {
+          throw new Error("Google client id is not configured.");
+        }
+        const google = await requestGoogleIdToken(config.googleClientId);
+        const tokens = await exchangeSocialToken({
+          apiBaseUrl: config.apiBaseUrl,
+          provider: "google",
+          idToken: google.idToken,
+          clientId: config.cognitoWebClientId,
+          nonce: google.nonce,
+        });
+        saveStoredAuthTokens({
+          accessToken: tokens.accessToken,
+          idToken: tokens.idToken,
+          refreshToken: tokens.refreshToken,
+          clientId: config.cognitoWebClientId,
+          expiresAt: Date.now() + tokens.expiresIn * 1000,
+        });
+      } else {
+        if (!config.appleClientId) {
+          throw new Error("Apple client id is not configured.");
+        }
+        const apple = await requestAppleIdToken(config.appleClientId);
+        const tokens = await exchangeSocialToken({
+          apiBaseUrl: config.apiBaseUrl,
+          provider: "apple",
+          idToken: apple.idToken,
+          clientId: config.cognitoWebClientId,
+          fullName: apple.fullName,
+          nonce: apple.nonce,
+        });
+        saveStoredAuthTokens({
+          accessToken: tokens.accessToken,
+          idToken: tokens.idToken,
+          refreshToken: tokens.refreshToken,
+          clientId: config.cognitoWebClientId,
+          expiresAt: Date.now() + tokens.expiresIn * 1000,
+        });
+      }
+
+      await finish();
     },
     refreshSession,
-  }), [config.socialProviders, confirmationStage, finish, handleSignInStep, isLoading, refreshSession, router, session, user]);
+  }), [
+    accessToken, config, confirmationStage, finish, handleSignInStep,
+    isLoading, refreshSession, router, session, user,
+  ]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

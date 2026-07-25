@@ -15,5 +15,9 @@
   ,"cognitoDomainPrefix": "ateno-729545760730-dev"
   ,"mobileCallbackUrls": ["ateno://auth/callback"]
   ,"webCallbackUrls": ["http://localhost:3000/auth/callback"]
-  ,"platformAdminInvitationTtlHours": 72
+  ,  "platformAdminInvitationTtlHours": 72,
+  "googleOauthClientIds": "560941459989-g4s8qvragosvat9o1ji2e9c7d4gisqb2.apps.googleusercontent.com,560941459989-6u7jd6hfnhvd6colm1akggkn7j28eu6l.apps.googleusercontent.com",
+  "googleWebClientId": "560941459989-6u7jd6hfnhvd6colm1akggkn7j28eu6l.apps.googleusercontent.com",
+  "appleOauthClientIds": "com.ateno.shanghai,com.ateno.shanghai.web",
+  "appleServicesClientId": "com.ateno.shanghai.web"
 }

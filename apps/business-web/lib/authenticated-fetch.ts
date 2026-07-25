@@ -1,4 +1,10 @@
 import { fetchAuthSession } from "aws-amplify/auth";
+import {
+  clearStoredAuthTokens,
+  readStoredAuthTokens,
+  refreshStoredAuthTokens,
+} from "./token-store";
+import { runtimeConfig } from "./runtime-config";
 
 let authReady: Promise<void> = Promise.resolve();
 let resolveAuthReady: (() => void) | undefined;
@@ -18,6 +24,20 @@ export function invalidateAuthenticatedRequests() {
 }
 
 async function accessToken(forceRefresh = false) {
+  const stored = readStoredAuthTokens();
+  if (stored) {
+    if (!forceRefresh && stored.expiresAt > Date.now() + 60_000) {
+      return stored.accessToken;
+    }
+    try {
+      const issuer = runtimeConfig().cognitoIssuer;
+      const refreshed = await refreshStoredAuthTokens(issuer);
+      if (refreshed?.accessToken) return refreshed.accessToken;
+    } catch {
+      clearStoredAuthTokens();
+    }
+  }
+
   const session = await fetchAuthSession(forceRefresh ? { forceRefresh: true } : undefined);
   const token = session.tokens?.accessToken?.toString();
   if (!token) throw new Error("AUTH_REQUIRED: Cognito access token is unavailable.");

@@ -79,4 +79,20 @@ class AppIcons {
       color: color ?? AppColors.primary,
     );
   }
+
+  static Widget map({Color? color, double size = 24.0}) {
+    return HugeIcon(
+      icon: HugeIcons.strokeRoundedMaps,
+      size: size,
+      color: color ?? AppColors.primary,
+    );
+  }
+
+  static Widget search({Color? color, double size = 24.0}) {
+    return HugeIcon(
+      icon: HugeIcons.strokeRoundedSearch01,
+      size: size,
+      color: color ?? AppColors.primary,
+    );
+  }
 }

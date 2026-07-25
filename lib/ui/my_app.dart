@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:forui/forui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import '../core/auth/auth_gate.dart';
 import '../core/theme/theme.dart';
 import '../l10n/app_strings.dart';
 import '../services/theme_mode_service.dart';
@@ -31,7 +32,8 @@ class MyApp extends StatelessWidget {
         DefaultWidgetsLocalizations.delegate,
       ],
       onGenerateRoute: (_) => PageRouteBuilder<void>(
-        pageBuilder: (_, _, _) => home ?? const MainHost(),
+        pageBuilder: (_, _, _) =>
+            home ?? const AuthGate(authenticatedHome: MainHost()),
       ),
       builder: (context, child) {
         final platformBrightness = MediaQuery.platformBrightnessOf(context);

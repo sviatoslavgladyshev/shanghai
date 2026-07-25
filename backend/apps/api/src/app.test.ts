@@ -7,7 +7,8 @@ vi.mock("./config.js", () => ({
     S3_REGION: "ap-east-1", S3_BUCKET: "test", S3_FORCE_PATH_STYLE: false,
     AMAP_BASE_URL: "https://restapi.amap.com"
   },
-  corsOrigins: new Set(["http://localhost:3000"])
+  corsOrigins: new Set(["http://localhost:3000"]),
+  cognitoClientIds: ["test-client"]
 }));
 vi.mock("./database/pool.js", () => ({
   pool: { query: vi.fn(async () => ({ rows: [{ "?column?": 1 }] })), end: vi.fn() },

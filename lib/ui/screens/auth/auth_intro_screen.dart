@@ -1,22 +1,35 @@
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+    show TargetPlatform, defaultTargetPlatform, debugPrint, kDebugMode, kIsWeb;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
-import '../../../core/utils/status_bar.dart';
-import '../../widgets/misc/auth_animated_background.dart';
-import '../../widgets/misc/logo_ateno_full.dart';
+import 'package:hugeicons/hugeicons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassButton;
-import '../../widgets/misc/slide_route.dart';
-import '../../../services/auth_service.dart';
+
+import '../../../core/auth/cognito_auth_service.dart';
 import '../../../core/theme/theme.dart';
+import '../../../core/utils/status_bar.dart';
+import '../../../services/push_notification_service.dart';
+import '../../widgets/misc/auth_animated_background.dart';
+import '../../widgets/misc/logo_ateno_full.dart';
+import '../../widgets/misc/slide_route.dart';
 import '../shared/privacy_policy_screen.dart';
 import '../shared/terms_of_service_screen.dart';
 
-enum _SignInProvider { google, apple }
+enum _AuthSurface {
+  social,
+  emailSignIn,
+  emailSignUp,
+  emailConfirm,
+  emailForgot,
+  emailReset,
+}
+
+enum _LoadingAction { google, apple, email, guest, resend }
 
 class AuthIntroScreen extends StatefulWidget {
   const AuthIntroScreen({super.key});
@@ -27,20 +40,28 @@ class AuthIntroScreen extends StatefulWidget {
 
 class _AuthIntroScreenState extends State<AuthIntroScreen>
     with SingleTickerProviderStateMixin {
-  _SignInProvider? _loadingProvider;
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+  final _codeController = TextEditingController();
+  final _emailFocus = FocusNode();
+  final _passwordFocus = FocusNode();
+  final _codeFocus = FocusNode();
+
+  _AuthSurface _surface = _AuthSurface.social;
+  _LoadingAction? _loadingAction;
   String? _error;
   late final TapGestureRecognizer _termsTap;
   late final TapGestureRecognizer _privacyTap;
   late final AnimationController _introController;
 
   bool get _showAppleSignIn =>
+      CognitoAuthService.isAppleSignInAvailable &&
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.iOS ||
           defaultTargetPlatform == TargetPlatform.macOS);
 
-  bool get _isLoading => _loadingProvider != null;
-  bool get _isGoogleLoading => _loadingProvider == _SignInProvider.google;
-  bool get _isAppleLoading => _loadingProvider == _SignInProvider.apple;
+  bool get _showGoogleSignIn => CognitoAuthService.isGoogleSignInAvailable;
+  bool get _isLoading => _loadingAction != null;
 
   @override
   void initState() {
@@ -60,74 +81,314 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
     _introController.dispose();
     _termsTap.dispose();
     _privacyTap.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    _codeController.dispose();
+    _emailFocus.dispose();
+    _passwordFocus.dispose();
+    _codeFocus.dispose();
     super.dispose();
   }
 
   Future<void> _handleGoogleSignIn() async {
     if (_isLoading) return;
-
     setState(() {
-      _loadingProvider = _SignInProvider.google;
+      _loadingAction = _LoadingAction.google;
       _error = null;
     });
 
     try {
-      final result = await AuthService.signInWithGoogle();
-
-      if (result == null && mounted) {
-        setState(() => _loadingProvider = null);
+      final completed = await CognitoAuthService.instance.signInWithGoogle();
+      if (!completed && mounted) {
+        setState(() => _loadingAction = null);
+        return;
       }
-      // On success AuthGate handles navigation
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = 'Sign in failed. Please try again.';
-          _loadingProvider = null;
-        });
-      }
+      await PushNotificationService.instance.registerCurrentToken();
+      // Keep the loading state while AuthGate crossfades into home.
+    } catch (error) {
+      if (!mounted) return;
+      final code = error is CognitoAuthException ? error.code : null;
+      final detail = error is CognitoAuthException
+          ? error.message
+          : error.toString();
+      debugPrint('AuthIntro: Google sign-in failed: $detail');
+      setState(() {
+        _error = _googleSignInErrorMessage(code: code, detail: detail);
+        _loadingAction = null;
+      });
+      return;
     }
   }
 
   Future<void> _handleAppleSignIn() async {
     if (_isLoading) return;
-
     setState(() {
-      _loadingProvider = _SignInProvider.apple;
+      _loadingAction = _LoadingAction.apple;
       _error = null;
     });
 
     try {
-      final result = await AuthService.signInWithApple();
-
-      if (result == null && mounted) {
-        setState(() => _loadingProvider = null);
+      final completed = await CognitoAuthService.instance.signInWithApple();
+      if (!completed && mounted) {
+        setState(() => _loadingAction = null);
+        return;
       }
-      // On success AuthGate handles navigation
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = 'Apple sign in failed. Please try again.';
-          _loadingProvider = null;
-        });
-      }
+      await PushNotificationService.instance.registerCurrentToken();
+      // Keep the loading state while AuthGate crossfades into home.
+    } catch (error) {
+      if (!mounted) return;
+      final code = error is CognitoAuthException ? error.code : null;
+      final detail = error is CognitoAuthException
+          ? error.message
+          : error.toString();
+      debugPrint('AuthIntro: Apple sign-in failed: $detail');
+      setState(() {
+        _error = _appleSignInErrorMessage(code: code, detail: detail);
+        _loadingAction = null;
+      });
+      return;
     }
   }
 
   Future<void> _handleContinueAsGuest() async {
     if (_isLoading) return;
-
     setState(() {
+      _loadingAction = _LoadingAction.guest;
       _error = null;
     });
 
     try {
-      await AuthService.continueAsGuest();
-    } catch (e) {
+      await CognitoAuthService.instance.continueAsGuest();
+      // Keep loading while AuthGate crossfades into home.
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _error = 'Could not start guest mode. Please try again.';
+        _error = 'Не удалось продолжить без входа. Попробуйте еще раз.';
+        _loadingAction = null;
+      });
+      return;
+    }
+  }
+
+  Future<void> _handleEmailPrimary() async {
+    if (_isLoading) return;
+    setState(() {
+      _loadingAction = _LoadingAction.email;
+      _error = null;
+    });
+
+    try {
+      switch (_surface) {
+        case _AuthSurface.emailSignIn:
+          await CognitoAuthService.instance.signInWithEmailPassword(
+            _emailController.text,
+            _passwordController.text,
+          );
+          await PushNotificationService.instance.registerCurrentToken();
+        case _AuthSurface.emailSignUp:
+          final confirmed = await CognitoAuthService.instance
+              .signUpWithEmailPassword(
+                email: _emailController.text,
+                password: _passwordController.text,
+              );
+          if (!mounted) return;
+          if (confirmed) {
+            await CognitoAuthService.instance.signInWithEmailPassword(
+              _emailController.text,
+              _passwordController.text,
+            );
+            await PushNotificationService.instance.registerCurrentToken();
+          } else {
+            setState(() {
+              _surface = _AuthSurface.emailConfirm;
+              _loadingAction = null;
+            });
+            return;
+          }
+        case _AuthSurface.emailConfirm:
+          await CognitoAuthService.instance.confirmSignUpCode(
+            email: _emailController.text,
+            confirmationCode: _codeController.text,
+          );
+          await CognitoAuthService.instance.signInWithEmailPassword(
+            _emailController.text,
+            _passwordController.text,
+          );
+          await PushNotificationService.instance.registerCurrentToken();
+        case _AuthSurface.emailForgot:
+          await CognitoAuthService.instance.forgotPassword(
+            email: _emailController.text,
+          );
+          if (!mounted) return;
+          setState(() {
+            _surface = _AuthSurface.emailReset;
+            _codeController.clear();
+            _passwordController.clear();
+            _loadingAction = null;
+          });
+          return;
+        case _AuthSurface.emailReset:
+          await CognitoAuthService.instance.confirmForgotPassword(
+            email: _emailController.text,
+            confirmationCode: _codeController.text,
+            newPassword: _passwordController.text,
+          );
+          await CognitoAuthService.instance.signInWithEmailPassword(
+            _emailController.text,
+            _passwordController.text,
+          );
+          await PushNotificationService.instance.registerCurrentToken();
+        case _AuthSurface.social:
+          break;
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = switch (_surface) {
+          _AuthSurface.emailSignIn =>
+            'Не удалось войти. Проверьте email и пароль.',
+          _AuthSurface.emailSignUp =>
+            'Не удалось создать аккаунт. Попробуйте еще раз.',
+          _AuthSurface.emailConfirm =>
+            'Код не подошел. Проверьте его и попробуйте снова.',
+          _AuthSurface.emailForgot =>
+            'Не удалось отправить код. Проверьте email.',
+          _AuthSurface.emailReset =>
+            'Не удалось сменить пароль. Проверьте код и новый пароль.',
+          _AuthSurface.social => 'Что-то пошло не так. Попробуйте еще раз.',
+        };
+        _loadingAction = null;
+      });
+      return;
+    }
+
+    // Keep loading while AuthGate crossfades into home after a successful auth.
+  }
+
+  Future<void> _handleResendCode() async {
+    if (_isLoading) return;
+    setState(() {
+      _loadingAction = _LoadingAction.resend;
+      _error = null;
+    });
+
+    try {
+      if (_surface == _AuthSurface.emailForgot ||
+          _surface == _AuthSurface.emailReset) {
+        await CognitoAuthService.instance.forgotPassword(
+          email: _emailController.text,
+        );
+      } else {
+        await CognitoAuthService.instance.resendSignUpCode(
+          email: _emailController.text,
+        );
+      }
+      if (!mounted) return;
+      setState(() => _loadingAction = null);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Не удалось отправить код повторно. Попробуйте еще раз.';
+        _loadingAction = null;
       });
     }
+  }
+
+  void _showEmailSignIn() {
+    setState(() {
+      _error = null;
+      _surface = _AuthSurface.emailSignIn;
+    });
+  }
+
+  void _showForgotPassword() {
+    setState(() {
+      _error = null;
+      _surface = _AuthSurface.emailForgot;
+      _codeController.clear();
+    });
+  }
+
+  void _toggleEmailMode() {
+    setState(() {
+      _error = null;
+      _surface = switch (_surface) {
+        _AuthSurface.emailSignIn => _AuthSurface.emailSignUp,
+        _AuthSurface.emailSignUp => _AuthSurface.emailSignIn,
+        _AuthSurface.emailConfirm => _AuthSurface.emailSignIn,
+        _AuthSurface.emailForgot => _AuthSurface.emailSignIn,
+        _AuthSurface.emailReset => _AuthSurface.emailSignIn,
+        _AuthSurface.social => _AuthSurface.emailSignIn,
+      };
+    });
+  }
+
+  void _backFromEmail() {
+    setState(() {
+      _error = null;
+      _surface = switch (_surface) {
+        _AuthSurface.emailForgot ||
+        _AuthSurface.emailReset ||
+        _AuthSurface.emailConfirm =>
+          _AuthSurface.emailSignIn,
+        _ => _AuthSurface.social,
+      };
+    });
+  }
+
+  String get _footerTitle => switch (_surface) {
+    _AuthSurface.social => 'Войти или создать аккаунт',
+    _AuthSurface.emailSignIn => 'Вход по email',
+    _AuthSurface.emailSignUp => 'Создание аккаунта',
+    _AuthSurface.emailConfirm => 'Подтвердите email',
+    _AuthSurface.emailForgot => 'Сброс пароля',
+    _AuthSurface.emailReset => 'Новый пароль',
+  };
+
+  String get _emailPrimaryLabel => switch (_surface) {
+    _AuthSurface.emailSignIn => 'Войти',
+    _AuthSurface.emailSignUp => 'Создать аккаунт',
+    _AuthSurface.emailConfirm => 'Подтвердить',
+    _AuthSurface.emailForgot => 'Отправить код',
+    _AuthSurface.emailReset => 'Сохранить пароль',
+    _AuthSurface.social => 'Войти',
+  };
+
+  String get _emailSecondaryLabel => switch (_surface) {
+    _AuthSurface.emailSignIn => 'Создать аккаунт',
+    _AuthSurface.emailSignUp => 'есть аккаунт?',
+    _AuthSurface.emailConfirm => 'есть аккаунт?',
+    _AuthSurface.emailForgot => 'есть аккаунт?',
+    _AuthSurface.emailReset => 'есть аккаунт?',
+    _AuthSurface.social => '',
+  };
+
+  String _googleSignInErrorMessage({String? code, required String detail}) {
+    if (code == 'EMAIL_IN_USE') {
+      return 'Этот email уже занят другим способом входа. '
+          'Войдите по email и паролю или выберите другой Google-аккаунт.';
+    }
+    if (kDebugMode) return 'Google: $detail';
+    return 'Не удалось войти через Google. Попробуйте другой аккаунт или войдите по email.';
+  }
+
+  String _appleSignInErrorMessage({String? code, required String detail}) {
+    if (code == 'EMAIL_IN_USE') {
+      return 'Этот email уже занят другим способом входа. '
+          'Войдите через Google или по email и паролю.';
+    }
+    if (code == 'EMAIL_REQUIRED') {
+      return 'Apple не передал email. Сбросьте доступ для Ateno China '
+          'в Настройки → Apple ID → Вход с Apple и попробуйте снова.';
+    }
+    if (code == 'APPLE_NATIVE_FAILED' || code == 'unknown') {
+      return kDebugMode
+          ? 'Apple: $detail'
+          : 'Не удалось войти через Apple на этом устройстве. '
+              'На симуляторе войдите в Apple ID в Настройках или проверьте на iPhone.';
+    }
+    if (kDebugMode) return 'Apple: $detail';
+    return 'Не удалось войти через Apple. Попробуйте еще раз.';
   }
 
   @override
@@ -136,6 +397,17 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
     final text = context.appText;
     const footerOverflow = 56.0;
     const footerVisibleBottomPadding = 8.0;
+    final media = MediaQuery.of(context);
+    final keyboardInset = media.viewInsets.bottom;
+    final keyboardOpen = keyboardInset > 0;
+    final bottomSafe = media.padding.bottom;
+    final availableHeight = media.size.height;
+    final footerMaxHeight = keyboardOpen
+        ? (availableHeight - media.padding.top - 72 - keyboardInset).clamp(
+            240.0,
+            availableHeight,
+          )
+        : availableHeight * 0.72;
 
     return StatusBar(
       brightness: Brightness.dark,
@@ -144,9 +416,8 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
         child: Stack(
           children: [
             const AtenoAuthAnimatedBackground(repeat: false),
-
             Positioned(
-              top: MediaQuery.of(context).padding.top,
+              top: media.padding.top,
               left: 0,
               right: 0,
               child: _buildIntroReveal(
@@ -166,38 +437,34 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
                 ),
               ),
             ),
-
-            Align(
-              alignment: const Alignment(-1, -0.35),
-              child: _buildIntroReveal(
-                delay: 0.14,
-                begin: const Offset(0, 0.04),
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 24),
-                  child: SizedBox(
-                    width: MediaQuery.sizeOf(context).width - 48,
-                    child: _TypewriterText(
-                      phrases: const [
-                        'AI Redesign.',
-                        'Smart Spaces.',
-                        'Instant Style.',
-                        'New Room. Now.',
-                      ],
+            if (!keyboardOpen)
+              Align(
+                alignment: const Alignment(-1, -0.35),
+                child: _buildIntroReveal(
+                  delay: 0.14,
+                  begin: const Offset(0, 0.04),
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 24),
+                    child: SizedBox(
+                      width: media.size.width - 48,
+                      child: const _TypewriterText(
+                        phrases: [
+                          'Места рядом.',
+                          'Твои поездки.',
+                          'Гайды Китая.',
+                          'Шанхай сейчас.',
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-
-            Positioned(
-              bottom: -footerOverflow,
+            AnimatedPositioned(
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              bottom: keyboardOpen ? keyboardInset : -footerOverflow,
               left: 0,
               right: 0,
-              // Slide-only reveal (no FadeTransition): Opacity stacked on a
-              // BackdropFilter-based glass surface forces an extra save-layer
-              // + blend on top of the blur every frame, which is what made
-              // this panel's entrance noticeably laggy. A pure transform
-              // slide is far cheaper and still reads as an "appear" motion.
               child: _buildSlideReveal(
                 delay: 0.28,
                 begin: const Offset(0, 0.45),
@@ -212,14 +479,18 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
                   ),
                   child: LiquidGlass(
                     shape: LiquidRoundedSuperellipse(borderRadius: 40),
-                    child: Container(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 240),
+                      curve: Curves.easeOutCubic,
+                      constraints: BoxConstraints(maxHeight: footerMaxHeight),
                       padding: EdgeInsets.fromLTRB(
                         24,
                         24,
                         24,
                         footerVisibleBottomPadding +
-                            MediaQuery.of(context).padding.bottom +
-                            footerOverflow,
+                            (keyboardOpen
+                                ? 12.0
+                                : bottomSafe + footerOverflow),
                       ),
                       decoration: BoxDecoration(
                         color: const Color(0x1AFFFFFF),
@@ -236,144 +507,71 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
                           ),
                         ],
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'Sign in or create an account',
-                            style: text.body.copyWith(
-                              fontSize: 15,
-                              color: AppColors.white,
-                              fontWeight: FontWeight.w600,
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _footerTitle,
+                              style: text.body.copyWith(
+                                fontSize: 15,
+                                color: AppColors.white,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _buildLiquidGlassAuthButton(
-                                  label: 'Google',
-                                  icon: SvgPicture.asset(
-                                    'assets/Google_logo.svg',
-                                    width: 20,
-                                    height: 20,
-                                  ),
-                                  onTap: _isLoading
-                                      ? null
-                                      : _handleGoogleSignIn,
-                                  isLoading: _isGoogleLoading,
-                                  width: null,
-                                ),
-                              ),
-                              if (_showAppleSignIn) ...[
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: _buildLiquidGlassAuthButton(
-                                    label: 'Apple',
-                                    icon: const Text(
-                                      '',
-                                      style: TextStyle(
-                                        fontSize: 19,
-                                        fontWeight: FontWeight.w600,
-                                        color: Color(0xFF1A1A1A),
-                                      ),
-                                    ),
-                                    onTap: _isLoading
-                                        ? null
-                                        : _handleAppleSignIn,
-                                    isLoading: _isAppleLoading,
-                                    width: null,
-                                  ),
-                                ),
-                              ],
+                            const SizedBox(height: 16),
+                            if (_surface == _AuthSurface.social)
+                              _buildSocialActions()
+                            else
+                              _buildEmailActions(),
+                            if (_error != null) ...[
+                              const SizedBox(height: 14),
+                              _AuthErrorBanner(message: _error!),
                             ],
-                          ),
-
-                          const SizedBox(height: 8),
-                          GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: _isLoading ? null : _handleContinueAsGuest,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 10,
-                              ),
-                              child: Text(
-                                'Continue as guest',
-                                style: text.body.copyWith(
-                                  fontSize: 14,
-                                  color: _isLoading
-                                      ? AppColors.white.withValues(alpha: 0.42)
-                                      : AppColors.white.withValues(alpha: 0.68),
+                            const SizedBox(height: 14),
+                            RichText(
+                              textAlign: TextAlign.center,
+                              text: TextSpan(
+                                style: text.caption.copyWith(
+                                  fontSize: 12,
+                                  color: AppColors.white.withValues(
+                                    alpha: 0.72,
+                                  ),
+                                  height: 1.5,
                                   fontWeight: FontWeight.w500,
                                 ),
+                                children: [
+                                  const TextSpan(
+                                    text: 'Продолжая, вы соглашаетесь с ',
+                                  ),
+                                  TextSpan(
+                                    text: 'условиями',
+                                    recognizer: _termsTap,
+                                    style: const TextStyle(
+                                      color: AppColors.white,
+                                      decoration: TextDecoration.underline,
+                                      decorationColor: AppColors.white,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const TextSpan(text: ' и '),
+                                  TextSpan(
+                                    text: 'политикой конфиденциальности',
+                                    recognizer: _privacyTap,
+                                    style: const TextStyle(
+                                      color: AppColors.white,
+                                      decoration: TextDecoration.underline,
+                                      decorationColor: AppColors.white,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const TextSpan(text: '.'),
+                                ],
                               ),
-                            ),
-                          ),
-
-                          if (_error != null) ...[
-                            const SizedBox(height: 12),
-                            Text(
-                              _error!,
-                              style: text.caption.copyWith(
-                                color: theme.destructive,
-                                fontSize: 13,
-                              ),
-                              textAlign: TextAlign.center,
                             ),
                           ],
-
-                          // const SizedBox(height: 14),
-                          // Text(
-                          //   'You can create an account later when you want to save designs and sync across devices.',
-                          //   textAlign: TextAlign.center,
-                          //   style: text.caption.copyWith(
-                          //     fontSize: 12,
-                          //     color: theme.textMuted,
-                          //     height: 1.45,
-                          //   ),
-                          // ),
-                          const SizedBox(height: 14),
-                          RichText(
-                            textAlign: TextAlign.center,
-                            text: TextSpan(
-                              style: text.caption.copyWith(
-                                fontSize: 12,
-                                color: AppColors.white.withValues(alpha: 0.72),
-                                height: 1.5,
-                                fontWeight: FontWeight.w500,
-                              ),
-                              children: [
-                                const TextSpan(
-                                  text: 'By continuing you agree to our ',
-                                ),
-                                TextSpan(
-                                  text: 'Terms of Service',
-                                  recognizer: _termsTap,
-                                  style: const TextStyle(
-                                    color: AppColors.white,
-                                    decoration: TextDecoration.underline,
-                                    decorationColor: AppColors.white,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const TextSpan(text: ' and '),
-                                TextSpan(
-                                  text: 'Privacy Policy',
-                                  recognizer: _privacyTap,
-                                  style: const TextStyle(
-                                    color: AppColors.white,
-                                    decoration: TextDecoration.underline,
-                                    decorationColor: AppColors.white,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                const TextSpan(text: '.'),
-                              ],
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -386,21 +584,284 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
     );
   }
 
-  Widget _buildLiquidGlassAuthButton({
-    String? label,
-    required Widget icon,
-    required VoidCallback? onTap,
-    required bool isLoading,
-    double? width = double.infinity,
-    double height = 52,
-  }) {
-    return _LiquidGlassAuthButton(
-      label: label,
-      icon: icon,
-      onTap: onTap,
-      isLoading: isLoading,
-      width: width,
-      height: height,
+  Widget _buildSocialActions() {
+    final text = context.appText;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            if (_showGoogleSignIn)
+              Expanded(
+                child: _LiquidGlassAuthButton(
+                  label: 'Google',
+                  icon: SvgPicture.asset(
+                    'assets/Google_logo.svg',
+                    width: 20,
+                    height: 20,
+                  ),
+                  onTap: _isLoading ? null : _handleGoogleSignIn,
+                  isLoading: _loadingAction == _LoadingAction.google,
+                  width: null,
+                ),
+              ),
+            if (_showGoogleSignIn && _showAppleSignIn) const SizedBox(width: 10),
+            if (_showAppleSignIn)
+              Expanded(
+                child: _LiquidGlassAuthButton(
+                  label: 'Apple',
+                  icon: const Text(
+                    '',
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF1A1A1A),
+                    ),
+                  ),
+                  onTap: _isLoading ? null : _handleAppleSignIn,
+                  isLoading: _loadingAction == _LoadingAction.apple,
+                  width: null,
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        _LiquidGlassAuthButton(
+          label: 'Email',
+          icon: const HugeIcon(
+            icon: HugeIcons.strokeRoundedMail01,
+            size: 20,
+            color: Color(0xFF1A1A1A),
+          ),
+          onTap: _isLoading ? null : _showEmailSignIn,
+          isLoading: false,
+        ),
+        const SizedBox(height: 8),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _isLoading ? null : _handleContinueAsGuest,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Text(
+              _loadingAction == _LoadingAction.guest
+                  ? 'Открываем…'
+                  : 'Смотреть как гость',
+              style: text.body.copyWith(
+                fontSize: 14,
+                color: _isLoading
+                    ? AppColors.white.withValues(alpha: 0.42)
+                    : AppColors.white.withValues(alpha: 0.68),
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEmailActions() {
+    final text = context.appText;
+    final showEmail =
+        _surface != _AuthSurface.emailConfirm &&
+        _surface != _AuthSurface.emailReset;
+    final showPassword =
+        _surface == _AuthSurface.emailSignIn ||
+        _surface == _AuthSurface.emailSignUp ||
+        _surface == _AuthSurface.emailReset;
+    final showCode =
+        _surface == _AuthSurface.emailConfirm ||
+        _surface == _AuthSurface.emailReset;
+    final showForgotLink = _surface == _AuthSurface.emailSignIn;
+    final leftIsResend =
+        _surface == _AuthSurface.emailConfirm ||
+        _surface == _AuthSurface.emailReset;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showEmail) ...[
+          _AuthTextField(
+            controller: _emailController,
+            focusNode: _emailFocus,
+            placeholder: 'Email',
+            keyboardType: TextInputType.emailAddress,
+            textInputAction: showPassword || showCode
+                ? TextInputAction.next
+                : TextInputAction.done,
+            onSubmitted: (_) {
+              if (showPassword) {
+                _passwordFocus.requestFocus();
+              } else if (showCode) {
+                _codeFocus.requestFocus();
+              } else {
+                _handleEmailPrimary();
+              }
+            },
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (showCode) ...[
+          if (_surface == _AuthSurface.emailConfirm ||
+              _surface == _AuthSurface.emailReset)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Text(
+                'Мы отправили код на ${_emailController.text.trim()}',
+                textAlign: TextAlign.center,
+                style: text.caption.copyWith(
+                  color: AppColors.white.withValues(alpha: 0.78),
+                  fontSize: 13,
+                ),
+              ),
+            ),
+          _AuthTextField(
+            controller: _codeController,
+            focusNode: _codeFocus,
+            placeholder: 'Код подтверждения',
+            keyboardType: TextInputType.number,
+            textInputAction: showPassword
+                ? TextInputAction.next
+                : TextInputAction.done,
+            onSubmitted: (_) {
+              if (showPassword) {
+                _passwordFocus.requestFocus();
+              } else {
+                _handleEmailPrimary();
+              }
+            },
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (showPassword) ...[
+          _AuthTextField(
+            controller: _passwordController,
+            focusNode: _passwordFocus,
+            placeholder: _surface == _AuthSurface.emailReset
+                ? 'Новый пароль'
+                : 'Пароль',
+            obscureText: true,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _handleEmailPrimary(),
+          ),
+          if (showForgotLink) ...[
+            const SizedBox(height: 4),
+            Align(
+              alignment: Alignment.centerRight,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _isLoading ? null : _showForgotPassword,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 8,
+                  ),
+                  child: Text(
+                    'Забыли пароль?',
+                    style: text.body.copyWith(
+                      fontSize: 13,
+                      color: _isLoading
+                          ? AppColors.white.withValues(alpha: 0.42)
+                          : AppColors.white.withValues(alpha: 0.78),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ] else
+            const SizedBox(height: 4),
+        ],
+        const SizedBox(height: 10),
+        _LiquidGlassAuthButton(
+          label: _emailPrimaryLabel,
+          icon: HugeIcon(
+            icon: switch (_surface) {
+              _AuthSurface.emailSignUp => HugeIcons.strokeRoundedUserAdd01,
+              _AuthSurface.emailConfirm => HugeIcons.strokeRoundedTick02,
+              _AuthSurface.emailForgot => HugeIcons.strokeRoundedMail01,
+              _AuthSurface.emailReset => HugeIcons.strokeRoundedLockPassword,
+              _ => HugeIcons.strokeRoundedLogin01,
+            },
+            size: 18,
+            color: const Color(0xFF1A1A1A),
+          ),
+          onTap: _isLoading ? null : _handleEmailPrimary,
+          isLoading: _loadingAction == _LoadingAction.email,
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _isLoading
+                    ? null
+                    : (leftIsResend ? _handleResendCode : _backFromEmail),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      if (!leftIsResend)
+                        HugeIcon(
+                          icon: HugeIcons.strokeRoundedArrowLeft01,
+                          size: 16,
+                          color: _isLoading
+                              ? AppColors.white.withValues(alpha: 0.42)
+                              : AppColors.white.withValues(alpha: 0.68),
+                        ),
+                      if (!leftIsResend) const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          leftIsResend
+                              ? (_loadingAction == _LoadingAction.resend
+                                    ? 'Отправляем…'
+                                    : 'Отправить код повторно')
+                              : 'Назад',
+                          textAlign: TextAlign.left,
+                          style: text.body.copyWith(
+                            fontSize: 14,
+                            color: _isLoading
+                                ? AppColors.white.withValues(alpha: 0.42)
+                                : AppColors.white.withValues(alpha: 0.68),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _isLoading ? null : _toggleEmailMode,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    _emailSecondaryLabel,
+                    textAlign: TextAlign.right,
+                    style: text.body.copyWith(
+                      fontSize: 14,
+                      color: _isLoading
+                          ? AppColors.white.withValues(alpha: 0.42)
+                          : AppColors.white.withValues(alpha: 0.88),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -439,10 +900,142 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
 
   void _openLegalDocument(String type) {
     Navigator.of(context).push(
-      SlideRoute(
-        page: type == 'terms'
+      FadeRoute(
+        builder: (_) => type == 'terms'
             ? const TermsOfServiceScreen()
             : const PrivacyPolicyScreen(),
+      ),
+    );
+  }
+}
+
+class _AuthErrorBanner extends StatelessWidget {
+  const _AuthErrorBanner({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = context.appText;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: const Color(0x33F87171),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0x66FECACA)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 1),
+              child: HugeIcon(
+                icon: HugeIcons.strokeRoundedAlert02,
+                size: 18,
+                color: Color(0xFFFFE4E6),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                message,
+                style: text.caption.copyWith(
+                  color: const Color(0xFFFFF1F2),
+                  fontSize: 13,
+                  height: 1.35,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AuthTextField extends StatefulWidget {
+  const _AuthTextField({
+    required this.controller,
+    required this.focusNode,
+    required this.placeholder,
+    this.obscureText = false,
+    this.keyboardType = TextInputType.text,
+    this.textInputAction = TextInputAction.next,
+    this.onSubmitted,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final String placeholder;
+  final bool obscureText;
+  final TextInputType keyboardType;
+  final TextInputAction textInputAction;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  State<_AuthTextField> createState() => _AuthTextFieldState();
+}
+
+class _AuthTextFieldState extends State<_AuthTextField> {
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEmpty = widget.controller.text.isEmpty;
+    return Container(
+      height: 48,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        color: const Color(0x22FFFFFF),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0x66FFFFFF)),
+      ),
+      alignment: Alignment.centerLeft,
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: [
+          if (isEmpty)
+            Text(
+              widget.placeholder,
+              style: TextStyle(
+                color: AppColors.white.withValues(alpha: 0.55),
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          EditableText(
+            controller: widget.controller,
+            focusNode: widget.focusNode,
+            style: const TextStyle(
+              color: Color(0xFFFFFFFF),
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+            ),
+            cursorColor: AppColors.white,
+            backgroundCursorColor: const Color(0x66FFFFFF),
+            keyboardType: widget.keyboardType,
+            textInputAction: widget.textInputAction,
+            obscureText: widget.obscureText,
+            onSubmitted: widget.onSubmitted,
+            maxLines: 1,
+          ),
+        ],
       ),
     );
   }
@@ -455,17 +1048,13 @@ class _LiquidGlassAuthButton extends StatelessWidget {
     required this.onTap,
     required this.isLoading,
     this.width = double.infinity,
-    this.height = 52,
   });
 
-  /// When null, only [icon] is shown (no text label) — used for the
-  /// side-by-side icon-only Google/Apple row.
   final String? label;
   final Widget icon;
   final VoidCallback? onTap;
   final bool isLoading;
   final double? width;
-  final double height;
 
   bool get _isEnabled => onTap != null && !isLoading;
 
@@ -473,7 +1062,7 @@ class _LiquidGlassAuthButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return GlassButton.custom(
       width: width,
-      height: height,
+      height: 52,
       label: label ?? 'Sign in',
       enabled: _isEnabled,
       useOwnLayer: true,
@@ -509,12 +1098,15 @@ class _LiquidGlassAuthButton extends StatelessWidget {
                   children: [
                     icon,
                     const SizedBox(width: 10),
-                    Text(
-                      label!,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF1A1A1A),
+                    Flexible(
+                      child: Text(
+                        label!,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF1A1A1A),
+                        ),
                       ),
                     ),
                   ],
@@ -525,8 +1117,6 @@ class _LiquidGlassAuthButton extends StatelessWidget {
   }
 }
 
-/// Decorative italic tagline that cycles through [phrases], typing each one
-/// out, pausing, then erasing it before moving to the next.
 class _TypewriterText extends StatefulWidget {
   const _TypewriterText({required this.phrases});
 
@@ -546,13 +1136,8 @@ class _TypewriterTextState extends State<_TypewriterText> {
   static const _holdDuration = Duration(milliseconds: 1800);
   static const _gapDuration = Duration(milliseconds: 400);
 
-  // Resolved once, not on every keystroke-paced rebuild: GoogleFonts does a
-  // dictionary lookup each call, and this style never changes.
   late final TextStyle _resolvedStyle = GoogleFonts.urbanist(textStyle: _style);
 
-  // The tallest-phrase layout only depends on [constraints.maxWidth], which
-  // is effectively constant between rebuilds — measuring it with a
-  // TextPainter on every character tick is wasted layout work.
   double? _cachedMaxWidth;
   double _cachedMaxHeight = 0;
 
@@ -601,10 +1186,6 @@ class _TypewriterTextState extends State<_TypewriterText> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        // Reserve the tallest layout among all known phrases up front, so
-        // the block doesn't shift vertically as lines appear/disappear
-        // while typing or erasing. Cached per maxWidth since this rebuilds
-        // on every character tick but the constraints rarely change.
         if (_cachedMaxWidth != constraints.maxWidth) {
           var maxHeight = 0.0;
           for (final phrase in widget.phrases) {
@@ -617,7 +1198,6 @@ class _TypewriterTextState extends State<_TypewriterText> {
           _cachedMaxWidth = constraints.maxWidth;
           _cachedMaxHeight = maxHeight;
         }
-        // Small buffer so the shadow below the last line isn't clipped.
         return SizedBox(
           height: _cachedMaxHeight + 16,
           width: constraints.maxWidth,
@@ -635,9 +1215,6 @@ class _TypewriterTextState extends State<_TypewriterText> {
   }
 }
 
-/// A genuine liquid-glass loading indicator — a small frosted glass disc
-/// with a rotating arc — used in place of a flat spinner while sign-in is
-/// in progress.
 class _GlassLoader extends StatefulWidget {
   const _GlassLoader({this.size = 22, required this.color});
 

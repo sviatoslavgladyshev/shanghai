@@ -17,6 +17,24 @@ const safeAccountMessage =
 export function authErrorMessage(error: unknown): string {
   const name = error && typeof error === "object" && "name" in error
     ? String(error.name) : "";
+  const code = error && typeof error === "object" && "code" in error
+    ? String((error as { code?: unknown }).code ?? "")
+    : "";
+  const rawMessage = error instanceof Error ? error.message.trim() : "";
+
+  if (code === "EMAIL_IN_USE" || rawMessage.includes("already exists")) {
+    return "Аккаунт с этим email уже существует. Войдите по email и паролю или другим способом.";
+  }
+  if (code === "EMAIL_REQUIRED") {
+    return "Apple не передал email. Сбросьте доступ приложения в настройках Apple ID и попробуйте снова.";
+  }
+  if (code === "INVALID_ID_TOKEN") {
+    return "Не удалось проверить вход. Попробуйте ещё раз.";
+  }
+  if (code === "INVALID_CLIENT_ID") {
+    return "Конфигурация входа устарела. Обновите страницу и попробуйте снова.";
+  }
+
   const messages: Record<string, string> = {
     UsernameExistsException: "Аккаунт уже зарегистрирован. Попробуйте войти или восстановить пароль.",
     UserNotFoundException: safeAccountMessage,
@@ -29,7 +47,9 @@ export function authErrorMessage(error: unknown): string {
     PasswordResetRequiredException: "Необходимо установить новый пароль.",
     InvalidPasswordException: "Пароль не соответствует требованиям безопасности.",
   };
-  return messages[name] ?? "Не удалось выполнить операцию. Попробуйте ещё раз.";
+  if (messages[name]) return messages[name];
+  if (rawMessage && !rawMessage.startsWith("Social sign-in failed")) return rawMessage;
+  return "Не удалось выполнить операцию. Попробуйте ещё раз.";
 }
 
 export function safeReturnTo(value: string | null | undefined) {
