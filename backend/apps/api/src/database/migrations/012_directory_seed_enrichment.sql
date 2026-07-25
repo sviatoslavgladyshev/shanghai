@@ -1,4 +1,18 @@
 -- Enrich seeded commerce businesses so Flutter directory / booking / coupons share one ID space.
+-- Ensure demo businesses exist even when seed.ts was never run in this environment.
+INSERT INTO businesses(id,legal_name,public_name,verification_state,category,city,address,description,timezone)
+VALUES
+  ('10000000-0000-4000-8000-000000000001','Yuyuan Cloud Hospitality Co.','Чайный дом Юйюань','APPROVED','Кафе','Шанхай','上海市黄浦区方浜中路265号','Спокойный чайный дом рядом с садом Юйюань.','Asia/Shanghai'),
+  ('10000000-0000-4000-8000-000000000002','Shanghai Aurora Wellness Co.','Aurora Wellness','APPROVED','Клиники','Шанхай','上海市静安区示例路88号','Спа и wellness в Цзинъане.','Asia/Shanghai')
+ON CONFLICT(id) DO UPDATE SET
+  public_name=excluded.public_name,
+  category=coalesce(nullif(businesses.category,''), excluded.category),
+  city=coalesce(nullif(businesses.city,''), excluded.city),
+  address=coalesce(nullif(businesses.address,''), excluded.address),
+  description=coalesce(nullif(businesses.description,''), excluded.description),
+  timezone=coalesce(businesses.timezone, excluded.timezone),
+  verification_state=excluded.verification_state;
+
 UPDATE businesses SET
   category = coalesce(nullif(category,''), 'Кафе'),
   city = coalesce(nullif(city,''), 'Шанхай'),
