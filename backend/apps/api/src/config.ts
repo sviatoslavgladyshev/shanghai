@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { loadLocalEnvFiles } from "./lib/load-local-env.js";
+import { resolvePem } from "./lib/pem.js";
+
+loadLocalEnvFiles();
 
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -40,6 +44,26 @@ const schema = z.object({
   OPENAI_API_KEY: z.string().min(1).optional(),
   OPENAI_BASE_URL: z.string().url().default("https://api.openai.com/v1"),
   OPENAI_VISION_MODEL: z.string().min(1).default("gpt-4o-mini"),
+  /** AES-256 master secret for message bodies at rest. Falls back to SOCIAL_AUTH_PEPPER in dev. */
+  MESSAGE_ENCRYPTION_KEY: z.string().min(16).optional(),
+  /** Optional Apple Wallet Pass Type signing material. */
+  APPLE_PASS_TYPE_IDENTIFIER: z.string().min(3).optional(),
+  /** Alias accepted for local/docs compatibility. */
+  APPLE_PASS_TYPE_ID: z.string().min(3).optional(),
+  APPLE_TEAM_IDENTIFIER: z.string().min(5).optional(),
+  APPLE_TEAM_ID: z.string().min(5).optional(),
+  APPLE_PASS_ORGANIZATION: z.string().min(2).optional(),
+  APPLE_PASS_CERT_PEM: z.string().min(32).optional(),
+  APPLE_PASS_KEY_PEM: z.string().min(32).optional(),
+  APPLE_WWDR_CERT_PEM: z.string().min(32).optional(),
+  APPLE_PASS_CERT_PATH: z.string().min(1).optional(),
+  APPLE_PASS_KEY_PATH: z.string().min(1).optional(),
+  APPLE_WWDR_CERT_PATH: z.string().min(1).optional(),
+  /** Optional Google Wallet issuer + service account — left disabled until credentials exist. */
+  GOOGLE_WALLET_ISSUER_ID: z.string().min(3).optional(),
+  GOOGLE_WALLET_SA_EMAIL: z.string().email().optional(),
+  GOOGLE_WALLET_SA_PRIVATE_KEY: z.string().min(32).optional(),
+  GOOGLE_WALLET_SA_PRIVATE_KEY_PATH: z.string().min(1).optional(),
 }).superRefine((value, context) => {
   if (value.EMAIL_DELIVERY_MODE === "ses" && !value.SES_REGION) {
     context.addIssue({
@@ -88,8 +112,29 @@ const schema = z.object({
   }
 });
 
-export type AppConfig = z.infer<typeof schema>;
-export const config = schema.parse(process.env);
+const parsed = schema.parse(process.env);
+
+export type AppConfig = z.infer<typeof schema> & {
+  applePassTypeIdentifier?: string;
+  appleTeamIdentifier?: string;
+  applePassCertPem?: string | null;
+  applePassKeyPem?: string | null;
+  appleWwdrCertPem?: string | null;
+};
+
+function withResolvedAppleWallet(value: z.infer<typeof schema>): AppConfig {
+  return {
+    ...value,
+    applePassTypeIdentifier:
+      value.APPLE_PASS_TYPE_IDENTIFIER ?? value.APPLE_PASS_TYPE_ID,
+    appleTeamIdentifier: value.APPLE_TEAM_IDENTIFIER ?? value.APPLE_TEAM_ID,
+    applePassCertPem: resolvePem(value.APPLE_PASS_CERT_PEM, value.APPLE_PASS_CERT_PATH),
+    applePassKeyPem: resolvePem(value.APPLE_PASS_KEY_PEM, value.APPLE_PASS_KEY_PATH),
+    appleWwdrCertPem: resolvePem(value.APPLE_WWDR_CERT_PEM, value.APPLE_WWDR_CERT_PATH),
+  };
+}
+
+export const config = withResolvedAppleWallet(parsed);
 
 export class ConfigurationError extends Error {
   readonly code: string;

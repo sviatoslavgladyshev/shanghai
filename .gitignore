@@ -48,6 +48,8 @@ app.*.map.json
 # Environment variables
 .env
 .env.json
+.env.local
+**/.env.local
 
 # Local dependencies and virtual environments
 **/node_modules/
@@ -55,6 +57,13 @@ functions/venv/
 # Apple APNs signing keys must never be committed.
 AuthKey_*.p8
 *.p8
+# Wallet / TLS private material — never commit.
+*.p12
+*.pfx
+*.pem
+*.cer
+*.key
+*service-account*.json
 # Google OAuth downloads (web client_secret JSON must never be committed).
 client_secret_*.json
 client_*.apps.googleusercontent.com.json

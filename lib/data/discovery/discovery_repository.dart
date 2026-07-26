@@ -1,11 +1,12 @@
 import 'package:flutter/foundation.dart';
 
-import '../../core/config/app_environment.dart';
 import '../../data/platform/platform_api.dart';
 import 'business.dart';
 
 abstract interface class DiscoveryRepository {
   List<Business> businesses({String? city, String query = ''});
+  List<String> get cities;
+  List<String> get categories;
   ValueListenable<Set<String>> get savedIds;
   ValueListenable<int> get revision;
   Future<void> ensureLoaded({bool force = false});
@@ -17,13 +18,9 @@ class DiscoveryRepositories {
   DiscoveryRepositories._();
 
   static final LiveDiscoveryRepository _live = LiveDiscoveryRepository();
-  static final DemoDiscoveryRepository _demo = DemoDiscoveryRepository.instance;
 
-  /// Always prefer live API directory so booking/coupons/messages/catalog
-  /// share the same business UUIDs as business-web and admin.
+  /// Live API directory only — TestFlight / production never fall back to mocks.
   static DiscoveryRepository get current => _live;
-
-  static DemoDiscoveryRepository get demoFallback => _demo;
 }
 
 class LiveDiscoveryRepository implements DiscoveryRepository {
@@ -33,6 +30,8 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
   final ValueNotifier<int> _revision = ValueNotifier(0);
   final _api = PlatformApi();
   List<Business> _items = const [];
+  List<String> _cities = const [];
+  List<String> _categories = const [];
   Future<void>? _loading;
   bool _loaded = false;
 
@@ -43,6 +42,12 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
   ValueListenable<int> get revision => _revision;
 
   @override
+  List<String> get cities => _cities;
+
+  @override
+  List<String> get categories => _categories;
+
+  @override
   Future<void> ensureLoaded({bool force = false}) {
     if (_loaded && !force) return Future.value();
     return _loading ??= _refresh().whenComplete(() => _loading = null);
@@ -50,29 +55,69 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
 
   Future<void> _refresh() async {
     try {
-      final data = await _api.getPublic('/directory/businesses');
+      final results = await Future.wait([
+        _api.getPublic('/directory/businesses'),
+        _api.getPublic('/directory/facets'),
+      ]);
+      final data = results[0];
+      final facets = results[1];
       final rows = data is List ? data : const [];
-      final mapped = rows
+      _items = rows
           .whereType<Map>()
           .map(_mapDirectoryRow)
           .toList(growable: false);
-      if (mapped.isNotEmpty) {
-        _items = mapped;
-      } else if (AppEnvironmentConfig.allowsMockData) {
-        _items = DemoDiscoveryRepository.instance.businesses();
-      } else {
-        _items = mapped;
+      _applyFacets(facets);
+      if (_cities.isEmpty || _categories.isEmpty) {
+        _deriveFacetsFromItems();
       }
     } catch (error) {
       if (kDebugMode) {
         debugPrint('Directory refresh failed: $error');
       }
-      if (_items.isEmpty && AppEnvironmentConfig.allowsMockData) {
-        _items = DemoDiscoveryRepository.instance.businesses();
+      // Keep last successful snapshot; never inject mock businesses in prod.
+      if (_items.isNotEmpty) {
+        _deriveFacetsFromItems();
       }
     }
     _loaded = true;
     _revision.value++;
+  }
+
+  void _applyFacets(dynamic facets) {
+    if (facets is! Map) return;
+    final cities = facets['cities'];
+    final categories = facets['categories'];
+    if (cities is List) {
+      _cities = cities
+          .whereType<Map>()
+          .map((row) => (row['name'] ?? '').toString().trim())
+          .where((name) => name.isNotEmpty)
+          .toList(growable: false);
+    }
+    if (categories is List) {
+      _categories = categories
+          .whereType<Map>()
+          .map((row) => (row['name'] ?? '').toString().trim())
+          .where((name) => name.isNotEmpty)
+          .toList(growable: false);
+    }
+  }
+
+  void _deriveFacetsFromItems() {
+    final citySet = <String>{};
+    final categorySet = <String>{};
+    for (final item in _items) {
+      if (item.city.trim().isNotEmpty) citySet.add(item.city.trim());
+      if (item.category.trim().isNotEmpty) {
+        categorySet.add(item.category.trim());
+      }
+    }
+    if (_cities.isEmpty) {
+      _cities = citySet.toList()..sort();
+    }
+    if (_categories.isEmpty) {
+      _categories = categorySet.toList()..sort();
+    }
   }
 
   Business _mapDirectoryRow(Map row) {
@@ -134,122 +179,6 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
           item.city.toLowerCase().contains(city.toLowerCase()) ||
           item.chineseAddress.toLowerCase().contains(city.toLowerCase()) ||
           item.translatedAddress.toLowerCase().contains(city.toLowerCase());
-      final haystack = [
-        item.name.ru,
-        item.name.zhHans,
-        item.name.en,
-        item.category,
-        item.city,
-        item.district,
-        item.metro,
-        item.description.ru,
-        ...item.tags,
-      ].join(' ').toLowerCase();
-      return cityMatches && (needle.isEmpty || haystack.contains(needle));
-    }).toList();
-  }
-
-  @override
-  void toggleSaved(String businessId) {
-    final next = Set<String>.from(_saved.value);
-    next.contains(businessId) ? next.remove(businessId) : next.add(businessId);
-    _saved.value = next;
-  }
-
-  @override
-  void clearSaved() => _saved.value = <String>{};
-}
-
-class DemoDiscoveryRepository implements DiscoveryRepository {
-  DemoDiscoveryRepository._();
-  static final DemoDiscoveryRepository instance = DemoDiscoveryRepository._();
-
-  final ValueNotifier<Set<String>> _saved = ValueNotifier(<String>{});
-  final ValueNotifier<int> _revision = ValueNotifier(0);
-
-  static const _items = <Business>[
-    Business(
-      id: '10000000-0000-4000-8000-000000000001',
-      name: LocalizedText(
-        ru: 'Чайный дом Юйюань',
-        zhHans: '豫园茶馆',
-        en: 'Yuyuan Tea House',
-      ),
-      description: LocalizedText(
-        ru: 'Спокойный чайный дом рядом с садом Юйюань. Есть меню на английском.',
-        zhHans: '豫园附近的传统茶馆。',
-        en: 'Traditional tea house near Yuyuan Garden.',
-      ),
-      category: 'Кафе',
-      city: 'Шанхай',
-      district: 'Хуанпу',
-      chineseAddress: '上海市黄浦区方浜中路265号',
-      translatedAddress: 'Шанхай, район Хуанпу, ул. Фанбанчжун, 265',
-      metro: '豫园 · Yuyuan Garden, линия 10/14',
-      rating: 4.8,
-      reviewCount: 328,
-      priceRange: '¥¥',
-      distanceKm: 1.2,
-      latitude: 31.2272,
-      longitude: 121.4921,
-      openNow: true,
-      russianSpeaking: false,
-      englishSpeaking: true,
-      paymentMethods: ['Alipay', 'WeChat Pay', 'Наличные'],
-      tags: ['Принимают иностранцев', 'Рядом с метро', 'Меню на английском'],
-      requirements: BusinessRequirement(foreignersAccepted: true),
-    ),
-    Business(
-      id: '10000000-0000-4000-8000-000000000002',
-      name: LocalizedText(
-        ru: 'Aurora Wellness',
-        zhHans: '极光养生',
-        en: 'Aurora Wellness',
-      ),
-      description: LocalizedText(
-        ru: 'Спа и wellness с записью через Ateno.',
-        zhHans: '可通过 Ateno 预约的养生馆。',
-        en: 'Spa and wellness bookable via Ateno.',
-      ),
-      category: 'Клиники',
-      city: 'Шанхай',
-      district: 'Цзинъань',
-      chineseAddress: '上海市静安区示例路88号',
-      translatedAddress: 'Шанхай, район Цзинъань, Примерная ул., 88',
-      metro: '静安寺 · Jing’an Temple',
-      rating: 4.7,
-      reviewCount: 96,
-      priceRange: '¥¥¥',
-      distanceKm: 2.4,
-      latitude: 31.2235,
-      longitude: 121.4458,
-      openNow: true,
-      russianSpeaking: false,
-      englishSpeaking: true,
-      paymentMethods: ['Alipay', 'WeChat Pay', 'Зарубежные карты'],
-      tags: ['Принимают иностранцев', 'Говорят по-английски', 'Можно забронировать'],
-      requirements: BusinessRequirement(
-        foreignersAccepted: true,
-        passportRequired: true,
-        reservationRequired: true,
-      ),
-    ),
-  ];
-
-  @override
-  ValueListenable<Set<String>> get savedIds => _saved;
-
-  @override
-  ValueListenable<int> get revision => _revision;
-
-  @override
-  Future<void> ensureLoaded({bool force = false}) async {}
-
-  @override
-  List<Business> businesses({String? city, String query = ''}) {
-    final needle = query.trim().toLowerCase();
-    return _items.where((item) {
-      final cityMatches = city == null || item.city == city;
       final haystack = [
         item.name.ru,
         item.name.zhHans,

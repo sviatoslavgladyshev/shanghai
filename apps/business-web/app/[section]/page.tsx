@@ -117,13 +117,15 @@ function Messages({enabled}:{enabled:boolean}) {
   const [search,setSearch]=useState("");
   const [peerId,setPeerId]=useState("");
   const [firstMessage,setFirstMessage]=useState("");
+  const [editingId,setEditingId]=useState<string>();
+  const [uploading,setUploading]=useState(false);
   const qc=useQueryClient();
   const id=useBusiness().activeBusinessId;
   const conversations=useQuery({
     queryKey:["business",id,"conversations",kind],
     queryFn:()=>apiFetch<Conversation[]>(`/business/conversations?businessId=${id}&kind=${kind}`),
     enabled:enabled&&!!id,
-    refetchInterval:enabled&&!!id?5000:false,
+    refetchInterval:enabled&&!!id?4000:false,
   });
   const directory=useQuery({
     queryKey:["business",id,"directory",search],
@@ -147,15 +149,24 @@ function Messages({enabled}:{enabled:boolean}) {
     queryKey:["messages",selected],
     queryFn:()=>apiFetch<Message[]>(`/business/conversations/${selected}/messages`),
     enabled:enabled&&!!selected,
-    refetchInterval:enabled?3000:false,
+    refetchInterval:enabled?2500:false,
   });
   const send=useMutation({
-    mutationFn:()=>apiFetch(`/business/conversations/${selected}/messages?businessId=${id}`,{
-      method:"POST",
-      body:JSON.stringify({body:draft,clientMessageId:crypto.randomUUID()}),
-    }),
+    mutationFn:async()=>{
+      if(editingId){
+        return apiFetch(`/business/conversations/${selected}/messages/${editingId}`,{
+          method:"PATCH",
+          body:JSON.stringify({body:draft}),
+        });
+      }
+      return apiFetch(`/business/conversations/${selected}/messages?businessId=${id}`,{
+        method:"POST",
+        body:JSON.stringify({body:draft,clientMessageId:crypto.randomUUID()}),
+      });
+    },
     onSuccess:()=>{
       setDraft("");
+      setEditingId(undefined);
       void qc.invalidateQueries({queryKey:["messages",selected]});
       void qc.invalidateQueries({queryKey:["business",id,"conversations"]});
     },
@@ -182,6 +193,33 @@ function Messages({enabled}:{enabled:boolean}) {
       void qc.invalidateQueries({queryKey:["business",id,"conversations"]});
     },
   });
+  async function uploadAttachment(file:File){
+    if(!selected||!id)return;
+    setUploading(true);
+    try{
+      const mimeType=file.type||"application/pdf";
+      const presign=await apiFetch<{attachmentId:string;uploadUrl:string}>(
+        `/business/conversations/${selected}/attachments/presign?businessId=${id}`,
+        {method:"POST",body:JSON.stringify({fileName:file.name,mimeType,sizeBytes:file.size})}
+      );
+      const put=await fetch(presign.uploadUrl,{method:"PUT",headers:{"content-type":mimeType},body:file});
+      if(!put.ok)throw new Error("Не удалось загрузить файл");
+      const messageType=mimeType.startsWith("image/")?"IMAGE":mimeType.startsWith("video/")?"VIDEO":mimeType.startsWith("audio/")?"VOICE":"FILE";
+      await apiFetch(`/business/conversations/${selected}/messages?businessId=${id}`,{
+        method:"POST",
+        body:JSON.stringify({
+          body:"",
+          clientMessageId:crypto.randomUUID(),
+          attachmentIds:[presign.attachmentId],
+          messageType,
+        }),
+      });
+      void qc.invalidateQueries({queryKey:["messages",selected]});
+      void qc.invalidateQueries({queryKey:["business",id,"conversations"]});
+    } finally {
+      setUploading(false);
+    }
+  }
   const selectedConversation=conversations.data?.find(c=>c.id===selected);
   return <>
     <div className="toolbar">
@@ -213,31 +251,82 @@ function Messages({enabled}:{enabled:boolean}) {
         {(conversations.data??[]).map(c=>
           <button className={selected===c.id?"selected":""} key={c.id} onClick={()=>setSelected(c.id)}>
             <b>{c.counterpart_name||c.subject||c.category}</b>
-            <small>{c.kind==="B2B"?"Бизнес":"Клиент"} · {c.last_message||c.status}</small>
+            <small>{c.peer_online?"в сети":"не в сети"} · {c.kind==="B2B"?"Бизнес":"Клиент"} · {c.last_message||c.status}</small>
             {c.unread_count>0&&<i>{c.unread_count}</i>}
           </button>
         )}
         {!conversations.data?.length&&<div className="empty">Диалогов пока нет</div>}
       </aside>
       <section>
+        {selectedConversation&&<div className="presence"><i className={selectedConversation.peer_online?"on":""}/><span>{selectedConversation.peer_online?"Собеседник в сети":selectedConversation.peer_last_seen_at?`Был(а) ${format(new Date(selectedConversation.peer_last_seen_at),"d MMM, HH:mm",{locale:ru})}`:"Не в сети"}</span><span className="enc-badge">AES-256</span></div>}
         <div className="messages">
           {(messages.data??[]).slice().reverse().map(m=>{
             const mine=selectedConversation?.kind==="B2B"
               ? m.sender_business_id===id
               : m.sender_role==="BUSINESS";
-            return <article className={mine?"mine":""} key={m.id}>
-              <p>{m.body}</p>
-              <small>{format(new Date(m.sent_at),"HH:mm")}</small>
+            const deleted=Boolean(m.deleted||m.deleted_at);
+            let location: {lat?:number;lng?:number;label?:string}|null=null;
+            if(!deleted&&m.message_type==="LOCATION"){
+              try{location=JSON.parse(m.body||"{}");}catch{location=null;}
+            }
+            return <article className={mine?"mine":""} key={m.id} onDoubleClick={()=>{
+              if(!mine||deleted)return;
+              setEditingId(m.id);
+              setDraft(m.body||"");
+            }}>
+              {deleted?<p className="msg-deleted">Сообщение удалено</p>:null}
+              {!deleted&&location?<p><b>{location.label||"Геолокация"}</b><br/><a href={`https://uri.amap.com/marker?position=${location.lng},${location.lat}`} target="_blank" rel="noreferrer">Открыть на карте</a></p>:null}
+              {!deleted&&!location&&m.body?<p>{m.body}</p>:null}
+              {!deleted&&(m.attachments??[]).map(a=>{
+                if(a.mime_type.startsWith("image/")&&a.download_url){
+                  return <img key={a.id} src={a.download_url} alt={a.file_name}/>;
+                }
+                if(a.mime_type.startsWith("video/")&&a.download_url){
+                  return <video key={a.id} src={a.download_url} controls/>;
+                }
+                return <a key={a.id} href={a.download_url} target="_blank" rel="noreferrer">{a.mime_type.startsWith("audio/")?"🎤 Голосовое":`📎 ${a.file_name}`}</a>;
+              })}
+              <small>
+                {format(new Date(m.sent_at),"HH:mm")}
+                {m.edited_at&&!deleted?" · изменено":""}
+                {deleted?" · удалено":""}
+                {m.encrypted?" · 🔒":""}
+              </small>
+              {mine&&!deleted&&<div className="msg-actions">
+                <button type="button" onClick={()=>{setEditingId(m.id);setDraft(m.body||"");}}>Править</button>
+                <button type="button" onClick={()=>void apiFetch(`/business/conversations/${selected}/messages/${m.id}`,{method:"DELETE"}).then(()=>qc.invalidateQueries({queryKey:["messages",selected]}))}>Удалить</button>
+              </div>}
             </article>;
           })}
+        </div>
+        <div className="composer-tools">
+          <label className="button">
+            Фото / видео
+            <input hidden type="file" accept="image/*,video/*" disabled={!selected||uploading} onChange={e=>{
+              const file=e.target.files?.[0];
+              if(file)void uploadAttachment(file);
+              e.currentTarget.value="";
+            }}/>
+          </label>
+          <label className="button">
+            Файл / голос
+            <input hidden type="file" accept="audio/*,application/pdf" disabled={!selected||uploading} onChange={e=>{
+              const file=e.target.files?.[0];
+              if(file)void uploadAttachment(file);
+              e.currentTarget.value="";
+            }}/>
+          </label>
+          {editingId&&<button type="button" onClick={()=>{setEditingId(undefined);setDraft("");}}>Отменить правку</button>}
         </div>
         <div className="composer">
           <textarea
             value={draft}
             onChange={e=>setDraft(e.target.value)}
-            placeholder={selectedConversation?.kind==="B2B"?"Сообщение бизнесу…":"Ответ клиенту…"}
+            placeholder={editingId?"Изменить сообщение…":selectedConversation?.kind==="B2B"?"Сообщение бизнесу…":"Ответ клиенту…"}
           />
-          <button disabled={!draft.trim()||send.isPending||!selected} onClick={()=>send.mutate()}>Отправить</button>
+          <button disabled={(!draft.trim()&&!editingId)||send.isPending||!selected} onClick={()=>send.mutate()}>
+            {editingId?"Сохранить":"Отправить"}
+          </button>
         </div>
       </section>
     </div>

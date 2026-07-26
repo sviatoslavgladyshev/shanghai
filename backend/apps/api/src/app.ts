@@ -21,6 +21,7 @@ import { catalogRoutes } from "./modules/catalogs/routes.js";
 import { directoryRoutes } from "./modules/directory/routes.js";
 import { uploadRoutes } from "./modules/uploads/routes.js";
 import { userRoutes } from "./modules/users/routes.js";
+import { walletRoutes } from "./modules/wallet/routes.js";
 import { authPlugin } from "./plugins/auth.js";
 
 export async function buildApp() {
@@ -72,6 +73,7 @@ export async function buildApp() {
   await app.register(directoryRoutes, { prefix: "/api/v1" });
   await app.register(userRoutes, { prefix: "/api/v1" });
   await app.register(uploadRoutes, { prefix: "/api/v1" });
+  await app.register(walletRoutes, { prefix: "/api/v1" });
 
   app.setNotFoundHandler((request, reply) =>
     reply.code(404).send({

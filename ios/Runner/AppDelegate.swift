@@ -7,6 +7,7 @@ import UserNotifications
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let scanLiveActivityChannel = "com.ateno/scan_live_activity"
   private let subscriptionManagementChannel = "com.ateno/subscription_management"
+  private let appleWalletBridge = AppleWalletBridge()
 
   override func application(
     _ application: UIApplication,
@@ -44,6 +45,12 @@ import UserNotifications
     )
     subscriptionChannel.setMethodCallHandler { [weak self] call, result in
       self?.handleSubscriptionManagement(call: call, result: result)
+    }
+
+    if let walletRegistrar = engineBridge.pluginRegistry.registrar(
+      forPlugin: AppleWalletBridge.channelName
+    ) {
+      appleWalletBridge.register(with: walletRegistrar)
     }
   }
 

@@ -210,9 +210,17 @@ export async function bookingRoutes(app: FastifyInstance) {
   app.get("/bookings/:bookingId", async (request) => {
     const auth=requireUser(request); const {bookingId}=z.object({bookingId:uuid}).parse(request.params);
     const result=await pool.query(
-      `SELECT b.*,coalesce(json_agg(h ORDER BY h.created_at) FILTER(WHERE h.id IS NOT NULL),'[]') history
-       FROM bookings b LEFT JOIN booking_status_history h ON h.booking_id=b.id
-       WHERE b.id=$1 AND b.customer_id=$2 GROUP BY b.id`,[bookingId,auth.sub]);
+      `SELECT b.*,
+              biz.public_name AS business_name,
+              loc.name AS location_name,
+              loc.address AS location_address,
+              coalesce(json_agg(h ORDER BY h.created_at) FILTER(WHERE h.id IS NOT NULL),'[]') history
+       FROM bookings b
+       JOIN businesses biz ON biz.id=b.business_id
+       LEFT JOIN business_locations loc ON loc.id=b.location_id
+       LEFT JOIN booking_status_history h ON h.booking_id=b.id
+       WHERE b.id=$1 AND b.customer_id=$2
+       GROUP BY b.id, biz.public_name, loc.name, loc.address`,[bookingId,auth.sub]);
     if(!result.rows[0]) throw new ApiError(404,"BOOKING_NOT_FOUND","Booking was not found.");
     return {data:result.rows[0]};
   });

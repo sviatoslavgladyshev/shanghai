@@ -16,6 +16,7 @@ COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/apps/database-config apps/database-config
 COPY --from=build /app/apps/api/dist dist
 COPY --from=build /app/apps/api/src/database/migrations dist/database/migrations
+COPY --from=build /app/apps/api/assets assets
 COPY certs/rds-global-bundle.pem certs/rds-global-bundle.pem
 USER node
 EXPOSE 8080

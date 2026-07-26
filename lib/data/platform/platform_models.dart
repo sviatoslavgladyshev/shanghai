@@ -49,16 +49,21 @@ class CouponSummary {
 
 class ConversationSummary {
   final String id, status, category, lastMessage;
-  final String? businessName, subject;
+  final String? businessId, businessName, subject;
   final int unreadCount;
+  final bool peerOnline;
+  final DateTime? peerLastSeenAt;
   const ConversationSummary({
     required this.id,
     required this.status,
     required this.category,
     required this.lastMessage,
     required this.unreadCount,
+    this.businessId,
     this.businessName,
     this.subject,
+    this.peerOnline = false,
+    this.peerLastSeenAt,
   });
   factory ConversationSummary.fromJson(Map<String, dynamic> j) =>
       ConversationSummary(
@@ -67,8 +72,13 @@ class ConversationSummary {
         category: j['category'],
         lastMessage: j['last_message']?.toString() ?? '',
         unreadCount: int.parse((j['unread_count'] ?? 0).toString()),
+        businessId: (j['business_id'] ?? j['businessId'])?.toString(),
         businessName: j['business_name']?.toString(),
         subject: j['subject']?.toString(),
+        peerOnline: j['peer_online'] == true,
+        peerLastSeenAt: j['peer_last_seen_at'] == null
+            ? null
+            : DateTime.tryParse(j['peer_last_seen_at'].toString()),
       );
 
   String get title {
@@ -77,6 +87,15 @@ class ConversationSummary {
     final subjectName = subject?.trim();
     if (subjectName != null && subjectName.isNotEmpty) return subjectName;
     return category;
+  }
+
+  String get presenceLabel {
+    if (peerOnline) return 'в сети';
+    if (peerLastSeenAt == null) return 'не в сети';
+    final local = peerLastSeenAt!.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return 'был(а) в $hh:$mm';
   }
 }
 

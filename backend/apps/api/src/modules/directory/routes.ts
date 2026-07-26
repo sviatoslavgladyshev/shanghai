@@ -148,6 +148,33 @@ export async function directoryRoutes(app: FastifyInstance) {
       },
     };
   });
+
+  app.get("/directory/facets", async () => {
+    const cities = await pool.query(
+      `SELECT coalesce(nullif(trim(b.city), ''), 'Другой город') AS value,
+              count(*)::int AS count
+         FROM businesses b
+        WHERE (b.status IS NULL OR lower(b.status::text) NOT IN ('deleted','suspended','rejected'))
+        GROUP BY 1
+        ORDER BY count DESC, value ASC
+        LIMIT 40`,
+    );
+    const categories = await pool.query(
+      `SELECT coalesce(nullif(trim(b.category), ''), 'Бизнес') AS value,
+              count(*)::int AS count
+         FROM businesses b
+        WHERE (b.status IS NULL OR lower(b.status::text) NOT IN ('deleted','suspended','rejected'))
+        GROUP BY 1
+        ORDER BY count DESC, value ASC
+        LIMIT 40`,
+    );
+    return {
+      data: {
+        cities: cities.rows.map((r) => ({ name: r.value, count: r.count })),
+        categories: categories.rows.map((r) => ({ name: r.value, count: r.count })),
+      },
+    };
+  });
 }
 
 function inferCity(address?: string | null) {

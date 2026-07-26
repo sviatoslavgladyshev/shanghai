@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 
 import '../../../core/theme/theme.dart';
 import '../../../features/discovery/discovery_screens.dart';
+import '../../../features/platform/platform_screens.dart';
+import '../../../services/push_notification_service.dart';
 import '../../widgets/grids/tabs_list.dart';
 import '../../widgets/navigation/nav_bottom.dart';
 import '../../widgets/navigation/shell_app.dart';
@@ -61,12 +63,42 @@ class _MainHostState extends State<MainHost> {
       _homeRevealConsumed = true;
     }
     _pageController = PageController(initialPage: _index);
+    PushNotificationService.instance.onForegroundMessage = _onForegroundMessage;
   }
 
   @override
   void dispose() {
+    if (PushNotificationService.instance.onForegroundMessage ==
+        _onForegroundMessage) {
+      PushNotificationService.instance.onForegroundMessage = null;
+    }
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _onForegroundMessage(Map<String, dynamic> notification) {
+    PushNotificationService.instance.latestForeground.value = notification;
+  }
+
+  void _openNotification(Map<String, dynamic> notification) {
+    PushNotificationService.instance.clearToast();
+    final data = notification['data_json'];
+    final deepLink = data is Map ? data['deepLink']?.toString() : null;
+    final conversationId = data is Map
+        ? data['conversationId']?.toString()
+        : null;
+    if (conversationId != null && conversationId.isNotEmpty) {
+      Navigator.of(context).push(platformRoute(ConversationScreen(conversationId)));
+      return;
+    }
+    if (deepLink != null && deepLink.contains('/messages/')) {
+      final id = deepLink.split('/messages/').last;
+      if (id.isNotEmpty) {
+        Navigator.of(context).push(platformRoute(ConversationScreen(id)));
+        return;
+      }
+    }
+    Navigator.of(context).push(platformRoute(const NotificationCenterScreen()));
   }
 
   void _onNavTap(int i) {
@@ -118,14 +150,62 @@ class _MainHostState extends State<MainHost> {
     );
 
     return AppShell(
-      body: PageView(
-        controller: _pageController,
-        physics: const PageScrollPhysics(),
-        onPageChanged: (value) => setState(() {
-          _index = value;
-          _lastSelectedIndex = value;
-        }),
-        children: _pages,
+      body: Stack(
+        children: [
+          PageView(
+            controller: _pageController,
+            physics: const PageScrollPhysics(),
+            onPageChanged: (value) => setState(() {
+              _index = value;
+              _lastSelectedIndex = value;
+            }),
+            children: _pages,
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            top: MediaQuery.paddingOf(context).top + 8,
+            child: ValueListenableBuilder<Map<String, dynamic>?>(
+              valueListenable:
+                  PushNotificationService.instance.latestForeground,
+              builder: (context, toast, _) {
+                if (toast == null) return const SizedBox.shrink();
+                final title = (toast['title'] ?? 'Ateno').toString();
+                final body = (toast['body'] ?? '').toString();
+                return GestureDetector(
+                  onTap: () => _openNotification(toast),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: theme.card,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: theme.border),
+                      boxShadow: [
+                        BoxShadow(
+                          color: theme.glassShadow(),
+                          blurRadius: 18,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title, style: theme.text.title),
+                          if (body.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(body, style: theme.text.caption),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
       ),
       bottomNav: bottomNav,
       bodyColor: theme.background,

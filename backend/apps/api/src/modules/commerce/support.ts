@@ -75,6 +75,8 @@ export async function createNotificationEvent(
   }
 ) {
   const copy = notificationCopy[input.type] ?? { title: "Ateno", body: "У вас новое событие." };
+  const preview = typeof input.payload?.preview === "string" ? input.payload.preview.trim() : "";
+  const bodyText = preview || copy.body;
   const event = await db.query<{ id: string }>(
     `INSERT INTO notification_events(
        event_type,aggregate_type,aggregate_id,actor_id,recipient_id,payload_json,deduplication_key
@@ -91,7 +93,7 @@ export async function createNotificationEvent(
      ) SELECT $1,u.role,$2,$3,$4,$5,$6,$7,$8,$9,$10 FROM users u WHERE u.id=$1
      ON CONFLICT(deduplication_key) DO NOTHING`,
     [input.recipientId, input.businessId ?? null, input.locationId ?? null, input.type,
-      `notifications.${input.type.toLowerCase()}`, input.payload ?? {}, copy.title, copy.body,
+      `notifications.${input.type.toLowerCase()}`, input.payload ?? {}, copy.title, bodyText,
       { ...(input.payload ?? {}), deepLink: input.deepLink }, `notification:${input.deduplicationKey}`]
   );
   return event.rows[0]!.id;

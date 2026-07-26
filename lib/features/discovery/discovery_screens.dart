@@ -21,27 +21,8 @@ import '../../ui/widgets/buttons/toggle.dart';
 import 'amap_map_view.dart';
 import 'discovery_preferences.dart';
 import '../platform/platform_screens.dart';
+import '../platform/liquid_platform_ui.dart';
 
-const _cities = [
-  'Шанхай',
-  'Пекин',
-  'Гуанчжоу',
-  'Шэньчжэнь',
-  'Чэнду',
-  'Ханчжоу',
-  'Санья',
-  'Харбин',
-];
-const _categories = [
-  'Рестораны',
-  'Кафе',
-  'Отели',
-  'Достопримечательности',
-  'Аптеки',
-  'Клиники',
-  'Магазины',
-  'Транспорт',
-];
 const _guides = <_GuideArticle>[
   _GuideArticle(
     title: 'Как настроить Alipay',
@@ -296,6 +277,32 @@ const _guideGroups = [
 const double _glassControlRadius = 28;
 const double _glassCardRadius = 30;
 
+List<String> _liveCities() {
+  final cities = DiscoveryRepositories.current.cities;
+  if (cities.isNotEmpty) return cities;
+  final fromBusinesses = DiscoveryRepositories.current
+      .businesses()
+      .map((b) => b.city.trim())
+      .where((c) => c.isNotEmpty)
+      .toSet()
+      .toList()
+    ..sort();
+  return fromBusinesses;
+}
+
+List<String> _liveCategories() {
+  final categories = DiscoveryRepositories.current.categories;
+  if (categories.isNotEmpty) return categories;
+  final fromBusinesses = DiscoveryRepositories.current
+      .businesses()
+      .map((b) => b.category.trim())
+      .where((c) => c.isNotEmpty)
+      .toSet()
+      .toList()
+    ..sort();
+  return fromBusinesses;
+}
+
 List<List<dynamic>> _categoryIcon(String category) => switch (category) {
   'Рестораны' => HugeIcons.strokeRoundedRestaurant01,
   'Кафе' => HugeIcons.strokeRoundedCafe,
@@ -421,18 +428,29 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
             const SizedBox(height: 24),
             _SectionTitle('Популярные категории'),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: _categories
-                  .map(
-                    (item) => _GlassChip(
-                      label: item,
-                      icon: _categoryIcon(item),
-                      onTap: () => setState(() => _query = item),
-                    ),
-                  )
-                  .toList(),
+            Builder(
+              builder: (context) {
+                final categories = _liveCategories();
+                if (categories.isEmpty) {
+                  return const _EmptyCard(
+                    'Категории появятся позже',
+                    'Когда бизнесы присоединятся к Ateno, категории появятся здесь.',
+                  );
+                }
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: categories
+                      .map(
+                        (item) => _GlassChip(
+                          label: item,
+                          icon: _categoryIcon(item),
+                          onTap: () => setState(() => _query = item),
+                        ),
+                      )
+                      .toList(),
+                );
+              },
             ),
             const SizedBox(height: 26),
             _SectionTitle(
@@ -691,10 +709,57 @@ class _BusinessCatalogSectionState extends State<_BusinessCatalogSection> {
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
-          return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text('Загружаем меню…', style: theme.text.caption),
+          );
+        }
+        if (snapshot.hasError) {
+          return _GlassSurface(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            radius: _glassCardRadius,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Не удалось загрузить каталог', style: theme.text.title),
+                const SizedBox(height: 6),
+                Text(
+                  'Проверьте соединение и попробуйте ещё раз.',
+                  style: theme.text.caption,
+                ),
+                const SizedBox(height: 10),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => setState(() => _future = _load()),
+                  child: Text(
+                    'Повторить',
+                    style: theme.text.label.copyWith(color: theme.accent),
+                  ),
+                ),
+              ],
+            ),
+          );
         }
         final catalogs = snapshot.data ?? const [];
-        if (catalogs.isEmpty) return const SizedBox.shrink();
+        if (catalogs.isEmpty) {
+          return _GlassSurface(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            radius: _glassCardRadius,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Меню пока не опубликовано', style: theme.text.title),
+                const SizedBox(height: 6),
+                Text(
+                  'Когда заведение добавит меню или прайс, он появится здесь.',
+                  style: theme.text.caption,
+                ),
+              ],
+            ),
+          );
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -743,38 +808,74 @@ class _BusinessCatalogSectionState extends State<_BusinessCatalogSection> {
                   in (catalog is Map && catalog['sections'] is List)
                       ? catalog['sections'] as List
                       : const []) ...[
-                Text(
-                  _text(section is Map ? section['title'] : null),
-                  style: theme.text.label,
-                ),
-                const SizedBox(height: 6),
-                _InfoPanel(
-                  children: [
-                    for (final item
-                        in (section is Map && section['items'] is List)
-                            ? section['items'] as List
-                            : const [])
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
+                Builder(
+                  builder: (context) {
+                    final items =
+                        (section is Map && section['items'] is List)
+                        ? section['items'] as List
+                        : const [];
+                    final sectionTitle =
+                        _text(section is Map ? section['title'] : null);
+                    if (items.isEmpty) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: Text(
-                                _text(item is Map ? item['title'] : null),
-                                style: theme.text.body,
-                              ),
-                            ),
                             Text(
-                              _price(item),
+                              sectionTitle.isEmpty ? 'Раздел' : sectionTitle,
                               style: theme.text.label,
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'В этом разделе пока нет позиций',
+                              style: theme.text.caption,
                             ),
                           ],
                         ),
-                      ),
-                  ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(sectionTitle, style: theme.text.label),
+                        const SizedBox(height: 6),
+                        _GlassSurface(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          radius: _glassCardRadius,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final item in items)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          _text(
+                                            item is Map ? item['title'] : null,
+                                          ),
+                                          style: theme.text.body,
+                                        ),
+                                      ),
+                                      Text(
+                                        _price(item),
+                                        style: theme.text.label,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                    );
+                  },
                 ),
-                const SizedBox(height: 12),
               ],
             ],
           ],
@@ -878,6 +979,17 @@ class BusinessDetailScreen extends StatelessWidget {
                             ),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 8),
+                      _GlassButton(
+                        label: 'Купоны заведения',
+                        icon: HugeIcons.strokeRoundedCoupon01,
+                        onTap: () => Navigator.push(
+                          context,
+                          platformRoute(
+                            CouponDiscoveryScreen(businessId: business.id),
+                          ),
+                        ),
                       ),
                       const SizedBox(height: 22),
                       _BusinessCatalogSection(businessId: business.id),
@@ -1092,14 +1204,17 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
           const SizedBox(height: 11),
           SizedBox(
             height: 52,
-            child: ListView.separated(
+            child: Builder(
+              builder: (context) {
+                final categories = _liveCategories();
+                return ListView.separated(
               scrollDirection: Axis.horizontal,
               clipBehavior: Clip.none,
               padding: const EdgeInsets.symmetric(vertical: 3),
-              itemCount: _categories.length + 1,
+              itemCount: categories.length + 1,
               separatorBuilder: (context, index) => const SizedBox(width: 7),
               itemBuilder: (context, index) {
-                final category = index == 0 ? null : _categories[index - 1];
+                final category = index == 0 ? null : categories[index - 1];
                 return Align(
                   alignment: Alignment.center,
                   child: _GlassChip(
@@ -1111,6 +1226,8 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
                     onTap: () => setState(() => _category = category),
                   ),
                 );
+              },
+            );
               },
             ),
           ),
@@ -1735,123 +1852,180 @@ class SavedPlacesScreen extends StatelessWidget {
   }
 }
 
-class TripsScreen extends StatelessWidget {
+class TripsScreen extends StatefulWidget {
   const TripsScreen({super.key});
+
+  @override
+  State<TripsScreen> createState() => _TripsScreenState();
+}
+
+class _TripsScreenState extends State<TripsScreen> {
+  int _tab = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return SafeArea(
+      bottom: false,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Поездки', style: theme.text.screenTitle),
+                const SizedBox(height: 6),
+                Text(
+                  'Сообщения, бронирования и сохранённые места',
+                  style: theme.text.caption,
+                ),
+                const SizedBox(height: 16),
+                LiquidGlassSegmentedControl(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: LiquidGlassButton(
+                          label: 'Сообщения',
+                          selected: _tab == 0,
+                          onTap: () => setState(() => _tab = 0),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: LiquidGlassButton(
+                          label: 'Планы',
+                          selected: _tab == 1,
+                          onTap: () => setState(() => _tab = 1),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _tab == 0
+                ? const ConversationsScreen(embedded: true)
+                : const _TripsPlansPane(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TripsPlansPane extends StatelessWidget {
+  const _TripsPlansPane();
 
   @override
   Widget build(BuildContext context) {
     final repository = DiscoveryRepositories.current;
     final theme = context.appTheme;
 
-    return SafeArea(
-      child: ValueListenableBuilder<Set<String>>(
-        valueListenable: repository.savedIds,
-        builder: (context, savedIds, child) {
-          final savedBusinesses = repository
-              .businesses()
-              .where((business) => savedIds.contains(business.id))
-              .toList();
+    return ValueListenableBuilder<Set<String>>(
+      valueListenable: repository.savedIds,
+      builder: (context, savedIds, child) {
+        final savedBusinesses = repository
+            .businesses()
+            .where((business) => savedIds.contains(business.id))
+            .toList();
 
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),
-            children: [
-              Text('Поездки', style: theme.text.screenTitle),
-              const SizedBox(height: 6),
-              Text(
-                'Планы, маршруты и сохранённые места',
-                style: theme.text.caption,
-              ),
-              const SizedBox(height: 20),
-              _InfoPanel(
-                children: [
-                  Text('Мои бронирования', style: theme.text.sectionTitle),
-                  const SizedBox(height: 5),
-                  Text(
-                    'Предстоящие, завершённые и отменённые записи.',
-                    style: theme.text.caption,
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: _GlassButton(
-                      label: 'Открыть бронирования',
-                      icon: HugeIcons.strokeRoundedCalendar01,
-                      onTap: () => Navigator.push(
-                        context,
-                        platformRoute(const MyBookingsScreen()),
-                      ),
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+          children: [
+            _InfoPanel(
+              children: [
+                Text('Мои бронирования', style: theme.text.sectionTitle),
+                const SizedBox(height: 5),
+                Text(
+                  'Предстоящие, завершённые и отменённые записи.',
+                  style: theme.text.caption,
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: _GlassButton(
+                    label: 'Открыть бронирования',
+                    icon: HugeIcons.strokeRoundedCalendar01,
+                    onTap: () => Navigator.push(
+                      context,
+                      platformRoute(const MyBookingsScreen()),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _InfoPanel(
-                children: [
-                  Row(
-                    children: [
-                      HugeIcon(
-                        icon: HugeIcons.strokeRoundedLuggage01,
-                        color: theme.accent,
-                        size: 28,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Спланировать поездку',
-                              style: theme.text.sectionTitle,
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Добавьте город, даты, отель и места по дням.',
-                              style: theme.text.caption,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: _GlassButton(
-                      label: 'Создать поездку',
-                      onTap: () => _message(
-                        context,
-                        'Создание поездки будет подключено к общему backend.',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 28),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('Сохранённые места', style: theme.text.title),
-                  ),
-                  Text('${savedBusinesses.length}', style: theme.text.caption),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (savedBusinesses.isEmpty)
-                const _EmptyCard(
-                  'Пока ничего нет',
-                  'Сохраняйте места из каталога — они появятся здесь и их можно будет добавить в поездку.',
-                )
-              else
-                ...savedBusinesses.map(
-                  (business) => Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: BusinessCard(business: business),
                   ),
                 ),
-            ],
-          );
-        },
-      ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _InfoPanel(
+              children: [
+                Row(
+                  children: [
+                    HugeIcon(
+                      icon: HugeIcons.strokeRoundedLuggage01,
+                      color: theme.accent,
+                      size: 28,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Спланировать поездку',
+                            style: theme.text.sectionTitle,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Добавьте город, даты, отель и места по дням.',
+                            style: theme.text.caption,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: _GlassButton(
+                    label: 'Создать поездку',
+                    onTap: () => _message(
+                      context,
+                      'Создание поездки будет подключено к общему backend.',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 28),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Сохранённые места', style: theme.text.title),
+                ),
+                Text('${savedBusinesses.length}', style: theme.text.caption),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (savedBusinesses.isEmpty)
+              const _EmptyCard(
+                'Пока ничего нет',
+                'Сохраняйте места из каталога — они появятся здесь и их можно будет добавить в поездку.',
+              )
+            else
+              ...savedBusinesses.map(
+                (business) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: BusinessCard(business: business),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -2219,7 +2393,7 @@ class _ProfileDetailScreen extends StatelessWidget {
             text: 'Каталог и рекомендации будут учитывать выбранный город.',
           ),
           const SizedBox(height: 18),
-          ..._cities.map(
+          ..._liveCities().map(
             (city) => _ProfileChoiceRow(
               label: city,
               selected: city == preferences.city,
@@ -2229,6 +2403,11 @@ class _ProfileDetailScreen extends StatelessWidget {
               },
             ),
           ),
+          if (_liveCities().isEmpty)
+            const _EmptyCard(
+              'Городов пока нет',
+              'Города появятся автоматически, когда бизнесы присоединятся к платформе.',
+            ),
         ];
       case 'Язык приложения':
         final preferences = DiscoveryPreferences.instance;
@@ -3366,8 +3545,17 @@ class _CityGlassPopup extends StatelessWidget {
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  children: _cities
-                      .map(
+                  children: [
+                    if (_liveCities().isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          'Города появятся, когда бизнесы присоединятся',
+                          style: context.appTheme.text.caption,
+                        ),
+                      )
+                    else
+                      ..._liveCities().map(
                         (city) => GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () => Navigator.pop(context, city),
@@ -3394,8 +3582,8 @@ class _CityGlassPopup extends StatelessWidget {
                             ),
                           ),
                         ),
-                      )
-                      .toList(),
+                      ),
+                  ],
                 ),
               ),
             ),

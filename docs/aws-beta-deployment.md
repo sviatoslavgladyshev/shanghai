@@ -81,6 +81,56 @@ aws secretsmanager create-secret \
   --secret-string file:///secure/path/apns.json
 ```
 
+`ateno/dev/apple-wallet` (Apple Wallet Pass Type signing — PEM contents only):
+
+```json
+{
+  "certPem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+  "keyPem": "-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----",
+  "wwdrPem": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"
+}
+```
+
+Create the secret from local files without committing them:
+
+```bash
+python3 - <<'PY'
+import json, pathlib
+base = pathlib.Path.home() / ".ateno-secrets"
+payload = {
+  "certPem": (base / "apple-pass-cert.pem").read_text(),
+  "keyPem": (base / "apple-pass-key.pem").read_text(),
+  "wwdrPem": (base / "apple-wwdr-g4.pem").read_text(),
+}
+out = pathlib.Path("/tmp/ateno-apple-wallet-secret.json")
+out.write_text(json.dumps(payload))
+print(out)
+PY
+
+aws secretsmanager create-secret \
+  --region ap-east-1 \
+  --name ateno/dev/apple-wallet \
+  --secret-string file:///tmp/ateno-apple-wallet-secret.json
+
+rm -P /tmp/ateno-apple-wallet-secret.json
+
+# Wire into CDK / deploy:
+export APPLE_WALLET_SECRET_ARN=$(aws secretsmanager describe-secret \
+  --region ap-east-1 \
+  --secret-id ateno/dev/apple-wallet \
+  --query ARN --output text)
+```
+
+ECS injects `APPLE_PASS_CERT_PEM`, `APPLE_PASS_KEY_PEM`, and
+`APPLE_WWDR_CERT_PEM` from that secret. Pass Type metadata is set as ordinary
+task environment (not secret):
+
+- `APPLE_PASS_TYPE_IDENTIFIER=pass.co.ateno.booking`
+- `APPLE_TEAM_IDENTIFIER=D826CAY3JP`
+- `APPLE_PASS_ORGANIZATION=Ateno Inc.`
+
+Do not put PEM values into source-controlled infrastructure JSON.
+
 Required CDK parameters:
 
 - `VapidSecretArn`: VAPID secret ARN (NoEcho).

@@ -22,8 +22,50 @@ class PlatformApi {
       _send('POST', path, body: body, idempotencyKey: idempotencyKey);
   Future<dynamic> put(String path, {Object? body}) =>
       _send('PUT', path, body: body);
+  Future<dynamic> patch(String path, {Object? body}) =>
+      _send('PATCH', path, body: body);
   Future<dynamic> delete(String path, {Object? body}) =>
       _send('DELETE', path, body: body);
+
+  /// Binary download (Apple Wallet .pkpass, etc.).
+  Future<List<int>> getBytes(String path) async {
+    final token = await CognitoAuthService.instance.accessToken();
+    if (token == null) {
+      throw const PlatformApiException(
+        'AUTH_REQUIRED',
+        'Войдите в аккаунт Cognito.',
+        401,
+      );
+    }
+    final uri = Uri.parse(ApiConfig.endpoint(path));
+    final response = await _client.get(
+      uri,
+      headers: {
+        'authorization': 'Bearer $token',
+        'accept': '*/*',
+        'accept-language': 'ru',
+      },
+    );
+    if (response.statusCode >= 400) {
+      Map<String, dynamic>? error;
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map) {
+          error = decoded['error'] is Map
+              ? Map<String, dynamic>.from(decoded['error'] as Map)
+              : null;
+        }
+      } catch (_) {
+        error = null;
+      }
+      throw PlatformApiException(
+        error?['code']?.toString() ?? 'HTTP_${response.statusCode}',
+        error?['message']?.toString() ?? 'Не удалось скачать файл.',
+        response.statusCode,
+      );
+    }
+    return response.bodyBytes;
+  }
 
   /// Public endpoints (published catalogs, etc.) — auth optional.
   Future<dynamic> getPublic(String path, {Map<String, String>? query}) =>

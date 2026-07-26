@@ -12,6 +12,8 @@ export type Conversation = {
   peer_business_id?: string | null;
   last_message?: string | null;
   customer_name?: string | null;
+  peer_online?: boolean;
+  peer_last_seen_at?: string | null;
 };
 export type DirectoryBusiness = {
   id: string; name: string; category?: string | null; city?: string | null;
@@ -21,6 +23,11 @@ export type Message = {
   id: string; body: string; sender_role: string; sent_at: string;
   sequence_number: number; attachments?: Attachment[];
   sender_business_id?: string | null;
+  edited_at?: string | null;
+  deleted_at?: string | null;
+  deleted?: boolean;
+  encrypted?: boolean;
+  message_type?: string;
 };
 export type Attachment = {
   id: string; file_name: string; mime_type: string; size_bytes: number;

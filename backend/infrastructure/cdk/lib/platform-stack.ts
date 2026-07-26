@@ -62,6 +62,8 @@ type Configuration = {
   appleServicesClientId?: string;
   /** Optional Secrets Manager ARN with JSON `{ "apiKey": "sk-..." }` for menu AI. */
   openaiSecretArn?: string;
+  /** Optional Secrets Manager ARN with JSON Apple Wallet PEM material. */
+  appleWalletSecretArn?: string;
 };
 
 export class AtenoPlatformStack extends Stack {
@@ -474,6 +476,28 @@ export class AtenoPlatformStack extends Stack {
     if (openaiSecret) {
       secretEnvironment.OPENAI_API_KEY = ecs.Secret.fromSecretsManager(openaiSecret, "apiKey");
     }
+    const appleWalletSecret = c.appleWalletSecretArn
+      ? secrets.Secret.fromSecretCompleteArn(this, "AppleWalletSecret", c.appleWalletSecretArn)
+      : undefined;
+    if (appleWalletSecret) {
+      // Non-secret Pass Type metadata can live in plaintext task env.
+      apiEnvironment.APPLE_PASS_TYPE_IDENTIFIER = "pass.co.ateno.booking";
+      apiEnvironment.APPLE_TEAM_IDENTIFIER = "D826CAY3JP";
+      apiEnvironment.APPLE_PASS_ORGANIZATION = "Ateno Inc.";
+      // PEM material must come from Secrets Manager / ECS secret injection.
+      secretEnvironment.APPLE_PASS_CERT_PEM = ecs.Secret.fromSecretsManager(
+        appleWalletSecret,
+        "certPem"
+      );
+      secretEnvironment.APPLE_PASS_KEY_PEM = ecs.Secret.fromSecretsManager(
+        appleWalletSecret,
+        "keyPem"
+      );
+      secretEnvironment.APPLE_WWDR_CERT_PEM = ecs.Secret.fromSecretsManager(
+        appleWalletSecret,
+        "wwdrPem"
+      );
+    }
     const certificate = c.certificateArn
       ? acm.Certificate.fromCertificateArn(this, "ApiCertificate", c.certificateArn)
       : undefined;
@@ -538,6 +562,7 @@ export class AtenoPlatformStack extends Stack {
     databaseSecret.grantRead(service.taskDefinition.executionRole!);
     socialAuthPepper.grantRead(service.taskDefinition.executionRole!);
     openaiSecret?.grantRead(service.taskDefinition.executionRole!);
+    appleWalletSecret?.grantRead(service.taskDefinition.executionRole!);
     media.grantReadWrite(service.taskDefinition.taskRole);
     service.taskDefinition.taskRole.addToPrincipalPolicy(new iam.PolicyStatement({
       actions: [
