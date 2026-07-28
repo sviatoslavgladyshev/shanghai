@@ -48,6 +48,21 @@ describe("public share helpers", () => {
     expect(testables.couponShareUrl("xyz")).toBe("http://localhost:3002/c/xyz");
   });
 
+  it("builds coupon share text with details and public URL", () => {
+    const text = testables.couponShareText({
+      title: "Tea ceremony",
+      businessName: "Yuyuan Cloud Tea House",
+      discountLabel: "−20%",
+      code: "AT-TEA-20",
+      expiresLabel: "27 августа 2026",
+      shareUrl: "http://localhost:3002/c/xyz",
+    });
+    expect(text).toContain("Yuyuan Cloud Tea House");
+    expect(text).toContain("−20% · Tea ceremony");
+    expect(text).toContain("Код: AT-TEA-20");
+    expect(text).toContain("http://localhost:3002/c/xyz");
+  });
+
   it("mints URL-safe opaque tokens", () => {
     const token = testables.mintShareToken();
     expect(token.length).toBeGreaterThanOrEqual(16);

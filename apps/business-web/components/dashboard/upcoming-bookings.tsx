@@ -4,13 +4,13 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { ru } from "date-fns/locale";
 import { CalendarCheck, MoreHorizontal } from "lucide-react";
 import { Badge, Button } from "@/components/ui";
 import { apiFetch, type Booking } from "@/lib/api";
 import { bookingStatusLabel, bookingStatusTone } from "@/lib/booking-labels";
 import { useBusiness } from "@/lib/business-context";
 import { cn } from "@/lib/utils";
+import { dateFnsLocale, useLocale } from "@/lib/i18n";
 
 function BookingActionsMenu({
   booking,
@@ -113,6 +113,7 @@ export function UpcomingBookings({
   items: Booking[];
   enabled?: boolean;
 }) {
+  const { locale } = useLocale();
   const qc = useQueryClient();
   const businessId = useBusiness().activeBusinessId;
   const action = useMutation({
@@ -171,7 +172,7 @@ export function UpcomingBookings({
                 className="grid grid-cols-[120px_1.2fr_1fr_110px_120px_48px] items-center gap-3 border-b border-border px-5 py-3 last:border-b-0"
               >
                 <span className="text-sm text-foreground">
-                  {format(new Date(item.starts_at), "d MMM, HH:mm", { locale: ru })}
+                  {format(new Date(item.starts_at), "d MMM, HH:mm", { locale: dateFnsLocale(locale) })}
                 </span>
                 <span className="truncate text-sm font-medium text-foreground">
                   {item.customer_name}
@@ -206,7 +207,7 @@ export function UpcomingBookings({
                       {item.customer_name}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      {format(new Date(item.starts_at), "d MMM, HH:mm", { locale: ru })}
+                      {format(new Date(item.starts_at), "d MMM, HH:mm", { locale: dateFnsLocale(locale) })}
                     </p>
                   </div>
                   <BookingActionsMenu

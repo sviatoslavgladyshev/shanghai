@@ -39,8 +39,8 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       );
     }
     const result = await pool.query(
-      `SELECT id,email,display_name,avatar_key,destination_city,interested_categories,
-              onboarding_completed_at
+      `SELECT id,email,display_name,preferred_language,avatar_key,destination_city,
+              interested_categories,onboarding_completed_at
          FROM users WHERE id=$1 AND deleted_at IS NULL`,
       [auth.sub],
     );
@@ -62,6 +62,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
           sub: auth.sub,
           email: attributes.email ?? user?.email ?? null,
           displayName: user?.display_name || attributes.name || auth.username,
+          preferredLanguage: user?.preferred_language ?? null,
           avatarKey,
           avatarUrl,
           picture: avatarUrl,

@@ -1,11 +1,13 @@
 "use client";
 
-import Link from "next/link";
-import { Bell, Menu } from "lucide-react";
+import { Menu } from "lucide-react";
 import { ThemeMenu } from "@/components/auth/theme-menu";
+import { NotificationBell } from "@/components/dashboard/notification-bell";
+import { LanguageMenu } from "@/components/i18n/language-menu";
+import { ProductTourHost } from "@/components/onboarding/product-tour";
 import { Button } from "@/components/ui";
-import { PAGE_TITLES, formatBadgeCount } from "@/lib/nav-config";
-import { cn } from "@/lib/utils";
+import { pageTitleKey } from "@/lib/nav-config";
+import { useT } from "@/lib/i18n";
 
 export function DashboardHeader({
   pathname,
@@ -18,25 +20,26 @@ export function DashboardHeader({
   unreadCount: number;
   onOpenMobileNav: () => void;
 }) {
+  const t = useT();
   const section = pathname.split("/").filter(Boolean)[0] ?? "overview";
-  const title = PAGE_TITLES[section] ?? section;
-  const badge = formatBadgeCount(unreadCount);
+  const titleKey = pageTitleKey(section);
+  const title = t(titleKey) === titleKey ? section : t(titleKey);
 
   return (
-    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/90 px-4 backdrop-blur-sm sm:px-6 lg:px-8">
+    <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-background/90 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-sm sm:px-6 lg:px-8">
       <div className="flex min-w-0 items-center gap-3">
         <Button
           type="button"
           variant="outline"
           size="icon"
           className="h-9 w-9 lg:hidden"
-          aria-label="Открыть меню"
+          aria-label={t("nav.openMenu")}
           onClick={onOpenMobileNav}
         >
           <Menu className="h-4 w-4" />
         </Button>
         <nav
-          aria-label="Хлебные крошки"
+          aria-label="Breadcrumb"
           className="flex min-w-0 items-center gap-1.5 text-sm"
         >
           <span className="truncate text-muted-foreground">
@@ -49,22 +52,11 @@ export function DashboardHeader({
         </nav>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <ProductTourHost />
+        <LanguageMenu />
         <ThemeMenu />
-        <Link
-          href="/notifications"
-          aria-label={badge ? `Уведомления, ${badge}` : "Уведомления"}
-          className={cn(
-            "relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-foreground transition-colors duration-150 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
-          )}
-        >
-          <Bell className="h-4 w-4" aria-hidden />
-          {badge ? (
-            <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 py-0.5 text-center text-[10px] font-semibold leading-none text-primary-foreground">
-              {badge}
-            </span>
-          ) : null}
-        </Link>
+        <NotificationBell unreadCount={unreadCount} />
       </div>
     </header>
   );

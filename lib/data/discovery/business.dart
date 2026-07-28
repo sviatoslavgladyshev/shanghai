@@ -1,3 +1,6 @@
+import '../../features/discovery/app_language.dart';
+import '../../features/discovery/discovery_preferences.dart';
+
 enum VerificationStatus { unverified, pending, verified }
 
 class LocalizedText {
@@ -10,6 +13,16 @@ class LocalizedText {
     required this.zhHans,
     required this.en,
   });
+
+  /// Resolves copy for the active (or provided) app language.
+  String resolve([AppLanguage? language]) {
+    final lang = language ?? DiscoveryPreferences.instance.language;
+    return switch (lang) {
+      AppLanguage.en => en,
+      AppLanguage.zh => zhHans,
+      AppLanguage.ru => ru,
+    };
+  }
 }
 
 class BusinessRequirement {

@@ -386,6 +386,29 @@ class BookingQRCard extends StatelessWidget {
   }
 }
 
+/// Compact secondary action chip used inside QR / glass cards.
+class GlassSecondaryActionChip extends StatelessWidget {
+  final List<List<dynamic>> icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const GlassSecondaryActionChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return _QrActionChip(
+      icon: icon,
+      label: label,
+      onTap: (_) => onTap(),
+    );
+  }
+}
+
 class _QrActionChip extends StatelessWidget {
   final List<List<dynamic>> icon;
   final String label;
@@ -739,26 +762,76 @@ Future<void> shareBookingSummary({
   );
 }
 
-Future<void> shareCouponSummary({
+Future<String> resolveCouponShareText({
   required String couponId,
   required String title,
-  required Rect sharePositionOrigin,
+  String? businessName,
+  String? discountLabel,
+  String? code,
+  DateTime? expiresAt,
   PlatformApi? api,
 }) async {
-  var text = title;
+  final expiry = expiresAt == null
+      ? null
+      : BookingPresentation.formatDateLong(expiresAt);
+  final fallback = [
+    if (businessName != null && businessName.trim().isNotEmpty)
+      businessName.trim(),
+    [
+      if (discountLabel != null && discountLabel.isNotEmpty) discountLabel,
+      title,
+    ].join(' · '),
+    if (code != null && code.trim().isNotEmpty) 'Код: ${code.trim()}',
+    if (expiry != null) 'До: $expiry',
+  ].where((line) => line.trim().isNotEmpty).join('\n');
+
   try {
     final data = await (api ?? PlatformApi()).post('/coupons/$couponId/share');
     if (data is Map) {
       final shareText = data['shareText']?.toString().trim();
       if (shareText != null && shareText.isNotEmpty) {
-        text = shareText;
+        return shareText;
+      }
+      final shareUrl = data['shareUrl']?.toString().trim();
+      if (shareUrl != null && shareUrl.isNotEmpty) {
+        return '$fallback\n\n$shareUrl';
       }
     }
   } catch (_) {
-    // Keep title-only fallback.
+    // Offline / API failure — still share the local summary.
   }
+  return fallback;
+}
+
+Future<void> shareCouponSummary({
+  required String couponId,
+  required String title,
+  required Rect sharePositionOrigin,
+  String? businessName,
+  String? discountLabel,
+  String? code,
+  DateTime? expiresAt,
+  PlatformApi? api,
+}) async {
+  final text = await resolveCouponShareText(
+    couponId: couponId,
+    title: title,
+    businessName: businessName,
+    discountLabel: discountLabel,
+    code: code,
+    expiresAt: expiresAt,
+    api: api,
+  );
   await SharePlus.instance.share(
-    ShareParams(text: text, sharePositionOrigin: sharePositionOrigin),
+    ShareParams(
+      text: text,
+      subject: [
+        if (businessName != null && businessName.trim().isNotEmpty)
+          businessName.trim(),
+        title,
+      ].join(' · '),
+      sharePositionOrigin: sharePositionOrigin,
+    ),
   );
 }
 

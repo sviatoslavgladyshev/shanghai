@@ -1,0 +1,9 @@
+{
+  "environment": "production",
+  "authMode": "cognito",
+  "apiBaseUrl": "https://d25ignn68vj6do.cloudfront.net",
+  "cognitoUserPoolId": "ap-east-1_8ucf69Kkb",
+  "cognitoHostedUiDomain": "https://ateno-729545760730-dev.auth.ap-east-1.amazoncognito.com",
+  "cognitoIssuer": "https://cognito-idp.ap-east-1.amazonaws.com/ap-east-1_8ucf69Kkb",
+  "cognitoAdminClientId": "3o7q2v01pnglb7p3jpsnb6adih"
+}

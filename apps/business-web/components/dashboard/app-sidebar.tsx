@@ -14,6 +14,7 @@ import {
   findActiveGroupId,
 } from "@/lib/nav-config";
 import { useBusiness } from "@/lib/business-context";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "@/components/ui/collapsible";
 
@@ -39,6 +40,7 @@ export function AppSidebar({
 }: AppSidebarProps) {
   const pathname = usePathname();
   const business = useBusiness();
+  const t = useT();
   const activeGroupId = findActiveGroupId(pathname);
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -71,11 +73,12 @@ export function AppSidebar({
     () =>
       NAV_GROUPS.map((group) => ({
         ...group,
-        items: group.items.filter((item) =>
-          canAccessNavItem(item, business.permissions),
-        ),
+        label: t(group.labelKey),
+        items: group.items
+          .filter((item) => canAccessNavItem(item, business.permissions))
+          .map((item) => ({ ...item, label: t(item.labelKey) })),
       })).filter((group) => group.items.length > 0),
-    [business.permissions],
+    [business.permissions, t],
   );
 
   function toggleCollapsed() {
@@ -125,7 +128,9 @@ export function AppSidebar({
               <Sparkles className="h-4 w-4" aria-hidden />
             </span>
             {!collapsed ? (
-              <span className="text-sm font-semibold tracking-tight">Ateno Business</span>
+              <span className="text-sm font-semibold tracking-tight">
+                {t("common.appName")}
+              </span>
             ) : null}
           </Link>
 
@@ -135,7 +140,7 @@ export function AppSidebar({
               variant="ghost"
               size="icon"
               className="hidden h-8 w-8 lg:inline-flex"
-              aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"}
+              aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
               onClick={toggleCollapsed}
             >
               {collapsed ? (
@@ -149,7 +154,7 @@ export function AppSidebar({
               variant="ghost"
               size="icon"
               className="h-8 w-8 lg:hidden"
-              aria-label="Закрыть меню"
+              aria-label={t("nav.closeMenu")}
               onClick={() => onMobileOpenChange(false)}
             >
               <X className="h-4 w-4" />
@@ -159,10 +164,11 @@ export function AppSidebar({
         <SidebarBusinessSwitcher collapsed={collapsed} />
         <div className={cn("mt-3", collapsed && "flex justify-center")}>
           {collapsed ? (
-            <Tooltip label="Сканер">
+            <Tooltip label={t("nav.scanner")}>
               <Link
                 href="/scan"
-                aria-label="Сканер"
+                aria-label={t("nav.scanner")}
+                data-tour="scanner"
                 className="auth-button inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border bg-muted !text-foreground no-underline transition-colors duration-150 hover:bg-muted/80"
                 data-variant="secondary"
                 onClick={() => onMobileOpenChange(false)}
@@ -173,12 +179,13 @@ export function AppSidebar({
           ) : (
             <Link
               href="/scan"
+              data-tour="scanner"
               className="auth-button inline-flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-border bg-muted px-3 text-sm font-medium !text-foreground no-underline transition-colors duration-150 hover:bg-muted/80"
               data-variant="secondary"
               onClick={() => onMobileOpenChange(false)}
             >
               <QrCode className="h-4 w-4" aria-hidden />
-              Сканер
+              {t("nav.scanner")}
             </Link>
           )}
         </div>
@@ -218,7 +225,7 @@ export function AppSidebar({
           {!collapsed ? (
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-foreground">
-                {userName || "Аккаунт"}
+                {userName || t("roles.member")}
               </p>
               <p className="truncate text-xs text-muted-foreground">{userEmail || "—"}</p>
             </div>
@@ -237,11 +244,11 @@ export function AppSidebar({
         <div className="fixed inset-0 z-50 lg:hidden">
           <button
             type="button"
-            aria-label="Закрыть меню"
+            aria-label={t("nav.closeMenu")}
             className="absolute inset-0 bg-foreground/30"
             onClick={() => onMobileOpenChange(false)}
           />
-          <div className="absolute inset-y-0 left-0 w-[min(100%,300px)] shadow-xl">
+          <div className="absolute inset-y-0 left-0 w-[min(100%,300px)] max-w-[85vw] pt-[env(safe-area-inset-top)] shadow-xl">
             <div className="h-full [&_aside]:w-full">{sidebarBody}</div>
           </div>
         </div>

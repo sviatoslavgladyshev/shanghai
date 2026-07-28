@@ -1,4 +1,5 @@
 import type { BusinessAnalytics } from "./api";
+import { formatCurrencyFromMinorUnits } from "./format-business";
 
 function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
@@ -9,46 +10,58 @@ function downloadBlob(filename: string, blob: Blob) {
   URL.revokeObjectURL(url);
 }
 
-function kpiRows(data: BusinessAnalytics): Array<[string, string | number]> {
+function exportBasename(data: BusinessAnalytics) {
+  return `ateno-analytics-${data.from}_${data.to}`;
+}
+
+function kpiRows(data: BusinessAnalytics): Array<[string, string]> {
   return [
-    ["from", data.from],
-    ["to", data.to],
-    ["bookings", data.bookings],
-    ["completed", data.completed],
-    ["today", data.today],
-    ["revenueMinor", data.revenueMinor],
-    ["currency", data.currency],
-    ["likes", data.likes],
-    ["favorites", data.favorites],
-    ["reviews", data.reviews],
-    ["avgRating", data.avgRating],
-    ["messages", data.messages],
-    ["couponsRedeemed", data.couponsRedeemed],
-    ["impressions", data.impressions],
-    ["clicks", data.clicks],
-    ["converts", data.converts],
-    ["ctr", data.ctr],
-    ["funnel.impressions", data.funnel.impressions],
-    ["funnel.clicks", data.funnel.clicks],
-    ["funnel.favoritesOrLikes", data.funnel.favoritesOrLikes],
-    ["funnel.bookings", data.funnel.bookings],
+    ["Период с", data.from],
+    ["Период по", data.to],
+    ["Бронирования", String(data.bookings)],
+    ["Завершённые", String(data.completed)],
+    ["Сегодня", String(data.today)],
+    [
+      "Выручка",
+      formatCurrencyFromMinorUnits(data.revenueMinor, data.currency),
+    ],
+    ["Валюта", data.currency],
+    ["Лайки", String(data.likes)],
+    ["В избранном", String(data.favorites)],
+    ["Отзывы", String(data.reviews)],
+    ["Средняя оценка", String(data.avgRating)],
+    ["Сообщения", String(data.messages)],
+    ["Купоны погашены", String(data.couponsRedeemed)],
+    ["Показы", String(data.impressions)],
+    ["Клики", String(data.clicks)],
+    ["Конверсии", String(data.converts)],
+    ["CTR", `${(data.ctr * 100).toFixed(1)}%`],
+    ["Воронка · показы", String(data.funnel.impressions)],
+    ["Воронка · клики", String(data.funnel.clicks)],
+    ["Воронка · сохранения", String(data.funnel.favoritesOrLikes)],
+    ["Воронка · бронирования", String(data.funnel.bookings)],
   ];
 }
 
 export function exportAnalyticsCsv(data: BusinessAnalytics) {
-  const lines = ["metric,value", ...kpiRows(data).map(([k, v]) => `${k},${v}`)];
+  const lines = [
+    "Метрика,Значение",
+    ...kpiRows(data).map(
+      ([k, v]) => `"${k.replaceAll('"', '""')}","${v.replaceAll('"', '""')}"`,
+    ),
+  ];
   if (data.insights.length) {
-    lines.push("", "insight_id,severity,title,detail");
+    lines.push("", "Рекомендация,Детали");
     for (const tip of data.insights) {
       lines.push(
-        [tip.id, tip.severity, tip.title, tip.detail]
+        [tip.title, tip.detail]
           .map((cell) => `"${String(cell).replaceAll('"', '""')}"`)
           .join(","),
       );
     }
   }
   downloadBlob(
-    `analytics-${data.from}-${data.to}.csv`,
+    `${exportBasename(data)}.csv`,
     new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" }),
   );
 }
@@ -57,17 +70,35 @@ export async function exportAnalyticsExcel(data: BusinessAnalytics) {
   const xlsx = await import("xlsx");
   const book = xlsx.utils.book_new();
   const kpiSheet = xlsx.utils.aoa_to_sheet([
-    ["metric", "value"],
+    ["Метрика", "Значение"],
     ...kpiRows(data),
   ]);
-  xlsx.utils.book_append_sheet(book, kpiSheet, "KPIs");
-  const bookingSheet = xlsx.utils.json_to_sheet(data.series.bookings);
-  xlsx.utils.book_append_sheet(book, bookingSheet, "BookingsSeries");
-  const engagementSheet = xlsx.utils.json_to_sheet(data.series.engagement);
-  xlsx.utils.book_append_sheet(book, engagementSheet, "EngagementSeries");
-  const insightsSheet = xlsx.utils.json_to_sheet(data.insights);
-  xlsx.utils.book_append_sheet(book, insightsSheet, "Insights");
-  xlsx.writeFile(book, `analytics-${data.from}-${data.to}.xlsx`);
+  xlsx.utils.book_append_sheet(book, kpiSheet, "Показатели");
+  const bookingSheet = xlsx.utils.json_to_sheet(
+    data.series.bookings.map((row) => ({
+      Дата: row.day,
+      Бронирования: row.bookings,
+      Выручка: formatCurrencyFromMinorUnits(row.revenueMinor, data.currency),
+    })),
+  );
+  xlsx.utils.book_append_sheet(book, bookingSheet, "Бронирования");
+  const engagementSheet = xlsx.utils.json_to_sheet(
+    data.series.engagement.map((row) => ({
+      Дата: row.day,
+      Показы: row.impressions,
+      Клики: row.clicks,
+      Конверсии: row.converts,
+    })),
+  );
+  xlsx.utils.book_append_sheet(book, engagementSheet, "Вовлечённость");
+  const insightsSheet = xlsx.utils.json_to_sheet(
+    data.insights.map((tip) => ({
+      Рекомендация: tip.title,
+      Детали: tip.detail,
+    })),
+  );
+  xlsx.utils.book_append_sheet(book, insightsSheet, "Рекомендации");
+  xlsx.writeFile(book, `${exportBasename(data)}.xlsx`);
 }
 
 export async function exportAnalyticsPdf(data: BusinessAnalytics) {
@@ -82,16 +113,17 @@ export async function exportAnalyticsPdf(data: BusinessAnalytics) {
   autoTable(doc, {
     startY: 22,
     head: [["Метрика", "Значение"]],
-    body: kpiRows(data).map(([k, v]) => [k, String(v)]),
+    body: kpiRows(data).map(([k, v]) => [k, v]),
   });
-  const afterKpis = (doc as unknown as { lastAutoTable?: { finalY: number } })
-    .lastAutoTable?.finalY ?? 40;
+  const afterKpis =
+    (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable
+      ?.finalY ?? 40;
   if (data.insights.length) {
     autoTable(doc, {
       startY: afterKpis + 8,
-      head: [["Совет", "Детали"]],
+      head: [["Рекомендация", "Детали"]],
       body: data.insights.map((tip) => [tip.title, tip.detail]),
     });
   }
-  doc.save(`analytics-${data.from}-${data.to}.pdf`);
+  doc.save(`${exportBasename(data)}.pdf`);
 }

@@ -1317,7 +1317,10 @@ class BusinessDetailScreen extends StatelessWidget {
                         onTap: () => Navigator.push(
                           context,
                           platformRoute(
-                            CouponDiscoveryScreen(businessId: business.id),
+                            CouponDiscoveryScreen(
+                              businessId: business.id,
+                              businessName: business.name.resolve(),
+                            ),
                           ),
                         ),
                       ),
@@ -1640,10 +1643,7 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
             children: [
               Text(strings.places, style: theme.text.screenTitle),
               const SizedBox(height: 6),
-              Text(
-                strings.searchHint,
-                style: theme.text.caption,
-              ),
+              Text(strings.searchHint, style: theme.text.caption),
               const SizedBox(height: 18),
               _GlassSearchField(
                 placeholder: strings.searchHint,
@@ -1663,8 +1663,9 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
                       separatorBuilder: (context, index) =>
                           const SizedBox(width: 7),
                       itemBuilder: (context, index) {
-                        final category =
-                            index == 0 ? null : categories[index - 1];
+                        final category = index == 0
+                            ? null
+                            : categories[index - 1];
                         return Align(
                           alignment: Alignment.center,
                           child: _GlassChip(
@@ -1694,10 +1695,7 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
                   child: Center(child: CustomLoader(size: 28)),
                 )
               else if (businesses.isEmpty)
-                _EmptyCard(
-                  strings.messagesEmptyTitle,
-                  strings.searchHint,
-                )
+                _EmptyCard(strings.messagesEmptyTitle, strings.searchHint)
               else
                 ...businesses.map(
                   (business) => Padding(

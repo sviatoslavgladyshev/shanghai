@@ -134,18 +134,47 @@ List<Map<String, dynamic>> get previewBookingsMe => [
 List<Map<String, dynamic>> get previewCouponsDiscover => [
   {
     'id': kPreviewCouponId,
-    'title': {'ru': '−20% на чайную церемонию', 'en': '20% off tea ceremony'},
+    'title': {
+      'ru': '−20% на чайную церемонию',
+      'en': '20% off tea ceremony',
+      'zh-Hans': '茶道体验 8 折',
+    },
+    'description': {
+      'ru': 'Скидка действует при бронировании услуги',
+      'en': 'Discount applies when booking the service',
+      'zh-Hans': '预订该服务时可享折扣',
+    },
     'status': 'ACTIVE',
+    'code': 'AT-TEA-20',
+    'starts_at': DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String(),
     'expires_at': _couponExpiry.toIso8601String(),
     'claimed': false,
     'business_id': kPreviewBusinessId,
+    'business_name': {
+      'ru': 'Чайный дом Юйюань',
+      'en': 'Yuyuan Cloud Tea House',
+      'zh-Hans': '豫园云茶馆',
+    },
     'discount_percentage': 20,
     'discount_minor': null,
     'currency': 'CNY',
+    'terms': {
+      'ru': 'Не суммируется с другими акциями. Один купон на визит.',
+      'en': 'Cannot be stacked with other offers. One coupon per visit.',
+      'zh-Hans': '不可与其他优惠叠加。每次到店限用一张。',
+    },
+    'maximum_discount_minor': 8000,
+    'per_customer_limit': 1,
+    'combinable': false,
   },
   {
     'id': '50000000-0000-4000-8000-000000000002',
-    'title': {'ru': 'Скидка ¥50', 'en': '¥50 off'},
+    'title': {'ru': 'Скидка ¥50', 'en': '¥50 off', 'zh-Hans': '立减 ¥50'},
+    'description': {
+      'ru': 'На заказ от ¥200',
+      'en': 'On orders from ¥200',
+      'zh-Hans': '满 ¥200 可用',
+    },
     'status': 'ACTIVE',
     'expires_at': DateTime.now()
         .toUtc()
@@ -153,6 +182,11 @@ List<Map<String, dynamic>> get previewCouponsDiscover => [
         .toIso8601String(),
     'claimed': false,
     'business_id': '10000000-0000-4000-8000-000000000002',
+    'business_name': {
+      'ru': 'Shanghai Noodle Bar',
+      'en': 'Shanghai Noodle Bar',
+      'zh-Hans': '上海面馆',
+    },
     'discount_percentage': null,
     'discount_minor': 5000,
     'currency': 'CNY',
@@ -162,14 +196,41 @@ List<Map<String, dynamic>> get previewCouponsDiscover => [
 List<Map<String, dynamic>> get previewCouponsMe => [
   {
     'id': kPreviewCouponId,
-    'title': {'ru': '−20% на чайную церемонию', 'en': '20% off tea ceremony'},
+    'title': {
+      'ru': '−20% на чайную церемонию',
+      'en': '20% off tea ceremony',
+      'zh-Hans': '茶道体验 8 折',
+    },
+    'description': {
+      'ru': 'Скидка действует при бронировании услуги',
+      'en': 'Discount applies when booking the service',
+      'zh-Hans': '预订该服务时可享折扣',
+    },
+    'terms': {
+      'ru': 'Не суммируется с другими акциями. Один купон на визит.',
+      'en': 'Cannot be stacked with other offers. One coupon per visit.',
+      'zh-Hans': '不可与其他优惠叠加。每次到店限用一张。',
+    },
     'status': 'ACTIVE',
+    'code': 'AT-TEA-20',
+    'starts_at': DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String(),
     'expires_at': _couponExpiry.toIso8601String(),
     'claimed': true,
+    'claim_status': 'CLAIMED',
+    'claimed_at': DateTime.now().toUtc().subtract(const Duration(hours: 2)).toIso8601String(),
     'business_id': kPreviewBusinessId,
+    'business_name': {
+      'ru': 'Чайный дом Юйюань',
+      'en': 'Yuyuan Cloud Tea House',
+      'zh-Hans': '豫园云茶馆',
+    },
     'discount_percentage': 20,
     'discount_minor': null,
     'currency': 'CNY',
+    'minimum_spend_minor': 0,
+    'maximum_discount_minor': 8000,
+    'per_customer_limit': 1,
+    'combinable': false,
   },
 ];
 

@@ -7,6 +7,7 @@ import {
   Badge,
 } from "@/components/ui";
 import type { Membership } from "@/lib/business-context";
+import { useLocale } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import {
   businessInitials,
@@ -27,8 +28,9 @@ export function BusinessListItem({
   disabled?: boolean;
   onSelect: () => void;
 }) {
-  const label = roleLabel(business.role);
-  const meta = roleAccessDescription(business.role);
+  const { locale } = useLocale();
+  const label = roleLabel(business.role, locale);
+  const meta = roleAccessDescription(business.role, locale);
 
   return (
     <button
@@ -54,7 +56,7 @@ export function BusinessListItem({
           <span className="truncate text-sm font-semibold tracking-tight text-foreground sm:text-[15px]">
             {business.businessName}
           </span>
-          {isLastUsed ? <Badge className="shrink-0">Последний</Badge> : null}
+          {isLastUsed ? <Badge className="shrink-0">Last used</Badge> : null}
         </span>
         <span className="mt-1 block truncate text-sm text-muted-foreground">
           {meta}

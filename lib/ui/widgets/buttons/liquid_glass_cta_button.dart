@@ -59,6 +59,10 @@ class LiquidGlassCtaButton extends StatefulWidget {
   /// Impeller.
   final bool liveGlass;
 
+  /// Hairline border around the fill. Set false for a clean solid CTA
+  /// without a frosted white rim.
+  final bool showBorder;
+
   const LiquidGlassCtaButton({
     super.key,
     required this.text,
@@ -75,6 +79,7 @@ class LiquidGlassCtaButton extends StatefulWidget {
     this.fontSize = 16,
     this.iconSize = 18,
     this.liveGlass = true,
+    this.showBorder = true,
   });
 
   @override
@@ -218,10 +223,14 @@ class _LiquidGlassCtaButtonState extends State<LiquidGlassCtaButton> {
                     decoration: BoxDecoration(
                       color: overlayColor ?? outerColor,
                       borderRadius: BorderRadius.circular(innerRadius),
-                      border: Border.all(
-                        color: _isPressed ? pressedBorderColor : borderColor,
-                        width: 1,
-                      ),
+                      border: widget.showBorder
+                          ? Border.all(
+                              color: _isPressed
+                                  ? pressedBorderColor
+                                  : borderColor,
+                              width: 1,
+                            )
+                          : null,
                     ),
                     child: Center(child: buttonContent),
                   ),
@@ -275,10 +284,12 @@ class _LiquidGlassCtaButtonState extends State<LiquidGlassCtaButton> {
                 decoration: BoxDecoration(
                   color: overlayColor,
                   borderRadius: BorderRadius.circular(innerRadius),
-                  border: Border.all(
-                    color: _isPressed ? pressedBorderColor : borderColor,
-                    width: 1,
-                  ),
+                  border: widget.showBorder
+                      ? Border.all(
+                          color: _isPressed ? pressedBorderColor : borderColor,
+                          width: 1,
+                        )
+                      : null,
                 ),
                 child: Center(child: buttonContent),
               ),

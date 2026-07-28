@@ -223,9 +223,13 @@ class _BookingRescheduleScreenState extends State<BookingRescheduleScreen> {
                                   day.year == _selectedDay.year &&
                                   day.month == _selectedDay.month &&
                                   day.day == _selectedDay.day;
-                              return _DayChip(
-                                day: day,
+                              return LiquidGlassDayChip(
+                                weekday: BookingPresentation.shortWeekday(day),
+                                dayLabel: '${day.day}',
                                 selected: selected,
+                                semanticsLabel: BookingPresentation.formatDate(
+                                  day,
+                                ),
                                 onTap: () {
                                   HapticFeedback.selectionClick();
                                   setState(() => _selectedDay = day);
@@ -422,9 +426,11 @@ class _BookingWaitlistScreenState extends State<BookingWaitlistScreen> {
                             day.year == _preferredDay.year &&
                             day.month == _preferredDay.month &&
                             day.day == _preferredDay.day;
-                        return _DayChip(
-                          day: day,
+                        return LiquidGlassDayChip(
+                          weekday: BookingPresentation.shortWeekday(day),
+                          dayLabel: '${day.day}',
                           selected: selected,
+                          semanticsLabel: BookingPresentation.formatDate(day),
                           onTap: () {
                             HapticFeedback.selectionClick();
                             setState(() => _preferredDay = day);
@@ -494,67 +500,6 @@ class _BookingWaitlistScreenState extends State<BookingWaitlistScreen> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _DayChip extends StatelessWidget {
-  final DateTime day;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _DayChip({
-    required this.day,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = context.appTheme;
-    final weekday = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'][day.weekday - 1];
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: BookingPresentation.formatDate(day),
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          width: 64,
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: selected
-                ? theme.accent.withValues(alpha: theme.isDark ? 0.28 : 0.16)
-                : theme.glassCard.withValues(alpha: theme.isDark ? 0.55 : 0.85),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: selected ? theme.accent : theme.glassBorder,
-              width: selected ? 1.2 : 0.8,
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                weekday,
-                style: theme.text.caption.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: selected ? theme.accent : theme.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${day.day}',
-                style: theme.text.label.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: selected ? theme.accent : theme.textPrimary,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

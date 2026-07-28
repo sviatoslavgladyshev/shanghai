@@ -91,7 +91,7 @@ export function AppBootLoader({
       role="status"
       aria-live="polite"
       className={cn(
-        "grid min-h-svh place-items-center bg-background px-6 text-foreground animate-in fade-in duration-200",
+        "grid min-h-svh place-items-center bg-background px-6 text-foreground",
         className,
       )}
     >

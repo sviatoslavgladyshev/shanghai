@@ -8,11 +8,37 @@ import { BusinessProvider } from "@/lib/business-context";
 import { ThemeProvider } from "@/lib/theme";
 import { PortalApiError } from "@/lib/api";
 import { AppBootLoader } from "@/components/loading/app-boot-loader";
+import { LocaleProvider, LocaleSync, useT } from "@/lib/i18n";
 
-export function Providers({ children }: { children: React.ReactNode }) {
-  const [config, setConfig] = useState<RuntimeConfig>();
-  const [configurationError, setConfigurationError] = useState("");
-  const [reloadKey, setReloadKey] = useState(0);
+function BootError({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  const t = useT();
+  return (
+    <AppBootLoader
+      active={false}
+      error={message || t("common.checkConnection")}
+      onRetry={onRetry}
+    />
+  );
+}
+
+function BootLoading() {
+  const t = useT();
+  return <AppBootLoader active label={t("shell.preparing")} />;
+}
+
+function ConfiguredProviders({
+  config,
+  children,
+}: {
+  config: RuntimeConfig;
+  children: React.ReactNode;
+}) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -27,6 +53,25 @@ export function Providers({ children }: { children: React.ReactNode }) {
         },
       }),
   );
+
+  return (
+    <ThemeProvider>
+      <CognitoAuthProvider config={config}>
+        <QueryClientProvider client={queryClient}>
+          <BusinessProvider>
+            <LocaleSync />
+            {children}
+          </BusinessProvider>
+        </QueryClientProvider>
+      </CognitoAuthProvider>
+    </ThemeProvider>
+  );
+}
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  const [config, setConfig] = useState<RuntimeConfig>();
+  const [configurationError, setConfigurationError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,27 +93,18 @@ export function Providers({ children }: { children: React.ReactNode }) {
     };
   }, [reloadKey]);
 
-  if (configurationError) {
-    return (
-      <AppBootLoader
-        active={false}
-        error={configurationError || "Проверьте соединение и повторите попытку."}
-        onRetry={() => setReloadKey((value) => value + 1)}
-      />
-    );
-  }
-
-  if (!config) {
-    return <AppBootLoader active label="Подготавливаем рабочее пространство…" />;
-  }
-
   return (
-    <ThemeProvider>
-      <CognitoAuthProvider config={config}>
-        <QueryClientProvider client={queryClient}>
-          <BusinessProvider>{children}</BusinessProvider>
-        </QueryClientProvider>
-      </CognitoAuthProvider>
-    </ThemeProvider>
+    <LocaleProvider>
+      {configurationError ? (
+        <BootError
+          message={configurationError}
+          onRetry={() => setReloadKey((value) => value + 1)}
+        />
+      ) : !config ? (
+        <BootLoading />
+      ) : (
+        <ConfiguredProviders config={config}>{children}</ConfiguredProviders>
+      )}
+    </LocaleProvider>
   );
 }

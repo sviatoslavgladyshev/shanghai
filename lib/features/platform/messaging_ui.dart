@@ -86,16 +86,15 @@ class ConversationAvatar extends StatelessWidget {
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: t.accent.withValues(alpha: t.isDark ? 0.22 : 0.12),
-                border: Border.all(
-                  color: t.accent.withValues(alpha: 0.28),
-                  width: 0.8,
-                ),
+                color: t.isDark
+                    ? AppColors.white.withValues(alpha: 0.08)
+                    : t.muted,
+                border: Border.all(color: t.glassBorder, width: 0.8),
               ),
               child: Text(
                 initials,
                 style: t.text.label.copyWith(
-                  color: t.accent,
+                  color: t.textPrimary,
                   fontWeight: FontWeight.w700,
                   fontSize: size * 0.32,
                 ),
@@ -115,9 +114,7 @@ class ConversationAvatar extends StatelessWidget {
                       ? const Color(0xFF22C55E)
                       : t.textMuted.withValues(alpha: 0.85),
                   border: Border.all(
-                    color: t.isDark
-                        ? const Color(0xFF1C1C22)
-                        : AppColors.white,
+                    color: t.isDark ? const Color(0xFF1C1C22) : AppColors.white,
                     width: 2,
                   ),
                 ),
@@ -196,8 +193,9 @@ class _ConversationListCardState extends State<ConversationListCard> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.text.title.copyWith(
-                              fontWeight:
-                                  unread ? FontWeight.w700 : FontWeight.w600,
+                              fontWeight: unread
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
                               fontSize: 16,
                               height: 1.2,
                             ),
@@ -223,8 +221,9 @@ class _ConversationListCardState extends State<ConversationListCard> {
                         overflow: TextOverflow.ellipsis,
                         style: t.text.caption.copyWith(
                           color: unread ? t.textPrimary : t.textSecondary,
-                          fontWeight:
-                              unread ? FontWeight.w500 : FontWeight.w400,
+                          fontWeight: unread
+                              ? FontWeight.w500
+                              : FontWeight.w400,
                           height: 1.25,
                         ),
                       ),

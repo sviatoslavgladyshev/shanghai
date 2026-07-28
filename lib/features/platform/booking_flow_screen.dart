@@ -279,24 +279,33 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
       color: theme.background,
       child: SafeArea(
         bottom: false,
-        child: Column(
+        child: Stack(
           children: [
-            AppNavHeader(title: strings.bookingFlowTitle),
-            Expanded(child: _buildBody(context, strings, theme)),
+            Column(
+              children: [
+                AppNavHeader(title: strings.bookingFlowTitle),
+                Expanded(child: _buildBody(context, strings, theme)),
+              ],
+            ),
             if (!_bootstrapping &&
                 _error == null &&
                 _services.isNotEmpty &&
                 _locations.isNotEmpty)
-              BookingConfirmationFooter(
-                label: strings.bookingFlowConfirm,
-                enabled: _canConfirm,
-                submitting: _submitting,
-                hint: _showIncompleteHint && !_canConfirm
-                    ? strings.bookingFlowIncomplete
-                    : (_submitError != null
-                          ? strings.bookingFlowSubmitFailed
-                          : null),
-                onConfirm: _confirm,
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: BookingConfirmationFooter(
+                  label: strings.bookingFlowConfirm,
+                  enabled: _canConfirm,
+                  submitting: _submitting,
+                  hint: _showIncompleteHint && !_canConfirm
+                      ? strings.bookingFlowIncomplete
+                      : (_submitError != null
+                            ? strings.bookingFlowSubmitFailed
+                            : null),
+                  onConfirm: _confirm,
+                ),
               ),
           ],
         ),
@@ -377,15 +386,9 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
       final timeLabel = starts == null
           ? '—'
           : BookingPresentation.formatTime(starts);
-      final nextDay =
-          starts != null &&
-              BookingPresentation.isNextCalendarDay(_selectedDate, starts)
-          ? strings.bookingFlowNextDay
-          : null;
       return BookingTimeSlotOption(
         id: id,
         timeLabel: timeLabel,
-        nextDayLabel: nextDay,
         selected: identical(raw, _slot),
         onTap: () => setState(() {
           _slot = raw;
@@ -418,7 +421,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
           businessName: widget.businessName,
           subtitle: strings.bookingFlowSubtitle,
         ),
-        const SizedBox(height: 32),
+        const SizedBox(height: AppDimens.gapL),
         BookingFlowSection(
           title: strings.bookingFlowService,
           child: LiquidSegmentedSelector(
@@ -434,7 +437,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
             },
           ),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: AppDimens.gapL),
         BookingFlowSection(
           title: strings.bookingFlowLocation,
           contextLabel: locationParts.context,
@@ -449,7 +452,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
           ),
         ),
         if (_staff.isNotEmpty) ...[
-          const SizedBox(height: 28),
+          const SizedBox(height: AppDimens.gapL),
           BookingFlowSection(
             title: strings.bookingFlowStaff,
             child: LiquidSegmentedSelector(
@@ -471,7 +474,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
             ),
           ),
         ],
-        const SizedBox(height: 28),
+        const SizedBox(height: AppDimens.gapL),
         BookingFlowSection(
           title: strings.bookingFlowDate,
           child: BookingDateStrip(
@@ -483,7 +486,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
             },
           ),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: AppDimens.gapL),
         BookingFlowSection(
           title: strings.bookingFlowGuests,
           child: GuestStepper(
@@ -498,7 +501,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
             },
           ),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: AppDimens.gapL),
         BookingTimeSelector(
           title: strings.bookingFlowAvailableTimes,
           contextLine:
@@ -508,7 +511,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
           emptyLabel: strings.bookingFlowNoTimes,
           slots: slotOptions,
         ),
-        const SizedBox(height: 32),
+        const SizedBox(height: AppDimens.gapL),
         BookingSummaryCard(
           title: strings.bookingFlowSummary,
           service: _serviceLabel(_service),
@@ -517,7 +520,7 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
           time: summaryTime,
           guests: BookingPresentation.formatGuests(_partySize),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: AppDimens.gapS),
       ],
     );
   }

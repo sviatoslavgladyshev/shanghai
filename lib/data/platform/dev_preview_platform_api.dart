@@ -202,15 +202,119 @@ class DevPreviewPlatformApi implements PlatformApi {
       final id = segments[1];
       final token = 'preview${id.replaceAll('-', '').substring(0, 16)}';
       final shareUrl = 'http://localhost:3002/c/$token';
+      Map<String, dynamic>? coupon;
+      for (final row in [..._couponsMe, ..._couponsDiscover]) {
+        if (row['id'] == id) {
+          coupon = row;
+          row['share_token'] = token;
+          break;
+        }
+      }
+      coupon ??= Map<String, dynamic>.from(previewCouponsMe.first);
+      coupon['share_token'] = token;
+      String pickLocalized(dynamic value, String fallback) {
+        if (value is Map) {
+          for (final key in const ['ru', 'en', 'zh-Hans', 'zh']) {
+            final entry = value[key]?.toString().trim();
+            if (entry != null && entry.isNotEmpty) return entry;
+          }
+          for (final entry in value.values) {
+            final text = entry?.toString().trim() ?? '';
+            if (text.isNotEmpty) return text;
+          }
+        }
+        final text = value?.toString().trim() ?? '';
+        return text.isEmpty ? fallback : text;
+      }
+
+      final business = pickLocalized(coupon['business_name'], 'Ateno');
+      final title = pickLocalized(coupon['title'], 'Ateno coupon');
+      final percentage = coupon['discount_percentage'];
+      final discount = percentage == null
+          ? null
+          : '−${percentage.toString().replaceAll(RegExp(r'\.0$'), '')}%';
+      final code = coupon['code']?.toString();
+      final expires = coupon['expires_at']?.toString() ?? '';
+      final shareLines = <String>[
+        business,
+        [?discount, title].join(' · '),
+        if (code != null && code.isNotEmpty) 'Код: $code',
+        if (expires.isNotEmpty) 'До: $expires',
+        '',
+        shareUrl,
+      ];
       return {
         'token': token,
         'shareUrl': shareUrl,
-        'shareText': 'Купон Ateno\n\n$shareUrl',
+        'shareText': shareLines.join('\n'),
+      };
+    }
+
+    if (method == 'GET' &&
+        segments.length == 3 &&
+        segments[0] == 'public' &&
+        segments[1] == 'coupons') {
+      final token = segments[2];
+      Map<String, dynamic>? coupon;
+      for (final row in [..._couponsMe, ..._couponsDiscover]) {
+        if (row['share_token'] == token) {
+          coupon = row;
+          break;
+        }
+      }
+      if (coupon == null) {
+        throw const PlatformApiException(
+          'SHARE_NOT_FOUND',
+          'Shared coupon was not found.',
+          404,
+        );
+      }
+      String pickLocalized(dynamic value, String fallback) {
+        if (value is Map) {
+          for (final key in const ['ru', 'en', 'zh-Hans', 'zh']) {
+            final entry = value[key]?.toString().trim();
+            if (entry != null && entry.isNotEmpty) return entry;
+          }
+        }
+        final text = value?.toString().trim() ?? '';
+        return text.isEmpty ? fallback : text;
+      }
+
+      final percentage = coupon['discount_percentage'];
+      return {
+        'title': pickLocalized(coupon['title'], 'Ateno coupon'),
+        'description': pickLocalized(coupon['description'], ''),
+        'businessName': pickLocalized(coupon['business_name'], 'Ateno'),
+        'type': coupon['type'] ?? 'PERCENTAGE_DISCOUNT',
+        'status': coupon['status'] ?? 'ACTIVE',
+        'code': coupon['code'],
+        'discountLabel': percentage == null
+            ? null
+            : '−${percentage.toString().replaceAll(RegExp(r'\.0$'), '')}%',
+        'startsAt':
+            coupon['starts_at'] ?? DateTime.now().toUtc().toIso8601String(),
+        'expiresAt': coupon['expires_at'],
+        'expiresLabel': coupon['expires_at']?.toString(),
+        'termsExcerpt': pickLocalized(coupon['terms'], ''),
       };
     }
 
     if (method == 'GET' && normalized == '/coupons/me') {
       return List<Map<String, dynamic>>.from(_couponsMe);
+    }
+    if (method == 'GET' &&
+        segments.length == 2 &&
+        segments[0] == 'coupons' &&
+        segments[1] != 'me') {
+      final id = segments[1];
+      for (final row in [..._couponsMe, ..._couponsDiscover]) {
+        if (row['id'] == id) return Map<String, dynamic>.from(row);
+      }
+      throw const PlatformApiException(
+        'COUPON_NOT_FOUND',
+        'Coupon was not found.',
+        404,
+      );
     }
     if (method == 'GET' && normalized == '/coupons') {
       final businessId = query?['businessId'];
@@ -228,16 +332,42 @@ class DevPreviewPlatformApi implements PlatformApi {
         segments[2] == 'claim') {
       final id = segments[1];
       for (final row in _couponsDiscover) {
-        if (row['id'] == id) row['claimed'] = true;
+        if (row['id'] == id) {
+          row['claimed'] = true;
+          row['claim_status'] = 'CLAIMED';
+          row['claimed_at'] ??= DateTime.now().toUtc().toIso8601String();
+        }
       }
       final claimed = _couponsDiscover.firstWhere(
         (row) => row['id'] == id,
         orElse: () => previewCouponsDiscover.first,
       );
       if (!_couponsMe.any((row) => row['id'] == id)) {
-        _couponsMe.add({...claimed, 'claimed': true});
+        _couponsMe.add({
+          ...claimed,
+          'claimed': true,
+          'claim_status': 'CLAIMED',
+          'claimed_at':
+              claimed['claimed_at'] ??
+              DateTime.now().toUtc().toIso8601String(),
+        });
       }
       return {'ok': true};
+    }
+    if (method == 'DELETE' &&
+        segments.length == 3 &&
+        segments[0] == 'coupons' &&
+        segments[2] == 'claim') {
+      final id = segments[1];
+      _couponsMe.removeWhere((row) => row['id'] == id);
+      for (final row in _couponsDiscover) {
+        if (row['id'] == id) {
+          row['claimed'] = false;
+          row.remove('claim_status');
+          row.remove('claimed_at');
+        }
+      }
+      return {'couponId': id, 'status': 'REMOVED'};
     }
 
     if (method == 'GET' && normalized == '/conversations') {

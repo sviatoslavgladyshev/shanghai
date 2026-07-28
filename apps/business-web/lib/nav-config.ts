@@ -14,13 +14,17 @@ import {
   Users,
   Utensils,
 } from "lucide-react";
+import { PAGE_TITLES } from "@/lib/page-titles";
+
+export { PAGE_TITLES };
 
 export type NavBadgeKind = "notifications" | "messages";
 
 export type NavItemConfig = {
   id: string;
   href: string;
-  label: string;
+  /** i18n key under `nav.*` */
+  labelKey: string;
   icon: LucideIcon;
   badge?: NavBadgeKind;
   permission?: string;
@@ -28,90 +32,73 @@ export type NavItemConfig = {
 
 export type NavGroupConfig = {
   id: string;
-  label: string;
+  /** i18n key under `nav.*` */
+  labelKey: string;
   collapsible: boolean;
   items: NavItemConfig[];
-};
-
-export const PAGE_TITLES: Record<string, string> = {
-  overview: "Обзор",
-  calendar: "Календарь",
-  bookings: "Бронирования",
-  scan: "Сканер",
-  messages: "Сообщения",
-  catalog: "Каталог",
-  services: "Услуги",
-  staff: "Сотрудники",
-  availability: "Доступность",
-  coupons: "Купоны",
-  customers: "Клиенты",
-  notifications: "Уведомления",
-  analytics: "Аналитика",
-  locations: "Локации",
-  settings: "Настройки",
 };
 
 export const NAV_GROUPS: NavGroupConfig[] = [
   {
     id: "overview",
-    label: "Обзор",
+    labelKey: "nav.overview",
     collapsible: false,
     items: [
       {
         id: "overview",
         href: "/overview",
-        label: "Обзор",
+        labelKey: "nav.overview",
         icon: LayoutDashboard,
       },
     ],
   },
   {
     id: "operations",
-    label: "Операции",
+    labelKey: "nav.operations",
     collapsible: true,
     items: [
       {
         id: "bookings",
         href: "/bookings",
-        label: "Бронирования",
+        labelKey: "nav.bookings",
         icon: CalendarRange,
       },
       {
         id: "calendar",
         href: "/calendar",
-        label: "Календарь",
+        labelKey: "nav.calendar",
         icon: CalendarDays,
       },
       {
         id: "availability",
         href: "/availability",
-        label: "Доступность",
+        labelKey: "nav.availability",
         icon: Clock3,
       },
     ],
   },
   {
     id: "customers",
-    label: "Клиенты",
+    labelKey: "nav.customersGroup",
     collapsible: true,
     items: [
       {
         id: "messages",
         href: "/messages",
-        label: "Сообщения",
+        labelKey: "nav.messages",
         icon: MessageCircle,
         badge: "messages",
       },
       {
         id: "customers",
         href: "/customers",
-        label: "Клиенты",
+        labelKey: "nav.customers",
         icon: Users,
       },
       {
         id: "notifications",
         href: "/notifications",
-        label: "Уведомления",
+        labelKey: "nav.notifications",
         icon: Bell,
         badge: "notifications",
       },
@@ -119,70 +106,70 @@ export const NAV_GROUPS: NavGroupConfig[] = [
   },
   {
     id: "business",
-    label: "Бизнес",
+    labelKey: "nav.business",
     collapsible: true,
     items: [
       {
         id: "services",
         href: "/services",
-        label: "Услуги",
+        labelKey: "nav.services",
         icon: Utensils,
       },
       {
         id: "catalog",
         href: "/catalog",
-        label: "Каталог",
+        labelKey: "nav.catalog",
         icon: BookOpen,
       },
       {
         id: "coupons",
         href: "/coupons",
-        label: "Купоны",
+        labelKey: "nav.coupons",
         icon: Tags,
       },
       {
         id: "locations",
         href: "/locations",
-        label: "Локации",
+        labelKey: "nav.locations",
         icon: MapPin,
       },
     ],
   },
   {
     id: "team",
-    label: "Команда",
+    labelKey: "nav.team",
     collapsible: true,
     items: [
       {
         id: "staff",
         href: "/staff",
-        label: "Сотрудники",
+        labelKey: "nav.staff",
         icon: Users,
       },
     ],
   },
   {
     id: "insights",
-    label: "Аналитика",
+    labelKey: "nav.insights",
     collapsible: false,
     items: [
       {
         id: "analytics",
         href: "/analytics",
-        label: "Аналитика",
+        labelKey: "nav.analytics",
         icon: ChartNoAxesCombined,
       },
     ],
   },
   {
     id: "settings",
-    label: "Настройки",
+    labelKey: "nav.settings",
     collapsible: false,
     items: [
       {
         id: "settings",
         href: "/settings",
-        label: "Настройки",
+        labelKey: "nav.settings",
         icon: Settings,
       },
     ],
@@ -191,8 +178,14 @@ export const NAV_GROUPS: NavGroupConfig[] = [
 
 export function findActiveGroupId(pathname: string): string | undefined {
   const normalized = pathname.replace(/\/$/, "") || "/";
+  const effective = normalized === "/" ? "/overview" : normalized;
   for (const group of NAV_GROUPS) {
-    if (group.items.some((item) => normalized === item.href || normalized.startsWith(`${item.href}/`))) {
+    if (
+      group.items.some(
+        (item) =>
+          effective === item.href || effective.startsWith(`${item.href}/`),
+      )
+    ) {
       return group.id;
     }
   }
@@ -212,4 +205,8 @@ export function formatBadgeCount(count: number): string {
   if (count <= 0) return "";
   if (count > 99) return "99+";
   return String(count);
+}
+
+export function pageTitleKey(section: string): string {
+  return `pages.${section}.title`;
 }

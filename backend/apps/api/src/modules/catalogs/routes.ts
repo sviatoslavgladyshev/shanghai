@@ -352,6 +352,53 @@ export async function catalogRoutes(app: FastifyInstance) {
     return reply.code(201).send({ data: row });
   });
 
+  app.patch("/business/catalog-sections/:sectionId", async (request) => {
+    const { sectionId } = z.object({ sectionId: uuid }).parse(request.params);
+    const body = z
+      .object({
+        businessId: uuid,
+        title: localized.optional(),
+        sortOrder: z.number().int().optional(),
+      })
+      .parse(request.body);
+    await requireBusinessPermission(pool, request, body.businessId, "business.update");
+    const row = (
+      await pool.query(
+        `UPDATE catalog_sections s
+            SET title=COALESCE($3::jsonb,s.title),
+                sort_order=COALESCE($4,s.sort_order)
+           FROM business_catalogs c
+          WHERE s.id=$1 AND s.catalog_id=c.id AND c.business_id=$2
+          RETURNING s.*`,
+        [
+          sectionId,
+          body.businessId,
+          body.title ? JSON.stringify(body.title) : null,
+          body.sortOrder ?? null,
+        ],
+      )
+    ).rows[0];
+    if (!row) throw new ApiError(404, "CATALOG_SECTION_NOT_FOUND", "Section was not found.");
+    return { data: row };
+  });
+
+  app.delete("/business/catalog-sections/:sectionId", async (request) => {
+    const { sectionId } = z.object({ sectionId: uuid }).parse(request.params);
+    const body = z.object({ businessId: uuid }).parse(request.body ?? {});
+    await requireBusinessPermission(pool, request, body.businessId, "business.update");
+    const result = await pool.query(
+      `DELETE FROM catalog_sections s
+        USING business_catalogs c
+        WHERE s.id=$1 AND s.catalog_id=c.id AND c.business_id=$2
+        RETURNING s.id`,
+      [sectionId, body.businessId],
+    );
+    if (!result.rowCount) {
+      throw new ApiError(404, "CATALOG_SECTION_NOT_FOUND", "Section was not found.");
+    }
+    return { data: { id: sectionId, deleted: true } };
+  });
+
   app.post("/business/catalog-sections/:sectionId/items", async (request, reply) => {
     const { sectionId } = z.object({ sectionId: uuid }).parse(request.params);
     const body = z

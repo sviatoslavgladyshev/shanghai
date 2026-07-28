@@ -187,12 +187,54 @@ function bookingShareText(row: BookingShareRow, shareUrl: string): string {
   ].join("\n");
 }
 
-function couponShareText(
-  title: string,
-  businessName: string,
-  shareUrl: string,
-): string {
-  return [`${title} — ${businessName}`, "", shareUrl].join("\n");
+function couponShareText(input: {
+  title: string;
+  businessName: string;
+  discountLabel: string | null;
+  code: string | null;
+  expiresLabel: string | null;
+  shareUrl: string;
+}): string {
+  const lines = [
+    input.businessName,
+    [input.discountLabel, input.title].filter(Boolean).join(" · "),
+    input.code ? `Код: ${input.code}` : null,
+    input.expiresLabel ? `До: ${input.expiresLabel}` : null,
+  ].filter((line): line is string => Boolean(line && line.trim()));
+  return [...lines, "", input.shareUrl].join("\n");
+}
+
+function couponDiscountLabel(
+  percentage: number | null | undefined,
+  minor: number | null | undefined,
+  currency: string | null | undefined,
+): string | null {
+  if (percentage != null && Number(percentage) > 0) {
+    const value = Number(percentage);
+    const text = Number.isInteger(value) ? String(value) : String(value);
+    return `−${text}%`;
+  }
+  if (minor != null && Number(minor) > 0) {
+    const amount = Number(minor) / 100;
+    const formatted = Number.isInteger(amount)
+      ? String(amount)
+      : amount.toFixed(2).replace(/\.?0+$/, "");
+    return currency === "CNY" || !currency
+      ? `−¥${formatted}`
+      : `−${formatted} ${currency}`;
+  }
+  return null;
+}
+
+function formatCouponExpiry(expiresAt: Date): string {
+  try {
+    return new Intl.DateTimeFormat("ru-RU", {
+      timeZone: "Asia/Shanghai",
+      dateStyle: "long",
+    }).format(expiresAt);
+  } catch {
+    return expiresAt.toISOString().slice(0, 10);
+  }
 }
 
 export async function publicShareRoutes(app: FastifyInstance) {
@@ -277,9 +319,15 @@ export async function publicShareRoutes(app: FastifyInstance) {
       id: string;
       share_token: string | null;
       title: unknown;
+      code: string | null;
+      discount_percentage: number | null;
+      discount_minor: number | null;
+      currency: string | null;
+      expires_at: Date | string;
       business_name: string;
     }>(
-      `SELECT c.id, c.share_token, c.title,
+      `SELECT c.id, c.share_token, c.title, c.code,
+              c.discount_percentage, c.discount_minor, c.currency, c.expires_at,
               biz.public_name AS business_name
          FROM coupons c
          JOIN businesses biz ON biz.id = c.business_id
@@ -313,11 +361,23 @@ export async function publicShareRoutes(app: FastifyInstance) {
     }
     const title = localizedText(coupon.title, "Купон Ateno");
     const shareUrl = couponShareUrl(token);
+    const discountLabel = couponDiscountLabel(
+      coupon.discount_percentage,
+      coupon.discount_minor,
+      coupon.currency,
+    );
     return {
       data: {
         token,
         shareUrl,
-        shareText: couponShareText(title, coupon.business_name, shareUrl),
+        shareText: couponShareText({
+          title,
+          businessName: coupon.business_name,
+          discountLabel,
+          code: coupon.code,
+          expiresLabel: formatCouponExpiry(toDate(coupon.expires_at)),
+          shareUrl,
+        }),
       },
     };
   });
@@ -330,6 +390,7 @@ export async function publicShareRoutes(app: FastifyInstance) {
       terms: unknown;
       type: string;
       status: string;
+      code: string | null;
       discount_percentage: number | null;
       discount_minor: number | null;
       currency: string | null;
@@ -337,7 +398,7 @@ export async function publicShareRoutes(app: FastifyInstance) {
       expires_at: Date | string;
       business_name: string;
     }>(
-      `SELECT c.title, c.description, c.terms, c.type, c.status,
+      `SELECT c.title, c.description, c.terms, c.type, c.status, c.code,
               c.discount_percentage, c.discount_minor, c.currency,
               c.starts_at, c.expires_at,
               biz.public_name AS business_name
@@ -352,12 +413,11 @@ export async function publicShareRoutes(app: FastifyInstance) {
     }
     const title = localizedText(row.title, "Купон Ateno");
     const description = localizedText(row.description);
-    let discountLabel: string | null = null;
-    if (row.discount_percentage != null) {
-      discountLabel = `${row.discount_percentage}%`;
-    } else if (row.discount_minor != null) {
-      discountLabel = `${(row.discount_minor / 100).toFixed(0)} ${row.currency ?? "CNY"}`;
-    }
+    const discountLabel = couponDiscountLabel(
+      row.discount_percentage,
+      row.discount_minor,
+      row.currency,
+    );
     return {
       data: {
         title,
@@ -365,9 +425,11 @@ export async function publicShareRoutes(app: FastifyInstance) {
         businessName: row.business_name,
         type: row.type,
         status: row.status,
+        code: row.code,
         discountLabel,
         startsAt: toDate(row.starts_at).toISOString(),
         expiresAt: toDate(row.expires_at).toISOString(),
+        expiresLabel: formatCouponExpiry(toDate(row.expires_at)),
         termsExcerpt: localizedText(row.terms).slice(0, 280) || null,
       },
     };
@@ -378,6 +440,8 @@ export const __testables = {
   buildBookingIcs,
   bookingShareUrl,
   couponShareUrl,
+  couponShareText,
+  couponDiscountLabel,
   mintShareToken,
   icsStamp,
 };

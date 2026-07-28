@@ -147,6 +147,19 @@ extension AppThemeGlass on AppThemeData {
   Color get glassHighlight =>
       isDark ? const Color(0x12FFFFFF) : const Color(0xE6FFFFFF);
 
+  /// Track fill for [GlassSegmentedControl] — card/glass, never blue-gray.
+  Color get glassSegmentTrack => isDark
+      ? const Color(0xFF080A0D).withValues(alpha: 0.42)
+      : card.withValues(alpha: 0.72);
+
+  /// Sliding indicator fill for [GlassSegmentedControl].
+  Color get glassSegmentIndicator => isDark
+      ? const Color(0x57FFFFFF)
+      : const Color(0xEBFFFFFF);
+
+  /// Shared selected tint for platform choice chips (buttons, dates, times).
+  Color get glassSelectedFill => accent.withValues(alpha: isDark ? 0.28 : 0.16);
+
   Color glassShadow({bool pressed = false}) {
     final alpha = pressed ? (isDark ? 0.34 : 0.10) : (isDark ? 0.3 : 0.12);
     return shadow.withValues(alpha: alpha);

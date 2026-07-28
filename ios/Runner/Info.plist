@@ -72,6 +72,10 @@
 	<string>Ateno China needs calendar access to save your booking as an event.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Ateno needs camera access to scan your room and generate design suggestions.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Ateno China uses your location to show nearby places and build routes while you use the app.</string>
+	<key>NSLocationAlwaysUsageDescription</key>
+	<string>Ateno China uses your location to show nearby places and build routes while you use the app.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Ateno China uses your location to show nearby places and build routes.</string>
 	<key>NSMicrophoneUsageDescription</key>

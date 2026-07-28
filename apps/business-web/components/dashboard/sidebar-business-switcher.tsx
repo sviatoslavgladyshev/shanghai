@@ -8,12 +8,14 @@ import { useBusiness } from "@/lib/business-context";
 import { businessInitials, roleLabel } from "@/components/workspace/role-labels";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "@/components/ui/collapsible";
+import { useLocale } from "@/lib/i18n";
 
 export function SidebarBusinessSwitcher({
   collapsed = false,
 }: {
   collapsed?: boolean;
 }) {
+  const { locale } = useLocale();
   const business = useBusiness();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -63,7 +65,7 @@ export function SidebarBusinessSwitcher({
               {active.businessName}
             </span>
             <span className="block truncate text-xs text-muted-foreground">
-              {roleLabel(active.role)}
+              {roleLabel(active.role, locale)}
             </span>
           </span>
           <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -73,7 +75,7 @@ export function SidebarBusinessSwitcher({
   );
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative" data-tour="business-switcher">
       {collapsed ? <Tooltip label={active.businessName}>{trigger}</Tooltip> : trigger}
 
       {open ? (
@@ -114,7 +116,7 @@ export function SidebarBusinessSwitcher({
                     {item.businessName}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
-                    {roleLabel(item.role)}
+                    {roleLabel(item.role, locale)}
                   </span>
                 </span>
                 {selected ? <Check className="h-4 w-4" aria-hidden /> : null}

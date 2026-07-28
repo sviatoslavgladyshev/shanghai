@@ -1,8 +1,9 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, ScanLine, Search } from "lucide-react";
 import { Button, FormMessage, Input, Label } from "@/components/ui";
+import { cn } from "@/lib/utils";
 
 export function ManualCodeForm({
   value,
@@ -11,6 +12,7 @@ export function ManualCodeForm({
   pending,
   autoFocus,
   fieldError,
+  className,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -18,6 +20,7 @@ export function ManualCodeForm({
   pending?: boolean;
   autoFocus?: boolean;
   fieldError?: string;
+  className?: string;
 }) {
   const [localError, setLocalError] = useState("");
 
@@ -39,31 +42,49 @@ export function ManualCodeForm({
   const error = fieldError || localError;
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-1.5">
-      <Label htmlFor="scan-manual-code" className="text-xs text-muted-foreground">
-        Или введите код
-      </Label>
-      <div className="flex gap-2">
-        <Input
-          id="scan-manual-code"
-          value={value}
-          autoFocus={autoFocus}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="AT-DEMO001"
-          aria-invalid={Boolean(error)}
-          onChange={(event) => {
-            onChange(event.target.value);
-            if (localError) setLocalError("");
-          }}
-          className="h-10 flex-1"
-        />
+    <form onSubmit={handleSubmit} className={cn("space-y-2", className)}>
+      <div className="space-y-0.5">
+        <Label htmlFor="scan-manual-code" className="text-sm font-medium text-foreground">
+          Введите код вручную
+        </Label>
+        <p className="m-0 text-xs text-muted-foreground sm:text-sm">
+          Используйте код бронирования или купона.
+        </p>
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="relative min-w-0 flex-1">
+          <ScanLine
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden
+          />
+          <Input
+            id="scan-manual-code"
+            value={value}
+            autoFocus={autoFocus}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Например, AT-DEMO001"
+            aria-invalid={Boolean(error)}
+            onChange={(event) => {
+              onChange(event.target.value);
+              if (localError) setLocalError("");
+            }}
+            className="h-11 rounded-xl bg-background pl-9"
+          />
+        </div>
         <Button
           type="submit"
           disabled={pending}
-          className="h-10 w-auto min-w-[5.5rem] shrink-0 px-3"
+          className="h-11 w-full shrink-0 rounded-xl px-5 sm:w-auto"
         >
-          {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Найти"}
+          {pending ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <>
+              <Search className="h-4 w-4" aria-hidden />
+              Найти
+            </>
+          )}
         </Button>
       </div>
       <FormMessage>{error}</FormMessage>

@@ -12,7 +12,7 @@ import '../ui/widgets/buttons/toggle.dart' show AppThemeMode;
 // └──────────────────────────────────────────────────────────┘
 
 /// Flip to `true` for UI-only work (debug/profile + APP_ENV=dev_preview).
-const bool _enableDevPreview = true;
+const bool _enableDevPreview = false;
 
 /// Safety net: release builds always run the normal app flow, even if
 /// [_enableDevPreview] was accidentally left on.
@@ -42,7 +42,7 @@ final bool _devPreviewActive =
 ///   'platform_hub'
 ///
 /// Set [_enableDevPreview] to false (or leave APP_ENV=production) for normal flow.
-String? get devPreviewScreen => _devPreviewActive ? 'booking_flow' : null;
+String? get devPreviewScreen => _devPreviewActive ? 'coupon_wallet' : null;
 
 /// Dev-preview only: forces light/dark while previewing.
 /// Set to null to use the real theme mode instead.

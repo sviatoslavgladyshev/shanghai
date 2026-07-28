@@ -54,19 +54,15 @@ class ThemeModeToggle extends StatelessWidget {
       ),
     ];
 
-    final glassColor = theme.isDark
-        ? const Color(0x2EFFFFFF)
-        : const Color(0xFFE4E9EF);
-    final highlightColor = theme.isDark
-        ? const Color(0x38FFFFFF)
-        : const Color(0xFFFFFFFF);
+    final glassColor = theme.glassSegmentTrack;
+    final highlightColor = theme.glassSegmentIndicator;
 
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
         boxShadow: [
           BoxShadow(
-            color: theme.shadow.withValues(alpha: theme.isDark ? 0.32 : 0.12),
+            color: theme.glassShadow(),
             blurRadius: 24,
             offset: const Offset(0, 10),
           ),
@@ -81,7 +77,7 @@ class ThemeModeToggle extends StatelessWidget {
       foregroundDecoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
         border: Border.all(
-          color: theme.isDark ? const Color(0x3DFFFFFF) : theme.glassBorder,
+          color: theme.isDark ? theme.glassControlBorder : theme.glassBorder,
           width: 0.8,
         ),
       ),

@@ -109,6 +109,8 @@ export async function businessManagementRoutes(app: FastifyInstance) {
       `SELECT id,public_name AS name,legal_name AS "legalName",status,
        verification_state AS "verificationState",category,country_region AS "countryRegion",
        city,address,contact_email AS "contactEmail",phone,timezone,description,
+       trial_started_at AS "trialStartedAt",trial_ends_at AS "trialEndsAt",
+       onboarding_required_completed_at AS "onboardingRequiredCompletedAt",
        created_at AS "createdAt" FROM businesses WHERE id=$1`,[businessId]
     )).rows[0];
     if(!business)throw new ApiError(404,"BUSINESS_NOT_FOUND","Business was not found.");
@@ -224,6 +226,64 @@ export async function businessManagementRoutes(app: FastifyInstance) {
       }};
     });
     return reply.code(201).send({data:created});
+  });
+
+  app.post("/businesses/:businessId/trial/start", async request => {
+    const auth = requireUser(request);
+    const { businessId } = z.object({ businessId: uuid }).parse(request.params);
+    await requireBusinessPermission(pool, request, businessId, "billing.manage");
+    const trialDays = 14;
+    const result = await inTransaction(async (client) => {
+      const existing = (
+        await client.query(
+          `SELECT id,
+                  trial_started_at AS "trialStartedAt",
+                  trial_ends_at AS "trialEndsAt",
+                  onboarding_required_completed_at AS "onboardingRequiredCompletedAt"
+             FROM businesses WHERE id=$1 FOR UPDATE`,
+          [businessId],
+        )
+      ).rows[0];
+      if (!existing) {
+        throw new ApiError(404, "BUSINESS_NOT_FOUND", "Business was not found.");
+      }
+      if (existing.trialStartedAt) {
+        return {
+          started: false,
+          trialStartedAt: existing.trialStartedAt,
+          trialEndsAt: existing.trialEndsAt,
+          onboardingRequiredCompletedAt: existing.onboardingRequiredCompletedAt,
+        };
+      }
+      const updated = (
+        await client.query(
+          `UPDATE businesses SET
+             trial_started_at = now(),
+             trial_ends_at = now() + make_interval(days => $2::int),
+             onboarding_required_completed_at = coalesce(onboarding_required_completed_at, now()),
+             updated_at = now()
+           WHERE id=$1
+           RETURNING trial_started_at AS "trialStartedAt",
+                     trial_ends_at AS "trialEndsAt",
+                     onboarding_required_completed_at AS "onboardingRequiredCompletedAt"`,
+          [businessId, trialDays],
+        )
+      ).rows[0];
+      await audit(client, {
+        actor: auth.sub,
+        action: "business.trial_started",
+        businessId,
+        requestId: request.id,
+        metadata: { trialDays },
+      });
+      return {
+        started: true,
+        trialStartedAt: updated.trialStartedAt,
+        trialEndsAt: updated.trialEndsAt,
+        onboardingRequiredCompletedAt: updated.onboardingRequiredCompletedAt,
+      };
+    });
+    return { data: result };
   });
 
   app.get("/businesses/:businessId/members", async request => {

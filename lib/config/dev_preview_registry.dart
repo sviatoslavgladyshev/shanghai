@@ -42,7 +42,10 @@ Widget? buildDevPreview(String name) {
         businessName: 'Чайный дом Юйюань',
       );
     case 'coupons':
-      return CouponDiscoveryScreen(businessId: kDemoTeaHouseId);
+      return CouponDiscoveryScreen(
+        businessId: kDemoTeaHouseId,
+        businessName: kDemoBusinesses.first.name.resolve(),
+      );
     case 'coupon_wallet':
       return const CouponWalletScreen();
     case 'messages':

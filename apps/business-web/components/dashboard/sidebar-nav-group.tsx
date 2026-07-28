@@ -15,13 +15,19 @@ import {
 } from "@/lib/nav-config";
 import { cn } from "@/lib/utils";
 
+type LabeledNavItem = NavItemConfig & { label: string };
+type LabeledNavGroup = Omit<NavGroupConfig, "items"> & {
+  label: string;
+  items: LabeledNavItem[];
+};
+
 function NavLink({
   item,
   active,
   collapsed,
   badgeCount,
 }: {
-  item: NavItemConfig;
+  item: LabeledNavItem;
   active: boolean;
   collapsed: boolean;
   badgeCount?: number;
@@ -32,6 +38,7 @@ function NavLink({
     <Link
       href={item.href}
       aria-current={active ? "page" : undefined}
+      data-tour={item.id}
       className={cn(
         "relative flex items-center gap-2.5 rounded-lg text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
         collapsed ? "h-10 w-10 justify-center" : "min-h-9 px-2.5 py-2",
@@ -50,7 +57,7 @@ function NavLink({
       {collapsed && badge ? (
         <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-primary" aria-hidden />
       ) : null}
-      {badge ? <span className="sr-only">{badge} непрочитанных</span> : null}
+      {badge ? <span className="sr-only">{badge}</span> : null}
     </Link>
   );
 
@@ -68,7 +75,7 @@ export function SidebarNavGroup({
   onOpenChange,
   badges,
 }: {
-  group: NavGroupConfig;
+  group: LabeledNavGroup;
   pathname: string;
   collapsed: boolean;
   open: boolean;
@@ -76,6 +83,7 @@ export function SidebarNavGroup({
   badges: { notifications: number; messages: number };
 }) {
   const normalized = pathname.replace(/\/$/, "") || "/";
+  const effective = normalized === "/" ? "/overview" : normalized;
 
   function badgeFor(item: NavItemConfig) {
     if (item.badge === "notifications") return badges.notifications;
@@ -96,7 +104,7 @@ export function SidebarNavGroup({
             key={item.id}
             item={item}
             collapsed={collapsed}
-            active={normalized === item.href || normalized.startsWith(`${item.href}/`)}
+            active={effective === item.href || effective.startsWith(`${item.href}/`)}
             badgeCount={badgeFor(item)}
           />
         ))}
@@ -126,7 +134,7 @@ export function SidebarNavGroup({
             key={item.id}
             item={item}
             collapsed={false}
-            active={normalized === item.href || normalized.startsWith(`${item.href}/`)}
+            active={effective === item.href || effective.startsWith(`${item.href}/`)}
             badgeCount={badgeFor(item)}
           />
         ))}

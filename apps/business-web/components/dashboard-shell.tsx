@@ -5,20 +5,50 @@ import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { AppSidebar } from "@/components/dashboard/app-sidebar";
 import { DashboardHeader } from "@/components/dashboard/dashboard-header";
+import { AppBootLoader } from "@/components/loading/app-boot-loader";
+import {
+  AppShellSkeleton,
+  type ShellSkeletonVariant,
+} from "@/components/loading/app-shell-skeleton";
 import { useAuth } from "@/lib/auth-context";
 import { useBusiness } from "@/lib/business-context";
 import { apiFetch, type Conversation, type Notification } from "@/lib/api";
+import { useT } from "@/lib/i18n";
+import { notificationDestination } from "@/lib/notification-destination";
 import { cn } from "@/lib/utils";
+
+function skeletonVariantForPath(pathname: string): ShellSkeletonVariant {
+  const path = pathname.replace(/\/$/, "") || "/";
+  if (path.startsWith("/scan")) return "scanner";
+  if (path === "/" || path.startsWith("/overview")) return "overview";
+  if (path.startsWith("/messages")) return "generic";
+  if (
+    path.startsWith("/bookings") ||
+    path.startsWith("/calendar") ||
+    path.startsWith("/customers") ||
+    path.startsWith("/notifications") ||
+    path.startsWith("/availability")
+  ) {
+    return "table";
+  }
+  if (path.startsWith("/settings") || path.startsWith("/onboarding")) {
+    return "form";
+  }
+  return "generic";
+}
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
   const pathname = usePathname();
   const router = useRouter();
   const business = useBusiness();
+  const t = useT();
   const id = business.activeBusinessId;
   const [toast, setToast] = useState<Notification | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const lastUnread = useRef(0);
+  const toastSeeded = useRef(false);
+  const seenToastIds = useRef(new Set<string>());
+  const toastBusinessId = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (!auth.isLoading && !auth.isAuthenticated) {
@@ -27,9 +57,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   }, [auth.isLoading, auth.isAuthenticated, router, pathname]);
 
   useEffect(() => {
-    if (auth.isAuthenticated && !business.isLoading) {
-      if (business.businesses.length === 0) router.replace("/onboarding/business");
-      else if (!business.activeBusinessId) router.replace("/select-business");
+    if (!auth.isAuthenticated || business.isLoading) return;
+    if (business.businesses.length === 0) {
+      router.replace("/onboarding/business");
+      return;
+    }
+    if (!business.activeBusinessId) {
+      router.replace("/select-business");
     }
   }, [
     auth.isAuthenticated,
@@ -85,33 +119,82 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   }, [auth.isAuthenticated]);
 
   useEffect(() => {
-    const count = unread.data?.count ?? 0;
-    if (count > lastUnread.current) {
-      const newest = latest.data?.[0];
-      if (newest) {
-        setToast(newest);
-        window.setTimeout(
-          () => setToast((current) => (current?.id === newest.id ? null : current)),
-          7000,
-        );
-      }
+    if (toastBusinessId.current !== id) {
+      toastBusinessId.current = id;
+      toastSeeded.current = false;
+      seenToastIds.current = new Set();
+      setToast(null);
     }
-    lastUnread.current = count;
-  }, [unread.data?.count, latest.data]);
+  }, [id]);
 
-  if (auth.isLoading || business.isLoading) {
+  useEffect(() => {
+    // Only toast newly arrived unread notifications — never history on refresh/nav.
+    if (!latest.data || unread.data === undefined) return;
+
+    if (!toastSeeded.current) {
+      for (const item of latest.data) seenToastIds.current.add(item.id);
+      toastSeeded.current = true;
+      return;
+    }
+
+    const newest = latest.data.find((item) => !seenToastIds.current.has(item.id));
+    if (!newest || newest.read_at) return;
+
+    seenToastIds.current.add(newest.id);
+
+    const destination = notificationDestination(newest);
+    const destPath = destination.split("?")[0] ?? destination;
+    if (
+      pathname.startsWith(destPath) ||
+      pathname.startsWith("/notifications") ||
+      pathname.startsWith("/scan")
+    ) {
+      return;
+    }
+
+    setToast(newest);
+    window.setTimeout(
+      () =>
+        setToast((current) => (current?.id === newest.id ? null : current)),
+      7000,
+    );
+  }, [latest.data, unread.data, pathname]);
+
+  if (auth.isLoading) {
     return (
-      <main className="grid min-h-svh place-items-center text-muted-foreground">
-        Загружаем рабочее пространство…
-      </main>
+      <AppBootLoader
+        active
+        label={t("shell.checkingSession")}
+        onRetry={() => window.location.reload()}
+      />
     );
   }
-  if (!auth.isAuthenticated) return null;
-  if (!business.activeBusiness) {
+
+  if (!auth.isAuthenticated) {
+    return <AppBootLoader active label={t("shell.redirectingSignIn")} />;
+  }
+
+  if (identity.isError) {
     return (
-      <main className="grid min-h-svh place-items-center text-muted-foreground">
-        Загружаем доступные бизнесы…
-      </main>
+      <AppBootLoader
+        active={false}
+        error={
+          identity.error instanceof Error
+            ? identity.error.message
+            : t("common.checkConnection")
+        }
+        onRetry={() => void identity.refetch()}
+        onSignOut={() => void auth.signOut()}
+      />
+    );
+  }
+
+  if (business.isLoading || !business.activeBusiness) {
+    return (
+      <AppShellSkeleton
+        variant={skeletonVariantForPath(pathname)}
+        message={t("shell.loadingBusiness")}
+      />
     );
   }
 
@@ -141,10 +224,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         />
         <main
           className={cn(
-            "mx-auto w-full max-w-[1440px] min-h-0 flex-1",
-            pathname.startsWith("/scan")
-              ? "overflow-hidden px-3 py-3 sm:px-5 sm:py-3 lg:px-6"
-              : "overflow-y-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-8",
+            "mx-auto w-full max-w-[1440px] min-h-0 min-w-0 flex-1 overflow-x-hidden",
+            pathname.startsWith("/scan") || pathname.startsWith("/messages")
+              ? "flex flex-col overflow-hidden px-4 py-4 sm:px-6 lg:px-8"
+              : "overflow-y-auto px-4 py-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6 lg:px-8",
           )}
         >
           {children}
@@ -155,7 +238,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 z-40 w-[min(100%-2rem,22rem)] rounded-xl border border-border bg-card p-4 shadow-lg"
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-4 right-4 z-40 w-auto max-w-[22rem] rounded-xl border border-border bg-card p-4 shadow-lg sm:left-auto sm:right-5 sm:w-[min(100%-2rem,22rem)]"
         >
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -167,7 +250,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               className="text-xs text-muted-foreground transition-colors hover:text-foreground"
               onClick={() => setToast(null)}
             >
-              Закрыть
+              {t("common.close")}
             </button>
           </div>
           <button
@@ -177,12 +260,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             )}
             onClick={() => {
               setToast(null);
-              router.push(
-                toast.type.includes("MESSAGE") ? "/messages" : "/notifications",
-              );
+              router.push(notificationDestination(toast));
             }}
           >
-            Открыть
+            {t("common.open")}
           </button>
         </div>
       ) : null}

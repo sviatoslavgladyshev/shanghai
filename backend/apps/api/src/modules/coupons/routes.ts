@@ -3,7 +3,7 @@ import { z } from "zod";
 import { pool, inTransaction } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
 import { requireUser } from "../../plugins/auth.js";
-import { createNotificationEvent, requireBusinessAccess } from "../commerce/support.js";
+import { createNotificationEvent, requireBusinessAccess, requireBusinessPermission } from "../commerce/support.js";
 
 const uuid=z.string().uuid();
 const couponBody=z.object({
@@ -20,25 +20,89 @@ const couponBody=z.object({
 });
 
 export async function couponRoutes(app:FastifyInstance){
-  app.get("/coupons",async(request)=>{
-    const query=z.object({businessId:uuid.optional(),limit:z.coerce.number().int().max(100).default(30)}).parse(request.query);
-    const result=await pool.query(
-      `SELECT c.*,exists(SELECT 1 FROM customer_coupons cc WHERE cc.coupon_id=c.id AND cc.customer_id=$1) claimed
-       FROM coupons c WHERE c.active AND c.status='ACTIVE' AND now() BETWEEN c.starts_at AND c.expires_at
-       AND ($2::uuid IS NULL OR c.business_id=$2) AND c.deleted_at IS NULL ORDER BY c.expires_at LIMIT $3`,
-      [request.auth?.sub??null,query.businessId??null,query.limit]);
-    return {data:result.rows};
-  });
   app.get("/coupons/me",async(request)=>{
     const auth=requireUser(request);
-    const result=await pool.query(`SELECT c.*,cc.claimed_at,cc.status claim_status FROM customer_coupons cc JOIN coupons c ON c.id=cc.coupon_id WHERE cc.customer_id=$1 ORDER BY cc.claimed_at DESC`,[auth.sub]);
+    const result=await pool.query(
+      `SELECT c.*,
+              cc.claimed_at,
+              cc.status AS claim_status,
+              true AS claimed,
+              b.public_name AS business_name,
+              (
+                SELECT cr.redeemed_at
+                  FROM coupon_redemptions cr
+                 WHERE cr.coupon_id = c.id
+                   AND cr.customer_id = cc.customer_id
+                   AND cr.status = 'REDEEMED'
+                 ORDER BY cr.redeemed_at DESC
+                 LIMIT 1
+              ) AS redeemed_at
+         FROM customer_coupons cc
+         JOIN coupons c ON c.id = cc.coupon_id
+         JOIN businesses b ON b.id = c.business_id
+        WHERE cc.customer_id = $1
+        ORDER BY
+          CASE
+            WHEN cc.status = 'REDEEMED' THEN 2
+            WHEN c.expires_at <= now() OR c.status = 'EXPIRED' THEN 3
+            ELSE 1
+          END,
+          c.expires_at ASC,
+          cc.claimed_at DESC`,
+      [auth.sub],
+    );
     return {data:result.rows};
   });
   app.get("/coupons/:couponId",async(request)=>{
     const {couponId}=z.object({couponId:uuid}).parse(request.params);
-    const result=await pool.query("SELECT * FROM coupons WHERE id=$1 AND deleted_at IS NULL",[couponId]);
+    const customerId = request.auth?.sub ?? null;
+    const result=await pool.query(
+      `SELECT c.*,
+              b.public_name AS business_name,
+              exists(
+                SELECT 1 FROM customer_coupons cc
+                 WHERE cc.coupon_id = c.id AND cc.customer_id = $2
+              ) AS claimed,
+              (
+                SELECT cc.status FROM customer_coupons cc
+                 WHERE cc.coupon_id = c.id AND cc.customer_id = $2
+                 LIMIT 1
+              ) AS claim_status,
+              (
+                SELECT cc.claimed_at FROM customer_coupons cc
+                 WHERE cc.coupon_id = c.id AND cc.customer_id = $2
+                 LIMIT 1
+              ) AS claimed_at,
+              (
+                SELECT cr.redeemed_at
+                  FROM coupon_redemptions cr
+                 WHERE cr.coupon_id = c.id
+                   AND cr.customer_id = $2
+                   AND cr.status = 'REDEEMED'
+                 ORDER BY cr.redeemed_at DESC
+                 LIMIT 1
+              ) AS redeemed_at
+         FROM coupons c
+         JOIN businesses b ON b.id = c.business_id
+        WHERE c.id = $1 AND c.deleted_at IS NULL`,
+      [couponId, customerId],
+    );
     if(!result.rows[0]) throw new ApiError(404,"COUPON_NOT_FOUND","Coupon was not found.");
     return {data:result.rows[0]};
+  });
+  app.get("/coupons",async(request)=>{
+    const query=z.object({businessId:uuid.optional(),limit:z.coerce.number().int().max(100).default(30)}).parse(request.query);
+    const result=await pool.query(
+      `SELECT c.*,
+              exists(SELECT 1 FROM customer_coupons cc WHERE cc.coupon_id=c.id AND cc.customer_id=$1) claimed,
+              b.public_name AS business_name
+         FROM coupons c
+         JOIN businesses b ON b.id = c.business_id
+        WHERE c.active AND c.status='ACTIVE' AND now() BETWEEN c.starts_at AND c.expires_at
+          AND ($2::uuid IS NULL OR c.business_id=$2) AND c.deleted_at IS NULL
+        ORDER BY c.expires_at LIMIT $3`,
+      [request.auth?.sub??null,query.businessId??null,query.limit]);
+    return {data:result.rows};
   });
   app.post("/coupons/:couponId/claim",async(request)=>{
     const auth=requireUser(request);const {couponId}=z.object({couponId:uuid}).parse(request.params);
@@ -185,7 +249,8 @@ export async function couponRoutes(app:FastifyInstance){
     });
   });
   app.post("/business/coupons",async(request,reply)=>{
-    const body=couponBody.parse(request.body);await requireBusinessAccess(pool,request,body.businessId);
+    const body=couponBody.parse(request.body);
+    await requireBusinessPermission(pool,request,body.businessId,"coupons.manage");
     const result=await pool.query(
       `INSERT INTO coupons(business_id,title,description,terms,type,code,discount_percentage,discount_minor,currency,
        minimum_spend_minor,maximum_discount_minor,total_redemption_limit,per_customer_limit,starts_at,expires_at,
@@ -197,14 +262,74 @@ export async function couponRoutes(app:FastifyInstance){
        body.autoApply,body.firstBookingOnly,body.newCustomerOnly,body.combinable]);
     return reply.code(201).send({data:result.rows[0]});
   });
+  app.patch("/business/coupons/:couponId", async (request) => {
+    const { couponId } = z.object({ couponId: uuid }).parse(request.params);
+    const body = couponBody.partial().extend({
+      businessId: uuid,
+      status: z.enum(["DRAFT","SCHEDULED","ACTIVE","PAUSED","EXPIRED","DISABLED"]).optional(),
+    }).parse(request.body);
+    await requireBusinessPermission(pool, request, body.businessId, "coupons.manage");
+    const row = (await pool.query(
+      `UPDATE coupons SET
+         title=COALESCE($3,title),
+         description=COALESCE($4,description),
+         terms=COALESCE($5,terms),
+         type=COALESCE($6,type),
+         code=COALESCE($7,code),
+         discount_percentage=COALESCE($8,discount_percentage),
+         discount_minor=COALESCE($9,discount_minor),
+         currency=COALESCE($10,currency),
+         minimum_spend_minor=COALESCE($11,minimum_spend_minor),
+         maximum_discount_minor=COALESCE($12,maximum_discount_minor),
+         total_redemption_limit=COALESCE($13,total_redemption_limit),
+         per_customer_limit=COALESCE($14,per_customer_limit),
+         starts_at=COALESCE($15,starts_at),
+         expires_at=COALESCE($16,expires_at),
+         requires_claim=COALESCE($17,requires_claim),
+         auto_apply=COALESCE($18,auto_apply),
+         first_booking_only=COALESCE($19,first_booking_only),
+         new_customer_only=COALESCE($20,new_customer_only),
+         combinable=COALESCE($21,combinable),
+         status=COALESCE($22,status),
+         updated_at=now()
+       WHERE id=$1 AND business_id=$2 AND deleted_at IS NULL
+       RETURNING *`,
+      [
+        couponId, body.businessId,
+        body.title ?? null, body.description ?? null, body.terms ?? null, body.type ?? null,
+        body.code ?? null, body.discountPercentage ?? null, body.discountMinor ?? null,
+        body.currency ?? null, body.minimumSpendMinor ?? null, body.maximumDiscountMinor ?? null,
+        body.totalRedemptionLimit ?? null, body.perCustomerLimit ?? null,
+        body.startsAt ?? null, body.expiresAt ?? null,
+        body.requiresClaim ?? null, body.autoApply ?? null, body.firstBookingOnly ?? null,
+        body.newCustomerOnly ?? null, body.combinable ?? null, body.status ?? null,
+      ],
+    )).rows[0];
+    if (!row) throw new ApiError(404, "COUPON_NOT_FOUND", "Coupon was not found.");
+    return { data: row };
+  });
+  app.post("/business/coupons/:couponId/archive", async (request) => {
+    const { couponId } = z.object({ couponId: uuid }).parse(request.params);
+    const body = z.object({ businessId: uuid }).parse(request.body ?? {});
+    await requireBusinessPermission(pool, request, body.businessId, "coupons.manage");
+    const result = await pool.query(
+      `UPDATE coupons
+          SET status='DISABLED', active=false, deleted_at=now(), updated_at=now()
+        WHERE id=$1 AND business_id=$2 AND deleted_at IS NULL
+        RETURNING *`,
+      [couponId, body.businessId],
+    );
+    if (!result.rowCount) throw new ApiError(404, "COUPON_NOT_FOUND", "Coupon was not found.");
+    return { data: result.rows[0] };
+  });
   app.post("/business/coupons/:couponId/activate",async(request)=>couponStatus(request,"ACTIVE",true));
   app.post("/business/coupons/:couponId/pause",async(request)=>couponStatus(request,"PAUSED",false));
 }
 async function couponStatus(request:any,status:string,active:boolean){
   const {couponId}=z.object({couponId:uuid}).parse(request.params);
-  const c=(await pool.query<any>("SELECT business_id FROM coupons WHERE id=$1",[couponId])).rows[0];
+  const c=(await pool.query<any>("SELECT business_id FROM coupons WHERE id=$1 AND deleted_at IS NULL",[couponId])).rows[0];
   if(!c) throw new ApiError(404,"COUPON_NOT_FOUND","Coupon was not found.");
-  await requireBusinessAccess(pool,request,c.business_id);
+  await requireBusinessPermission(pool,request,c.business_id,"coupons.manage");
   const result=await pool.query("UPDATE coupons SET status=$2,active=$3,updated_at=now() WHERE id=$1 RETURNING *",[couponId,status,active]);
   return {data:result.rows[0]};
 }

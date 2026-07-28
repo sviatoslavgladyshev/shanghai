@@ -9,7 +9,6 @@ import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/auth/cognito_auth_service.dart';
@@ -28,7 +27,6 @@ import '../../services/message_draft_store.dart';
 import '../../services/push_notification_service.dart';
 import '../../services/wallet_pass_service.dart';
 import '../../ui/screens/shared/main_tab_controller.dart';
-import '../../ui/widgets/add_to_apple_wallet_button.dart';
 import '../../ui/widgets/buttons/back_button.dart';
 import '../../ui/widgets/misc/nav_header.dart';
 import '../../ui/widgets/misc/slide_route.dart';
@@ -36,6 +34,7 @@ import '../../ui/widgets/modals/confirm_dialog.dart';
 import 'booking_detail_ui.dart';
 import 'booking_manage_screens.dart';
 import 'booking_ui.dart';
+import 'coupon_ui.dart';
 import 'liquid_platform_ui.dart';
 import 'messaging_sheets.dart';
 import 'messaging_ui.dart';
@@ -44,17 +43,19 @@ PageRoute<T> platformRoute<T>(Widget page) => SlideRoute<T>(page: page);
 
 Future<String?> currentUserSub() async {
   final token = await CognitoAuthService.instance.accessToken();
-  if (token == null) return null;
-  final parts = token.split('.');
-  if (parts.length < 2) return null;
-  try {
-    final normalized = base64Url.normalize(parts[1]);
-    final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
-    if (payload is Map && payload['sub'] != null) {
-      return payload['sub'].toString();
+  if (token != null) {
+    final parts = token.split('.');
+    if (parts.length >= 2) {
+      try {
+        final normalized = base64Url.normalize(parts[1]);
+        final payload = jsonDecode(utf8.decode(base64Url.decode(normalized)));
+        if (payload is Map && payload['sub'] != null) {
+          return payload['sub'].toString();
+        }
+      } catch (_) {}
     }
-  } catch (_) {}
-  return null;
+  }
+  return AppEnvironmentConfig.allowsMockData ? 'preview-user' : null;
 }
 
 class _Page extends StatelessWidget {
@@ -783,296 +784,608 @@ class CouponWalletScreen extends StatefulWidget {
 
 class CouponDiscoveryScreen extends StatefulWidget {
   final String? businessId;
-  const CouponDiscoveryScreen({super.key, this.businessId});
+  final String? businessName;
+  const CouponDiscoveryScreen({super.key, this.businessId, this.businessName});
   @override
   State<CouponDiscoveryScreen> createState() => _CouponDiscoveryScreenState();
 }
 
 class _CouponDiscoveryScreenState extends State<CouponDiscoveryScreen> {
   final api = PlatformApi();
-  late Future<List<CouponSummary>> future;
+  List<CouponSummary> _coupons = const [];
+  bool _loading = true;
+  String? _error;
+  String? _claimingId;
+  final Map<String, String> _claimErrors = {};
+
   @override
   void initState() {
     super.initState();
-    future = load();
+    unawaited(_load());
   }
 
-  Future<List<CouponSummary>> load() async =>
-      ((await api.get(
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final raw =
+          (await api.get(
                 '/coupons',
                 query: widget.businessId == null
                     ? null
                     : {'businessId': widget.businessId!},
               ))
-              as List)
+              as List? ??
+          const [];
+      final coupons = raw
           .map(
             (item) => CouponSummary.fromJson(Map<String, dynamic>.from(item)),
           )
           .toList();
+      if (!mounted) return;
+      setState(() {
+        _coupons = coupons;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'load_failed';
+      });
+    }
+  }
 
-  Future<void> claim(CouponSummary coupon) async {
-    await api.post('/coupons/${coupon.id}/claim');
+  Future<void> _claim(CouponSummary coupon) async {
+    if (_claimingId != null) return;
+    if (coupon.uiState != CouponUiState.available) return;
     setState(() {
-      future = load();
+      _claimingId = coupon.id;
+      _claimErrors.remove(coupon.id);
     });
+    try {
+      await api.post('/coupons/${coupon.id}/claim');
+      if (!mounted) return;
+      setState(() {
+        _claimingId = null;
+        _coupons = [
+          for (final item in _coupons)
+            if (item.id == coupon.id)
+              item.copyWith(claimed: true, claimStatus: 'CLAIMED')
+            else
+              item,
+        ];
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _claimingId = null;
+        _claimErrors[coupon.id] = AppStrings.of(context).couponsSaveFailed;
+      });
+    }
+  }
+
+  String? get _resolvedBusinessName {
+    final override = widget.businessName?.trim();
+    if (override != null && override.isNotEmpty) return override;
+    for (final coupon in _coupons) {
+      final name = coupon.businessName?.trim();
+      if (name != null && name.isNotEmpty) return name;
+    }
+    return null;
   }
 
   @override
-  Widget build(BuildContext context) => _Page(
-    widget.businessId == null ? 'Купоны' : 'Купоны заведения',
-    FutureBuilder<List<CouponSummary>>(
-      future: future,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return _error(
-            context,
-            snapshot.error,
-            () => setState(() {
-              future = load();
-            }),
-          );
-        }
-        if (!snapshot.hasData) {
-          return const Center(child: Text('Загрузка…'));
-        }
-        if (snapshot.data!.isEmpty) {
-          return _unavailableFeature(
-            context,
-            icon: HugeIcons.strokeRoundedCoupon01,
-            title: 'Купонов пока нет',
-            body: widget.businessId == null
-                ? 'Сейчас нет активных предложений. Загляните позже или откройте карточку заведения.'
-                : 'Это заведение ещё не опубликовало купоны. Можно написать бизнесу и спросить о специальных предложениях.',
-            primaryLabel: widget.businessId == null
-                ? 'Назад'
-                : 'Написать бизнесу',
-            onPrimary: widget.businessId == null
-                ? () => Navigator.maybePop(context)
-                : () => Navigator.pushReplacement(
-                    context,
-                    platformRoute(
-                      ConversationsScreen(businessId: widget.businessId!),
-                    ),
-                  ),
-            secondaryLabel: widget.businessId == null ? null : 'Назад',
-            onSecondary: widget.businessId == null
-                ? null
-                : () => Navigator.maybePop(context),
-          );
-        }
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: snapshot.data!
-              .map(
-                (coupon) => LiquidGlassCouponCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              coupon.title,
-                              style: context.appTheme.text.title,
-                            ),
-                          ),
-                          if (coupon.valueLabel != null) ...[
-                            const SizedBox(width: 12),
-                            Text(
-                              coupon.valueLabel!,
-                              style: context.appTheme.text.title.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Действует до ${coupon.expiresAt.toLocal().toString().split(' ').first}',
-                        style: context.appTheme.text.caption,
-                      ),
-                      const SizedBox(height: 14),
-                      LiquidGlassButton(
-                        label: coupon.claimed
-                            ? 'Уже в кошельке'
-                            : 'Сохранить купон',
-                        onTap: coupon.claimed ? null : () => claim(coupon),
-                      ),
-                    ],
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    final title = widget.businessId == null
+        ? strings.couponsGlobalTitle
+        : strings.couponsVenueTitle;
+    return _Page(title, _buildBody(context, strings));
+  }
+
+  Widget _buildBody(BuildContext context, AppStrings strings) {
+    if (_loading && _coupons.isEmpty) {
+      return const CouponsLoadingState();
+    }
+    if (_error != null && _coupons.isEmpty) {
+      return CouponsErrorState(onRetry: _load);
+    }
+    if (_coupons.isEmpty) {
+      return CouponsEmptyState(
+        forBusiness: widget.businessId != null,
+        onPrimary: widget.businessId == null
+            ? () => Navigator.maybePop(context)
+            : () => Navigator.pushReplacement(
+                context,
+                platformRoute(
+                  ConversationsScreen(
+                    businessId: widget.businessId!,
+                    businessName: _resolvedBusinessName,
                   ),
                 ),
-              )
-              .toList(),
-        );
-      },
-    ),
-  );
+              ),
+        onSecondary: widget.businessId == null
+            ? null
+            : () => Navigator.maybePop(context),
+      );
+    }
+
+    final businessName = _resolvedBusinessName;
+    final availableCount = _coupons
+        .where((c) => c.uiState == CouponUiState.available)
+        .length;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      children: [
+        if (businessName != null) ...[
+          CouponsBusinessHeader(
+            businessName: businessName,
+            availableCount: availableCount > 0
+                ? availableCount
+                : _coupons.length,
+          ),
+          const SizedBox(height: 16),
+        ],
+        for (final coupon in _coupons)
+          CouponOfferCard(
+            key: ValueKey(coupon.id),
+            coupon: coupon,
+            businessNameOverride: businessName,
+            claiming: _claimingId == coupon.id,
+            actionError: _claimErrors[coupon.id],
+            onSave: coupon.uiState == CouponUiState.available
+                ? () => unawaited(_claim(coupon))
+                : null,
+            onOpenWallet: coupon.uiState == CouponUiState.saved
+                ? () => Navigator.push(
+                    context,
+                    platformRoute(
+                      CouponDetailsScreen(couponId: coupon.id, initial: coupon),
+                    ),
+                  )
+                : null,
+          ),
+      ],
+    );
+  }
 }
 
 class _CouponWalletScreenState extends State<CouponWalletScreen> {
   final api = PlatformApi();
   late Future<List<CouponSummary>> future;
-  String? userSub;
-  String? walletMessage;
   @override
   void initState() {
     super.initState();
     future = load();
+  }
+
+  Future<List<CouponSummary>> load() async {
+    final raw = (await api.get('/coupons/me')) as List? ?? const [];
+    final coupons = raw
+        .map((e) => CouponSummary.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+    return CouponSummary.sortForWallet(coupons);
+  }
+
+  Future<void> _openDetails(CouponSummary coupon) async {
+    await Navigator.push(
+      context,
+      platformRoute(CouponDetailsScreen(couponId: coupon.id, initial: coupon)),
+    );
+    if (!mounted) return;
+    setState(() => future = load());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    return _Page(
+      strings.couponsWalletTitle,
+      FutureBuilder(
+        future: future,
+        builder: (context, s) {
+          if (s.hasError) {
+            return CouponsErrorState(
+              onRetry: () => setState(() {
+                future = load();
+              }),
+            );
+          }
+          if (!s.hasData) return const CouponsLoadingState();
+          final coupons = s.data!;
+          if (coupons.isEmpty) {
+            return _unavailableFeature(
+              context,
+              icon: HugeIcons.strokeRoundedCoupon01,
+              title: strings.couponsWalletEmptyTitle,
+              body: strings.couponsWalletEmptyBody,
+              primaryLabel: strings.couponsFindAction,
+              onPrimary: () => Navigator.pushReplacement(
+                context,
+                platformRoute(const CouponDiscoveryScreen()),
+              ),
+              secondaryLabel: strings.couponsBack,
+              onSecondary: () => Navigator.maybePop(context),
+            );
+          }
+          final activeCount = coupons
+              .where((c) => c.uiState == CouponUiState.saved)
+              .length;
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            children: [
+              CouponWalletHeader(activeCount: activeCount),
+              for (final coupon in coupons)
+                CouponWalletCard(
+                  key: ValueKey(coupon.id),
+                  coupon: coupon,
+                  onOpen: () => unawaited(_openDetails(coupon)),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class CouponDetailsScreen extends StatefulWidget {
+  final String couponId;
+  final CouponSummary? initial;
+  const CouponDetailsScreen({super.key, required this.couponId, this.initial});
+  @override
+  State<CouponDetailsScreen> createState() => _CouponDetailsScreenState();
+}
+
+class _CouponDetailsScreenState extends State<CouponDetailsScreen> {
+  final api = PlatformApi();
+  final _qrKey = GlobalKey();
+  CouponSummary? coupon;
+  bool loading = true;
+  String? error;
+  String? userSub = AppEnvironmentConfig.allowsMockData ? 'preview-user' : null;
+  String? actionMessage;
+  bool claiming = false;
+  bool removing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    coupon = widget.initial;
+    unawaited(load());
     currentUserSub().then((sub) {
       if (mounted) setState(() => userSub = sub);
     });
   }
 
-  Future<List<CouponSummary>> load() async =>
-      ((await api.get('/coupons/me')) as List)
-          .map((e) => CouponSummary.fromJson(Map<String, dynamic>.from(e)))
-          .toList();
+  Future<void> load() async {
+    setState(() {
+      loading = coupon == null;
+      error = null;
+    });
+    try {
+      final raw = await api.get('/coupons/${widget.couponId}');
+      if (!mounted) return;
+      setState(() {
+        coupon = CouponSummary.fromJson(Map<String, dynamic>.from(raw as Map));
+        loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        loading = false;
+        if (coupon == null) error = '$e';
+      });
+    }
+  }
+
+  Future<void> _claim() async {
+    if (claiming || coupon == null) return;
+    if (coupon!.uiState != CouponUiState.available) return;
+    setState(() => claiming = true);
+    try {
+      await api.post('/coupons/${widget.couponId}/claim');
+      if (!mounted) return;
+      setState(() {
+        claiming = false;
+        coupon = coupon!.copyWith(
+          claimed: true,
+          claimStatus: 'CLAIMED',
+          claimedAt: DateTime.now(),
+        );
+        actionMessage = AppStrings.of(context).couponsSavedState;
+      });
+      await load();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        claiming = false;
+        actionMessage = AppStrings.of(context).couponsSaveFailed;
+      });
+    }
+  }
+
+  Future<void> _remove() async {
+    if (removing || coupon == null) return;
+    final strings = AppStrings.of(context);
+    final confirmed = await showConfirmDialog(
+      context,
+      title: strings.couponsRemoveConfirmTitle,
+      body: strings.couponsRemoveConfirmBody,
+      confirmLabel: strings.couponsRemoveAction,
+      isDestructive: true,
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => removing = true);
+    try {
+      await api.delete('/coupons/${widget.couponId}/claim');
+      if (!mounted) return;
+      Navigator.maybePop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        removing = false;
+        actionMessage = '$e';
+      });
+    }
+  }
+
+  Future<void> _share(Rect origin) async {
+    final c = coupon;
+    if (c == null) return;
+    await shareCouponSummary(
+      couponId: c.id,
+      title: c.offerTitle,
+      businessName: c.businessName,
+      discountLabel: c.valueLabel,
+      code: c.code,
+      expiresAt: c.expiresAt,
+      sharePositionOrigin: origin,
+    );
+  }
+
+  Future<void> _openBusiness() async {
+    final id = coupon?.businessId;
+    if (id == null || id.isEmpty) return;
+    try {
+      final business = await DiscoveryRepositories.current.findBusinessById(id);
+      if (!mounted || business == null) return;
+      await Navigator.push(
+        context,
+        platformRoute(BusinessDetailScreen(business: business)),
+      );
+    } catch (e) {
+      if (mounted) setState(() => actionMessage = '$e');
+    }
+  }
+
+  Future<void> _showQr() async {
+    final payload = coupon?.redemptionQrPayload(userSub);
+    if (payload == null) return;
+    if (!mounted) return;
+    final strings = AppStrings.of(context);
+    final name = coupon?.businessName?.trim().isNotEmpty == true
+        ? coupon!.businessName!.trim()
+        : strings.couponsBusinessFallback;
+    await showCouponQrOverlay(
+      context,
+      qrPayload: payload,
+      code: coupon?.code,
+      businessName: name,
+    );
+  }
+
+  BookingCalendarEvent _couponCalendarEvent(CouponSummary c) {
+    final strings = AppStrings.of(context);
+    final business = c.businessName?.trim().isNotEmpty == true
+        ? c.businessName!.trim()
+        : strings.couponsBusinessFallback;
+    final ends = c.expiresAt.toUtc();
+    final starts = ends.subtract(const Duration(hours: 1));
+    return BookingCalendarEvent(
+      title: 'Ateno · $business · ${c.offerTitle}',
+      description:
+          '${strings.couponsCodeLabel}: ${c.code ?? c.id}\n'
+          '${strings.couponsValidUntil(BookingPresentation.formatDateLong(c.expiresAt))}',
+      location: business,
+      startsAt: starts,
+      endsAt: ends,
+      uid: 'ateno-coupon-${c.id}@ateno.china',
+    );
+  }
+
+  Future<void> _pickCouponCalendar(Rect anchor) async {
+    final c = coupon;
+    if (c == null) return;
+    final choice = await showBookingCalendarMenu(context, anchor: anchor);
+    if (!mounted || choice == null) return;
+    final strings = AppStrings.of(context);
+    final event = _couponCalendarEvent(c);
+    try {
+      switch (choice) {
+        case BookingCalendarChoice.apple:
+          final saved = await BookingCalendarService.instance
+              .addToAppleCalendar(event, sharePositionOrigin: anchor);
+          if (!mounted || !saved) return;
+          setState(() => actionMessage = strings.bookingCalendarOpened);
+        case BookingCalendarChoice.google:
+          await BookingCalendarService.instance.addToGoogleCalendar(event);
+          if (!mounted) return;
+          setState(() => actionMessage = strings.bookingCalendarOpened);
+        case BookingCalendarChoice.outlook:
+          await BookingCalendarService.instance.addToOutlookCalendar(event);
+          if (!mounted) return;
+          setState(() => actionMessage = strings.bookingCalendarOpened);
+      }
+    } catch (e) {
+      if (mounted) setState(() => actionMessage = '$e');
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => _Page(
-    'Кошелёк купонов',
-    FutureBuilder(
-      future: future,
-      builder: (context, s) {
-        if (s.hasError) {
-          return _error(
-            context,
-            s.error,
-            () => setState(() {
-              future = load();
-            }),
-          );
-        }
-        if (!s.hasData) return const Center(child: Text('Загрузка…'));
-        if (s.data!.isEmpty) {
-          return _unavailableFeature(
-            context,
-            icon: HugeIcons.strokeRoundedCoupon01,
-            title: 'Кошелёк пуст',
-            body:
-                'Сохранённых купонов пока нет. Откройте карточку заведения и заберите предложение, когда оно появится.',
-            primaryLabel: 'Найти купоны',
-            onPrimary: () => Navigator.pushReplacement(
-              context,
-              platformRoute(const CouponDiscoveryScreen()),
-            ),
-            secondaryLabel: 'Назад',
-            onSecondary: () => Navigator.maybePop(context),
-          );
-        }
-        return ListView(
-          padding: const EdgeInsets.all(16),
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    final strings = AppStrings.of(context);
+    final c = coupon;
+    final qrPayload = c?.redemptionQrPayload(userSub);
+    // Sticky only for unsaved coupons — QR is already visible when redeemable.
+    final showSticky = c != null && c.uiState == CouponUiState.available;
+    final stickyLabel = claiming
+        ? strings.couponsSaving
+        : strings.couponsSaveAction;
+
+    return ColoredBox(
+      color: theme.background,
+      child: SafeArea(
+        child: Column(
           children: [
-            if (walletMessage != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  walletMessage!,
-                  style: context.appTheme.text.caption,
-                ),
-              ),
-            ...s.data!.map(
-              (c) => LiquidGlassCouponCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            c.title,
-                            style: context.appTheme.text.title,
-                          ),
+            AppNavHeader(
+              title: strings.couponsDetailTitle,
+              trailing: [
+                if (c != null && c.uiState == CouponUiState.saved)
+                  Builder(
+                    builder: (buttonContext) => GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () =>
+                          unawaited(_share(shareOriginFor(buttonContext))),
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: HugeIcon(
+                          icon: HugeIcons.strokeRoundedShare01,
+                          size: 22,
+                          color: theme.textPrimary,
                         ),
-                        if (c.valueLabel != null) ...[
-                          const SizedBox(width: 12),
-                          Text(
-                            c.valueLabel!,
-                            style: context.appTheme.text.title.copyWith(
-                              fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            Expanded(
+              child: loading && c == null
+                  ? const CouponsLoadingState()
+                  : error != null && c == null
+                  ? CouponsErrorState(onRetry: load)
+                  : c == null
+                  ? CouponsErrorState(onRetry: load)
+                  : Stack(
+                      children: [
+                        ListView(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            8,
+                            16,
+                            showSticky
+                                ? CouponStickyAction.scrollBottomPadding(
+                                    context,
+                                    hasMessage:
+                                        actionMessage != null &&
+                                        actionMessage!.isNotEmpty,
+                                  )
+                                : 24,
+                          ),
+                          children: [
+                            CouponPassCard(coupon: c),
+                            const SizedBox(height: 14),
+                            KeyedSubtree(
+                              key: _qrKey,
+                              child: CouponQrSection(
+                                coupon: c,
+                                qrPayload: qrPayload,
+                                businessName: c.businessName,
+                                onCopyCode: c.code == null
+                                    ? null
+                                    : () async {
+                                        await Clipboard.setData(
+                                          ClipboardData(text: c.code!),
+                                        );
+                                        if (!mounted) return;
+                                        setState(
+                                          () => actionMessage =
+                                              strings.bookingCodeCopied,
+                                        );
+                                      },
+                                onEnlarge: qrPayload == null
+                                    ? null
+                                    : () => unawaited(_showQr()),
+                              ),
+                            ),
+                            if (c.uiState == CouponUiState.saved) ...[
+                              const SizedBox(height: 14),
+                              CouponActionsSection(
+                                showAppleWallet:
+                                    WalletPassService.isAppleWalletPlatform,
+                                showGoogleWallet:
+                                    WalletPassService.isGoogleWalletPlatform,
+                                showCalendar: true,
+                                onAppleWallet: () async {
+                                  final outcome = await WalletPassService
+                                      .instance
+                                      .addCouponToAppleWallet(c.id);
+                                  if (!mounted) return;
+                                  setState(
+                                    () => actionMessage = outcome.message,
+                                  );
+                                },
+                                onGoogleWallet: () async {
+                                  final outcome = await WalletPassService
+                                      .instance
+                                      .addCouponToGoogleWallet(c.id);
+                                  if (!mounted) return;
+                                  setState(
+                                    () => actionMessage = outcome.message,
+                                  );
+                                },
+                                onCalendar: (origin) =>
+                                    unawaited(_pickCouponCalendar(origin)),
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            CouponTermsSection(coupon: c),
+                            const SizedBox(height: 14),
+                            CouponBusinessSection(
+                              coupon: c,
+                              onOpen: () => unawaited(_openBusiness()),
+                            ),
+                            const SizedBox(height: 14),
+                            CouponStatusTimeline(coupon: c),
+                            if (c.uiState == CouponUiState.saved) ...[
+                              const SizedBox(height: 14),
+                              LiquidGlassButton(
+                                label: strings.couponsRemoveAction,
+                                onTap: removing
+                                    ? null
+                                    : () => unawaited(_remove()),
+                              ),
+                            ],
+                            if (actionMessage != null &&
+                                actionMessage!.isNotEmpty &&
+                                !showSticky) ...[
+                              const SizedBox(height: 12),
+                              Text(actionMessage!, style: theme.text.caption),
+                            ],
+                          ],
+                        ),
+                        if (showSticky)
+                          Align(
+                            alignment: Alignment.bottomCenter,
+                            child: CouponStickyAction(
+                              label: stickyLabel,
+                              message: actionMessage,
+                              onTap: () => unawaited(_claim()),
                             ),
                           ),
-                        ],
                       ],
                     ),
-                    const SizedBox(height: 7),
-                    Row(
-                      children: [
-                        LiquidGlassStatusBadge(c.status),
-                        const Spacer(),
-                        Text(
-                          'до ${c.expiresAt.toLocal().toString().split(' ').first}',
-                          style: context.appTheme.text.caption,
-                        ),
-                      ],
-                    ),
-                    if (userSub != null) ...[
-                      const SizedBox(height: 14),
-                      ColoredBox(
-                        color: const Color(0xFFFFFFFF),
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: QrImageView(
-                            data: 'ateno:coupon-claim:${c.id}:$userSub',
-                            size: 160,
-                            backgroundColor: const Color(0xFFFFFFFF),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Покажите QR сотруднику для погашения',
-                        style: context.appTheme.text.caption,
-                      ),
-                      const SizedBox(height: 10),
-                      if (WalletPassService.isAppleWalletPlatform)
-                        AddToAppleWalletButton(
-                          onPressed: () async {
-                            final outcome = await WalletPassService.instance
-                                .addCouponToAppleWallet(c.id);
-                            if (mounted) {
-                              setState(() => walletMessage = outcome.message);
-                            }
-                          },
-                        ),
-                      if (WalletPassService.isGoogleWalletPlatform)
-                        LiquidGlassButton(
-                          label: 'Google Wallet',
-                          onTap: () async {
-                            final outcome = await WalletPassService.instance
-                                .addCouponToGoogleWallet(c.id);
-                            if (mounted) {
-                              setState(() => walletMessage = outcome.message);
-                            }
-                          },
-                        ),
-                      const SizedBox(height: 10),
-                      Builder(
-                        builder: (buttonContext) => LiquidGlassButton(
-                          label: AppStrings.of(context).bookingShareCoupon,
-                          onTap: () async {
-                            await shareCouponSummary(
-                              couponId: c.id,
-                              title: c.title,
-                              sharePositionOrigin: shareOriginFor(
-                                buttonContext,
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
             ),
           ],
-        );
-      },
-    ),
-  );
+        ),
+      ),
+    );
+  }
 }
 
 class ConversationsScreen extends StatefulWidget {
@@ -2467,23 +2780,6 @@ Widget _error(BuildContext context, Object? error, VoidCallback retry) =>
         ),
       ),
     );
-
-String _localizedMapText(dynamic value, String fallback) {
-  if (value is Map) {
-    final map = value.map((k, v) => MapEntry(k.toString(), v));
-    final picked =
-        map['ru'] ??
-        map['en'] ??
-        map['zh-Hans'] ??
-        (map.values.isEmpty ? null : map.values.first);
-    if (picked != null && picked.toString().trim().isNotEmpty) {
-      return picked.toString();
-    }
-  } else if (value != null && value.toString().trim().isNotEmpty) {
-    return value.toString();
-  }
-  return fallback;
-}
 
 Widget _unavailableFeature(
   BuildContext context, {

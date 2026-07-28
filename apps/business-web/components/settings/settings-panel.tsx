@@ -1,0 +1,644 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import {
+  Building2,
+  Bell,
+  Languages,
+  LogOut,
+  Monitor,
+  Moon,
+  Palette,
+  Shield,
+  Sun,
+  User,
+  Users,
+} from "lucide-react";
+import { PageHeader } from "@/components/shared/page-header";
+import { ErrorState } from "@/components/shared/empty-state";
+import { roleLabel } from "@/components/workspace/role-labels";
+import { Button, Card, Input, Label } from "@/components/ui";
+import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
+import { useBusiness } from "@/lib/business-context";
+import { COMMON_TIMEZONES } from "@/lib/format-business";
+import { useT, useLocale, LOCALE_LABELS, type AppLocale } from "@/lib/i18n";
+import { LanguageMenu } from "@/components/i18n/language-menu";
+import { useTheme, type ThemePreference } from "@/lib/theme";
+import { cn } from "@/lib/utils";
+
+const outlineLinkClass =
+  "inline-flex h-9 w-auto items-center justify-center rounded-xl border border-border bg-background px-4 text-sm font-medium text-foreground no-underline transition-colors hover:bg-muted";
+
+type SettingsSection =
+  | "profile"
+  | "appearance"
+  | "language"
+  | "business"
+  | "team"
+  | "notifications"
+  | "security";
+
+type BusinessProfile = {
+  name?: string;
+  category?: string | null;
+  countryRegion?: string | null;
+  city?: string | null;
+  address?: string | null;
+  contactEmail?: string | null;
+  phone?: string | null;
+  timezone?: string | null;
+  description?: string | null;
+};
+
+type Identity = {
+  user: { sub: string; email: string; displayName: string };
+  memberships: unknown[];
+};
+
+const SECTIONS: Array<{
+  id: SettingsSection;
+  labelKey: string;
+  icon: typeof User;
+}> = [
+  { id: "profile", labelKey: "pages.settings.profile", icon: User },
+  { id: "appearance", labelKey: "pages.settings.appearance", icon: Palette },
+  { id: "language", labelKey: "pages.settings.language", icon: Languages },
+  { id: "business", labelKey: "pages.settings.business", icon: Building2 },
+  { id: "team", labelKey: "pages.settings.team", icon: Users },
+  { id: "notifications", labelKey: "pages.settings.notifications", icon: Bell },
+  { id: "security", labelKey: "pages.settings.security", icon: Shield },
+];
+
+const emptyBusinessForm = {
+  name: "",
+  category: "",
+  countryRegion: "",
+  city: "",
+  address: "",
+  contactEmail: "",
+  phone: "",
+  timezone: "Asia/Shanghai",
+  description: "",
+};
+
+function profileFromData(data?: BusinessProfile) {
+  if (!data) return { ...emptyBusinessForm };
+  return {
+    name: String(data.name ?? ""),
+    category: String(data.category ?? ""),
+    countryRegion: String(data.countryRegion ?? ""),
+    city: String(data.city ?? ""),
+    address: String(data.address ?? ""),
+    contactEmail: String(data.contactEmail ?? ""),
+    phone: String(data.phone ?? ""),
+    timezone: String(data.timezone || "Asia/Shanghai"),
+    description: String(data.description ?? ""),
+  };
+}
+
+export function SettingsPanel({ enabled }: { enabled: boolean }) {
+  const t = useT();
+  const { locale, setLocale, locales } = useLocale();
+  const auth = useAuth();
+  const business = useBusiness();
+  const businessId = business.activeBusinessId;
+  const qc = useQueryClient();
+  const { preference, setPreference } = useTheme();
+
+  const [section, setSection] = useState<SettingsSection>("profile");
+  const [displayName, setDisplayName] = useState("");
+  const [profileMessage, setProfileMessage] = useState("");
+  const [businessForm, setBusinessForm] = useState(emptyBusinessForm);
+  const [businessMessage, setBusinessMessage] = useState("");
+  const [businessBaseline, setBusinessBaseline] = useState(emptyBusinessForm);
+
+  const identity = useQuery({
+    queryKey: ["identity"],
+    queryFn: () => apiFetch<Identity>("/me"),
+    enabled,
+  });
+
+  const details = useQuery({
+    queryKey: ["business", businessId, "profile"],
+    queryFn: () => apiFetch<BusinessProfile>(`/businesses/${businessId}`),
+    enabled: enabled && !!businessId,
+  });
+
+  useEffect(() => {
+    if (identity.data?.user.displayName != null) {
+      setDisplayName(identity.data.user.displayName);
+    }
+  }, [identity.data?.user.displayName]);
+
+  useEffect(() => {
+    if (!details.data) return;
+    const next = profileFromData(details.data);
+    setBusinessForm(next);
+    setBusinessBaseline(next);
+  }, [details.data]);
+
+  const saveProfile = useMutation({
+    mutationFn: (name: string) =>
+      apiFetch("/me", {
+        method: "PATCH",
+        body: JSON.stringify({ displayName: name }),
+      }),
+    onSuccess: async () => {
+      setProfileMessage("Профиль сохранён");
+      await qc.invalidateQueries({ queryKey: ["identity"] });
+    },
+    onError: (error) =>
+      setProfileMessage(
+        error instanceof Error ? error.message : String(error),
+      ),
+  });
+
+  const saveBusiness = useMutation({
+    mutationFn: (body: Record<string, string>) =>
+      apiFetch(`/businesses/${businessId}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
+    onSuccess: async () => {
+      setBusinessMessage("Настройки бизнеса сохранены");
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["business", businessId, "profile"] }),
+        business.refreshBusinesses(),
+      ]);
+    },
+    onError: (error) =>
+      setBusinessMessage(
+        error instanceof Error ? error.message : String(error),
+      ),
+  });
+
+  const businessDirty = useMemo(
+    () =>
+      Object.keys(businessForm).some(
+        (key) =>
+          businessForm[key as keyof typeof businessForm] !==
+          businessBaseline[key as keyof typeof businessBaseline],
+      ),
+    [businessForm, businessBaseline],
+  );
+
+  const profileDirty =
+    displayName.trim() !== (identity.data?.user.displayName ?? "").trim();
+
+  const themeCards: Array<{
+    id: ThemePreference;
+    label: string;
+    description: string;
+    icon: typeof Sun;
+  }> = [
+    {
+      id: "light",
+      label: t("pages.settings.themeLight"),
+      description: t("pages.settings.themeLight"),
+      icon: Sun,
+    },
+    {
+      id: "dark",
+      label: t("pages.settings.themeDark"),
+      description: t("pages.settings.themeDark"),
+      icon: Moon,
+    },
+    {
+      id: "system",
+      label: t("pages.settings.themeSystem"),
+      description: t("pages.settings.themeSystem"),
+      icon: Monitor,
+    },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title={t("pages.settings.title")}
+        description={t("pages.settings.subtitle")}
+      />
+
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+        <nav
+          className="hidden w-full shrink-0 lg:block lg:w-[240px]"
+          aria-label="Разделы настроек"
+        >
+          <Card className="overflow-hidden rounded-2xl border-border p-2 shadow-sm">
+            {SECTIONS.map((item) => {
+              const Icon = item.icon;
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={cn(
+                    "flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm transition-colors",
+                    active
+                      ? "bg-muted font-medium text-foreground"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  )}
+                  onClick={() => setSection(item.id)}
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                  {t(item.labelKey)}
+                </button>
+              );
+            })}
+          </Card>
+        </nav>
+
+        <div className="lg:hidden">
+          <Label htmlFor="settings-section" className="sr-only">
+            Раздел настроек
+          </Label>
+          <select
+            id="settings-section"
+            className="input h-11 w-full rounded-xl border border-border bg-background px-3 text-sm"
+            value={section}
+            onChange={(event) =>
+              setSection(event.target.value as SettingsSection)
+            }
+          >
+            {SECTIONS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {t(item.labelKey)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-4 lg:max-w-3xl">
+          {section === "profile" ? (
+            <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
+              <div>
+                <h2 className="m-0 text-lg font-semibold">Профиль</h2>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  Имя отображается коллегам в команде и приглашениях.
+                </p>
+              </div>
+              {identity.isError ? (
+                <ErrorState
+                  message={
+                    identity.error instanceof Error
+                      ? identity.error.message
+                      : "Не удалось загрузить профиль."
+                  }
+                  onRetry={() => void identity.refetch()}
+                />
+              ) : (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="profile-name">Имя</Label>
+                    <Input
+                      id="profile-name"
+                      value={displayName}
+                      onChange={(event) => {
+                        setDisplayName(event.target.value);
+                        setProfileMessage("");
+                      }}
+                      className="h-11 rounded-xl"
+                      disabled={identity.isLoading || saveProfile.isPending}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="profile-email">Email</Label>
+                    <Input
+                      id="profile-email"
+                      value={identity.data?.user.email ?? ""}
+                      readOnly
+                      className="h-11 rounded-xl bg-muted/40"
+                    />
+                    <p className="m-0 text-xs text-muted-foreground">
+                      Email используется для входа.
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Роль в бизнесе</Label>
+                    <p className="m-0 text-sm text-foreground">
+                      {business.role ? roleLabel(business.role, locale) : "—"}
+                    </p>
+                  </div>
+                  {profileMessage ? (
+                    <p
+                      className={cn(
+                        "m-0 text-sm",
+                        saveProfile.isError
+                          ? "text-destructive"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {profileMessage}
+                    </p>
+                  ) : null}
+                  <Button
+                    type="button"
+                    className="h-10 w-auto rounded-xl"
+                    disabled={
+                      !profileDirty ||
+                      !displayName.trim() ||
+                      saveProfile.isPending
+                    }
+                    onClick={() => {
+                      setProfileMessage("");
+                      saveProfile.mutate(displayName.trim());
+                    }}
+                  >
+                    {saveProfile.isPending ? "Сохраняем…" : "Сохранить"}
+                  </Button>
+                </div>
+              )}
+            </Card>
+          ) : null}
+
+          {section === "appearance" ? (
+            <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
+              <div>
+                <h2 className="m-0 text-lg font-semibold">
+                  {t("pages.settings.appearance")}
+                </h2>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  {t("common.theme")}
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {themeCards.map((card) => {
+                  const Icon = card.icon;
+                  const active = preference === card.id;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      className={cn(
+                        "rounded-2xl border p-4 text-left transition-colors",
+                        active
+                          ? "border-foreground/30 bg-muted"
+                          : "border-border hover:bg-muted/50",
+                      )}
+                      onClick={() => setPreference(card.id)}
+                    >
+                      <Icon className="h-5 w-5 text-foreground" aria-hidden />
+                      <p className="m-0 mt-3 text-sm font-semibold">
+                        {card.label}
+                      </p>
+                      <p className="m-0 mt-1 text-xs text-muted-foreground">
+                        {card.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </Card>
+          ) : null}
+
+          {section === "language" ? (
+            <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
+              <div>
+                <h2 className="m-0 text-lg font-semibold">
+                  {t("pages.settings.language")}
+                </h2>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  {t("pages.settings.languageHint")}
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {locales.map((item) => {
+                  const active = locale === item;
+                  return (
+                    <button
+                      key={item}
+                      type="button"
+                      className={cn(
+                        "rounded-2xl border p-4 text-left transition-colors",
+                        active
+                          ? "border-foreground/30 bg-muted"
+                          : "border-border hover:bg-muted/50",
+                      )}
+                      onClick={() => setLocale(item as AppLocale)}
+                    >
+                      <Languages
+                        className="h-5 w-5 text-foreground"
+                        aria-hidden
+                      />
+                      <p className="m-0 mt-3 text-sm font-semibold">
+                        {LOCALE_LABELS[item]}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-3 sm:hidden">
+                <LanguageMenu compact={false} />
+              </div>
+            </Card>
+          ) : null}
+
+          {section === "business" ? (
+            <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
+              <div>
+                <h2 className="m-0 text-lg font-semibold">Бизнес</h2>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  Публичные данные, контакты и часовой пояс.
+                </p>
+              </div>
+              {details.isLoading ? (
+                <p className="m-0 text-sm text-muted-foreground">Загрузка…</p>
+              ) : null}
+              {details.isError ? (
+                <ErrorState
+                  message={
+                    details.error instanceof Error
+                      ? details.error.message
+                      : "Не удалось загрузить бизнес."
+                  }
+                  onRetry={() => void details.refetch()}
+                />
+              ) : null}
+              {details.data ? (
+                <form
+                  className="space-y-4"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    setBusinessMessage("");
+                    saveBusiness.mutate({
+                      name: businessForm.name.trim(),
+                      category: businessForm.category.trim(),
+                      countryRegion: businessForm.countryRegion.trim(),
+                      city: businessForm.city.trim(),
+                      address: businessForm.address.trim(),
+                      contactEmail: businessForm.contactEmail.trim(),
+                      phone: businessForm.phone.trim(),
+                      timezone: businessForm.timezone,
+                      description: businessForm.description.trim(),
+                    });
+                  }}
+                >
+                  {(
+                    [
+                      ["name", "Название"],
+                      ["category", "Категория"],
+                      ["countryRegion", "Страна / регион"],
+                      ["city", "Город"],
+                      ["address", "Адрес"],
+                      ["contactEmail", "Контактный email"],
+                      ["phone", "Телефон"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <div key={key} className="space-y-2">
+                      <Label htmlFor={`biz-${key}`}>{label}</Label>
+                      <Input
+                        id={`biz-${key}`}
+                        value={businessForm[key]}
+                        onChange={(event) => {
+                          setBusinessForm((prev) => ({
+                            ...prev,
+                            [key]: event.target.value,
+                          }));
+                          setBusinessMessage("");
+                        }}
+                        className="h-11 rounded-xl"
+                      />
+                    </div>
+                  ))}
+                  <div className="space-y-2">
+                    <Label htmlFor="biz-timezone">Часовой пояс</Label>
+                    <select
+                      id="biz-timezone"
+                      className="input h-11 w-full rounded-xl border border-border bg-background px-3 text-sm"
+                      value={businessForm.timezone}
+                      onChange={(event) => {
+                        setBusinessForm((prev) => ({
+                          ...prev,
+                          timezone: event.target.value,
+                        }));
+                        setBusinessMessage("");
+                      }}
+                    >
+                      {COMMON_TIMEZONES.map((tz) => (
+                        <option key={tz.value} value={tz.value}>
+                          {tz.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="biz-description">Описание</Label>
+                    <textarea
+                      id="biz-description"
+                      className="input min-h-[120px] w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                      rows={4}
+                      value={businessForm.description}
+                      onChange={(event) => {
+                        setBusinessForm((prev) => ({
+                          ...prev,
+                          description: event.target.value,
+                        }));
+                        setBusinessMessage("");
+                      }}
+                    />
+                  </div>
+                  <div className="rounded-xl border border-border bg-muted/30 px-4 py-3">
+                    <p className="m-0 text-sm text-foreground">Локации</p>
+                    <p className="m-0 mt-1 text-sm text-muted-foreground">
+                      Адреса и расписание точек обслуживания.
+                    </p>
+                    <Link href="/locations" className={cn(outlineLinkClass, "mt-3")}>
+                      Управлять локациями
+                    </Link>
+                  </div>
+                  {businessMessage ? (
+                    <p
+                      className={cn(
+                        "m-0 text-sm",
+                        saveBusiness.isError
+                          ? "text-destructive"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {businessMessage}
+                    </p>
+                  ) : null}
+                  <Button
+                    type="submit"
+                    className="h-10 w-auto rounded-xl"
+                    disabled={!businessDirty || saveBusiness.isPending}
+                  >
+                    {saveBusiness.isPending ? "Сохраняем…" : "Сохранить"}
+                  </Button>
+                </form>
+              ) : null}
+            </Card>
+          ) : null}
+
+          {section === "team" ? (
+            <Card className="space-y-3 rounded-2xl border-border p-5 shadow-sm">
+              <div>
+                <h2 className="m-0 text-lg font-semibold">Команда</h2>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  Приглашения, роли и доступ сотрудников к бизнесу.
+                </p>
+              </div>
+              <Link href="/staff" className={cn(outlineLinkClass, "h-10")}>
+                Управлять командой
+              </Link>
+            </Card>
+          ) : null}
+
+          {section === "notifications" ? (
+            <Card className="space-y-3 rounded-2xl border-border p-5 shadow-sm">
+              <div>
+                <h2 className="m-0 text-lg font-semibold">Уведомления</h2>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  Настройки уведомлений скоро будут доступны.
+                </p>
+              </div>
+            </Card>
+          ) : null}
+
+          {section === "security" ? (
+            <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
+              <div>
+                <h2 className="m-0 text-lg font-semibold">Безопасность</h2>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  Пароль и выход из аккаунта.
+                </p>
+              </div>
+              <div className="rounded-xl border border-border px-4 py-3">
+                <p className="m-0 text-sm font-medium text-foreground">
+                  Сменить пароль
+                </p>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  Откроется страница восстановления пароля. Потребуется код из
+                  письма.
+                </p>
+                <Link
+                  href="/forgot-password"
+                  className={cn(outlineLinkClass, "mt-3")}
+                >
+                  Сменить пароль
+                </Link>
+              </div>
+              <div className="rounded-xl border border-border px-4 py-3">
+                <p className="m-0 text-sm font-medium text-foreground">Выйти</p>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  Завершить сеанс на этом устройстве.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-3 h-9 w-auto gap-2 rounded-xl"
+                  onClick={() => void auth.signOut()}
+                >
+                  <LogOut className="h-4 w-4" aria-hidden />
+                  Выйти
+                </Button>
+              </div>
+            </Card>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,18 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
-import { loadRuntimeConfig } from "@/lib/runtime-config";
+import { DashboardShell } from "@/components/dashboard-shell";
+import { SectionClient } from "./[section]/section-client";
 
-/** UI preview (mock) lands on auth so the sign-in/up screens can be worked on. */
+/** Root is the overview dashboard — no client redirect hop. */
 export default function Home() {
-  const router = useRouter();
-
-  useEffect(() => {
-    void loadRuntimeConfig().then((config) => {
-      router.replace(config.authMode === "mock" ? "/sign-in" : "/overview");
-    });
-  }, [router]);
-
-  return null;
+  return (
+    <DashboardShell>
+      <SectionClient section="overview" />
+    </DashboardShell>
+  );
 }

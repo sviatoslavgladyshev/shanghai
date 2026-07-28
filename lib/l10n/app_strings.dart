@@ -561,6 +561,178 @@ class AppStrings {
   String get bookingFlowIncreaseGuests =>
       _t('Увеличить число гостей', 'Increase guests', '增加人数');
 
+  // Venue coupons
+  String get couponsVenueTitle =>
+      _t('Купоны заведения', 'Venue coupons', '商家优惠券');
+  String get couponsGlobalTitle => _t('Купоны', 'Coupons', '优惠券');
+  String get couponsBusinessFallback => _t('Заведение', 'Business', '商家');
+  String couponsAvailableCount(int count) {
+    switch (_lang) {
+      case 'en':
+        return count == 1 ? '1 available coupon' : '$count available coupons';
+      case 'zh':
+        return '$count 张可用优惠券';
+      default:
+        final n = count.abs() % 100;
+        final n1 = n % 10;
+        if (n > 10 && n < 20) return '$count доступных купонов';
+        if (n1 == 1) return '$count доступный купон';
+        if (n1 >= 2 && n1 <= 4) return '$count доступных купона';
+        return '$count доступных купонов';
+    }
+  }
+
+  String couponsValidUntil(String date) =>
+      _t('Действует до $date', 'Valid until $date', '有效期至 $date');
+  String get couponsSaveAction => _t('Сохранить купон', 'Save coupon', '领取优惠券');
+  String get couponsSaving => _t('Сохраняем…', 'Saving…', '领取中…');
+  String get couponsSavedState => _t('Сохранён', 'Saved', '已领取');
+  String get couponsActiveState => _t('Активен', 'Active', '有效');
+  String get couponsUsedState => _t('Использован', 'Used', '已使用');
+  String get couponsExpiredState =>
+      _t('Срок действия истёк', 'Expired', '已过期');
+  String get couponsExpiredBadge => _t('Истёк', 'Expired', '已过期');
+  String get couponsUnavailableState => _t('Недоступен', 'Unavailable', '不可用');
+  String get couponsAvailableState => _t('Доступен', 'Available', '可领取');
+  String get couponsOpenWallet =>
+      _t('Открыть купон', 'Open coupon', '查看优惠券');
+  String get couponsEmptyTitle =>
+      _t('Купонов пока нет', 'No coupons yet', '暂无优惠券');
+  String get couponsEmptyBodyBusiness => _t(
+    'Новые предложения этого заведения появятся здесь.',
+    'New offers from this venue will show up here.',
+    '该商家的新优惠会出现在这里。',
+  );
+  String get couponsEmptyBodyGlobal => _t(
+    'Сейчас нет активных предложений. Загляните позже.',
+    'There are no active offers right now. Check back later.',
+    '目前没有可用优惠，稍后再来看看。',
+  );
+  String get couponsMessageBusiness =>
+      _t('Написать бизнесу', 'Message business', '联系商家');
+  String get couponsBack => _t('Назад', 'Back', '返回');
+  String get couponsLoadFailed => _t(
+    'Не удалось загрузить купоны. Попробуйте ещё раз.',
+    'Couldn’t load coupons. Please try again.',
+    '优惠券加载失败，请重试。',
+  );
+  String get couponsRetry => _t('Повторить', 'Retry', '重试');
+  String get couponsSaveFailed => _t(
+    'Не удалось сохранить купон. Попробуйте ещё раз.',
+    'Couldn’t save this coupon. Please try again.',
+    '领取失败，请重试。',
+  );
+  String get couponsWalletTitle => _t('Мои купоны', 'My coupons', '我的优惠券');
+  String couponsActiveCount(int count) {
+    switch (_lang) {
+      case 'en':
+        return count == 1 ? '1 active coupon' : '$count active coupons';
+      case 'zh':
+        return '$count 张有效优惠券';
+      default:
+        final n = count.abs() % 100;
+        final n1 = n % 10;
+        if (n > 10 && n < 20) return '$count активных купонов';
+        if (n1 == 1) return '$count активный купон';
+        if (n1 >= 2 && n1 <= 4) return '$count активных купона';
+        return '$count активных купонов';
+    }
+  }
+
+  String get couponsWalletEmptyTitle =>
+      _t('Пока пусто', 'Nothing here yet', '还没有优惠券');
+  String get couponsWalletEmptyBody => _t(
+    'Сохранённых купонов пока нет. Откройте карточку заведения и заберите предложение, когда оно появится.',
+    'No saved coupons yet. Open a venue and claim an offer when it appears.',
+    '还没有已领取的优惠券。打开商家详情，有优惠时即可领取。',
+  );
+  String get couponsFindAction => _t('Найти купоны', 'Find coupons', '发现优惠券');
+  String get couponsShowQrHint => _t(
+    'Покажите QR-код сотруднику заведения',
+    'Show this QR code to venue staff',
+    '向店员出示此二维码核销',
+  );
+  String get couponsShowQrAction =>
+      _t('Показать QR-код', 'Show QR code', '出示二维码');
+  String get couponsCopyCode =>
+      _t('Скопировать код', 'Copy code', '复制优惠码');
+  String get couponsEnlargeQr => _t('Увеличить QR', 'Enlarge QR', '放大二维码');
+  String get couponsCloseQr => _t('Закрыть', 'Close', '关闭');
+  String couponsUntilShort(String date) => _t('до $date', 'until $date', '至 $date');
+  String get couponsActionsTitle => _t('Действия', 'Actions', '操作');
+  String get couponsAddReminder =>
+      _t('Добавить напоминание', 'Add reminder', '添加提醒');
+  String get couponsAddReminderSubtitle => _t(
+    'Напомнить о сроке действия купона',
+    'Remind me before this coupon expires',
+    '优惠到期前提醒',
+  );
+  String get couponsAddToGoogleWallet =>
+      _t('Добавить в Google Wallet', 'Add to Google Wallet', '加入 Google Wallet');
+  String get couponsAlreadyInWallet =>
+      _t('Уже в кошельке', 'Already in wallet', '已在钱包中');
+  String get couponsDetailTitle =>
+      _t('Детали купона', 'Coupon details', '优惠券详情');
+  String get couponsCodeLabel => _t('Код купона', 'Coupon code', '优惠码');
+  String get couponsAlreadyUsed =>
+      _t('Купон уже использован', 'Coupon already used', '优惠券已使用');
+  String get couponsExpiredMessage => _t(
+    'Срок действия купона истёк',
+    'This coupon has expired',
+    '优惠券已过期',
+  );
+  String get couponsRedemptionUnavailable => _t(
+    'Использование купона пока недоступно',
+    'Coupon redemption is not available yet',
+    '暂不支持核销',
+  );
+  String get couponsTermsTitle => _t('Условия', 'Terms', '使用条件');
+  String get couponsTermsValidFrom =>
+      _t('Действует с', 'Valid from', '开始日期');
+  String get couponsTermsValidUntil =>
+      _t('Действует до', 'Valid until', '结束日期');
+  String get couponsTermsMinSpend =>
+      _t('Минимальный заказ', 'Minimum spend', '最低消费');
+  String get couponsTermsMaxDiscount =>
+      _t('Максимальная скидка', 'Maximum discount', '最高优惠');
+  String get couponsTermsPerUser =>
+      _t('Лимит на пользователя', 'Per-user limit', '每人限用');
+  String get couponsTermsCombinable =>
+      _t('Совмещение', 'Stacking', '叠加规则');
+  String get couponsTermsNotCombinable => _t(
+    'Нельзя совмещать с другими предложениями',
+    'Cannot be combined with other offers',
+    '不可与其他优惠叠加',
+  );
+  String get couponsTermsOther => _t('Подробности', 'Details', '说明');
+  String get couponsHistoryTitle => _t('История', 'History', '状态记录');
+  String get couponsHistorySaved =>
+      _t('Купон сохранён', 'Coupon saved', '已领取');
+  String get couponsHistoryUsed =>
+      _t('Купон использован', 'Coupon redeemed', '已核销');
+  String get couponsHistoryUsePending =>
+      _t('Использование', 'Redemption', '核销');
+  String get couponsHistoryAwaiting => _t('Ожидается', 'Pending', '待使用');
+  String get couponsRemoveAction =>
+      _t('Удалить из кошелька', 'Remove from wallet', '移出钱包');
+  String get couponsRemoveConfirmTitle =>
+      _t('Удалить купон?', 'Remove coupon?', '移出优惠券？');
+  String get couponsRemoveConfirmBody => _t(
+    'Купон исчезнет из ваших сохранённых. Само предложение у заведения останется.',
+    'This removes the coupon from your wallet. The venue offer itself stays available.',
+    '只会从你的钱包移除，商家优惠本身仍保留。',
+  );
+  String get couponsRemovedFeedback =>
+      _t('Купон удалён', 'Coupon removed', '已移出');
+  String get couponsShareAction => _t('Поделиться', 'Share', '分享');
+  String get couponsAddToAppleWallet =>
+      _t('Добавить в Apple Wallet', 'Add to Apple Wallet', '加入 Apple Wallet');
+  String get couponsDetailLoadFailed => _t(
+    'Не удалось загрузить купон',
+    'Couldn’t load this coupon',
+    '无法加载此优惠券',
+  );
+
   // Booking detail
   String get bookingDetailTitle =>
       _t('Детали бронирования', 'Booking details', '预订详情');
