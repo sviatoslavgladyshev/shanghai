@@ -40,7 +40,7 @@ type Value = {
   role?: BusinessRole;
   permissions: string[];
   isLoading: boolean;
-  selectBusiness: (id: string) => Promise<void>;
+  selectBusiness: (id: string, seed?: Membership) => Promise<void>;
   refreshBusinesses: () => Promise<void>;
 };
 
@@ -110,9 +110,31 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
   }, [identity.data, businesses, storageReady]);
 
   const selectBusiness = useCallback(
-    async (id: string) => {
-      if (!businesses.some((x) => x.businessId === id)) {
-        throw new Error("Business membership is no longer active.");
+    async (id: string, seed?: Membership) => {
+      if (seed && seed.businessId === id) {
+        queryClient.setQueryData<Identity>(["identity"], (current) => {
+          if (!current) {
+            return {
+              user: { sub: "", email: "", displayName: "" },
+              memberships: [seed],
+            };
+          }
+          const rest = (current.memberships ?? []).filter(
+            (row) => row.businessId !== id,
+          );
+          return { ...current, memberships: [...rest, seed] };
+        });
+      } else {
+        // Force a network read — after create, a warm cache can still omit the
+        // new membership until the default staleTime expires.
+        const next = await queryClient.fetchQuery({
+          queryKey: ["identity"],
+          queryFn: () => apiFetch<Identity>("/me"),
+          staleTime: 0,
+        });
+        if (!(next.memberships ?? []).some((x) => x.businessId === id)) {
+          throw new Error("Business membership is no longer active.");
+        }
       }
       await queryClient.cancelQueries({
         predicate: (q) => q.queryKey[0] === "business",
@@ -123,11 +145,15 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
         predicate: (q) => q.queryKey[0] === "business",
       });
     },
-    [businesses, queryClient],
+    [queryClient],
   );
 
   const refreshBusinesses = useCallback(async () => {
-    await queryClient.invalidateQueries({ queryKey: ["identity"] });
+    await queryClient.fetchQuery({
+      queryKey: ["identity"],
+      queryFn: () => apiFetch<Identity>("/me"),
+      staleTime: 0,
+    });
   }, [queryClient]);
 
   const activeBusiness = businesses.find((x) => x.businessId === activeId);

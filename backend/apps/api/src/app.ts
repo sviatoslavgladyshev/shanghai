@@ -41,7 +41,8 @@ export async function buildApp() {
       if (!origin || corsOrigins.has(origin)) callback(null, true);
       else callback(new Error("Origin is not allowed"), false);
     },
-    credentials: true
+    credentials: true,
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
   await app.register(rateLimit, { max: 120, timeWindow: "1 minute" });
   await app.register(swagger, {

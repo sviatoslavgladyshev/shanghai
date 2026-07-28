@@ -111,9 +111,15 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!auth.isAuthenticated) return;
-    void apiFetch("/presence/heartbeat", { method: "POST" }).catch(() => undefined);
+    void apiFetch("/presence/heartbeat", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }).catch(() => undefined);
     const timer = window.setInterval(() => {
-      void apiFetch("/presence/heartbeat", { method: "POST" }).catch(() => undefined);
+      void apiFetch("/presence/heartbeat", {
+        method: "POST",
+        body: JSON.stringify({}),
+      }).catch(() => undefined);
     }, 45000);
     return () => window.clearInterval(timer);
   }, [auth.isAuthenticated]);

@@ -3,8 +3,10 @@
 import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowRight, Building2, Loader2, Sparkles } from "lucide-react";
+import { AppBootLoader } from "@/components/loading/app-boot-loader";
 import { Button, Card, Input, Label } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
 import { useBusiness } from "@/lib/business-context";
 import {
   BUSINESS_CATEGORY_IDS,
@@ -43,6 +45,10 @@ const emptyDraft: Draft = {
 };
 
 const DRAFT_STORAGE_KEY = "ateno.businessOnboarding.draft.v3";
+const LEGACY_DRAFT_KEYS = [
+  "ateno.businessOnboarding.draft.v2",
+  "ateno.businessOnboarding.draft",
+] as const;
 const selectClassName =
   "auth-input flex h-12 w-full rounded-xl border border-border bg-background px-3 text-sm";
 
@@ -58,31 +64,50 @@ function stepIndexFromParam(raw: string | null): number {
   return STEPS.indexOf(raw);
 }
 
+function readStorageItem(key: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return localStorage.getItem(key) ?? sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function parseDraft(raw: string): Draft {
+  const parsed = JSON.parse(raw) as Partial<Draft> & {
+    categoryId?: string;
+    cityId?: string;
+  };
+  const categoryRaw =
+    (typeof parsed.categoryId === "string" && parsed.categoryId) ||
+    (typeof parsed.category === "string" ? parsed.category : "");
+  const cityRaw =
+    (typeof parsed.cityId === "string" && parsed.cityId) ||
+    (typeof parsed.city === "string" ? parsed.city : "");
+  const categoryId = categoryIdFromValue(categoryRaw);
+  const cityId = cityIdFromValue(cityRaw);
+  return {
+    name: typeof parsed.name === "string" ? parsed.name : emptyDraft.name,
+    category: categoryId ? BUSINESS_CATEGORY_VALUES[categoryId] : "",
+    countryRegion: DEFAULT_COUNTRY_REGION,
+    city: cityId ? CHINA_CITY_VALUES[cityId] : "",
+    contactEmail:
+      typeof parsed.contactEmail === "string"
+        ? parsed.contactEmail
+        : emptyDraft.contactEmail,
+    timezone: DEFAULT_TIMEZONE,
+  };
+}
+
 function readStoredDraft(): Draft {
   if (typeof window === "undefined") return emptyDraft;
   try {
     const raw =
-      sessionStorage.getItem(DRAFT_STORAGE_KEY) ??
-      sessionStorage.getItem("ateno.businessOnboarding.draft.v2") ??
-      sessionStorage.getItem("ateno.businessOnboarding.draft");
+      readStorageItem(DRAFT_STORAGE_KEY) ??
+      LEGACY_DRAFT_KEYS.map(readStorageItem).find(Boolean) ??
+      null;
     if (!raw) return emptyDraft;
-    const parsed = JSON.parse(raw) as Partial<Draft>;
-    const categoryRaw =
-      typeof parsed.category === "string" ? parsed.category : "";
-    const cityRaw = typeof parsed.city === "string" ? parsed.city : "";
-    const categoryId = categoryIdFromValue(categoryRaw);
-    const cityId = cityIdFromValue(cityRaw);
-    return {
-      name: typeof parsed.name === "string" ? parsed.name : emptyDraft.name,
-      category: categoryId ? BUSINESS_CATEGORY_VALUES[categoryId] : "",
-      countryRegion: DEFAULT_COUNTRY_REGION,
-      city: cityId ? CHINA_CITY_VALUES[cityId] : "",
-      contactEmail:
-        typeof parsed.contactEmail === "string"
-          ? parsed.contactEmail
-          : emptyDraft.contactEmail,
-      timezone: DEFAULT_TIMEZONE,
-    };
+    return parseDraft(raw);
   } catch {
     return emptyDraft;
   }
@@ -90,25 +115,40 @@ function readStoredDraft(): Draft {
 
 function writeStoredDraft(draft: Draft) {
   if (typeof window === "undefined") return;
-  sessionStorage.setItem(
-    DRAFT_STORAGE_KEY,
-    JSON.stringify({
-      ...draft,
-      countryRegion: DEFAULT_COUNTRY_REGION,
-      timezone: DEFAULT_TIMEZONE,
-    }),
-  );
+  const categoryId = categoryIdFromValue(draft.category);
+  const cityId = cityIdFromValue(draft.city);
+  const payload = JSON.stringify({
+    name: draft.name,
+    category: draft.category,
+    categoryId: categoryId ?? "",
+    countryRegion: DEFAULT_COUNTRY_REGION,
+    city: draft.city,
+    cityId: cityId ?? "",
+    contactEmail: draft.contactEmail,
+    timezone: DEFAULT_TIMEZONE,
+  });
+  try {
+    localStorage.setItem(DRAFT_STORAGE_KEY, payload);
+  } catch {
+    /* ignore quota / private mode */
+  }
 }
 
 function clearStoredDraft() {
   if (typeof window === "undefined") return;
-  sessionStorage.removeItem(DRAFT_STORAGE_KEY);
-  sessionStorage.removeItem("ateno.businessOnboarding.draft.v2");
-  sessionStorage.removeItem("ateno.businessOnboarding.draft");
+  for (const key of [DRAFT_STORAGE_KEY, ...LEGACY_DRAFT_KEYS]) {
+    try {
+      localStorage.removeItem(key);
+      sessionStorage.removeItem(key);
+    } catch {
+      /* ignore */
+    }
+  }
 }
 
 function BusinessOnboardingInner() {
   const t = useT();
+  const auth = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -126,9 +166,25 @@ function BusinessOnboardingInner() {
   const selectedCategoryId = categoryIdFromValue(draft.category);
   const selectedCityId = cityIdFromValue(draft.city);
 
+  const returnTo = useMemo(() => {
+    const params = searchParams.toString();
+    return params ? `${pathname}?${params}` : pathname;
+  }, [pathname, searchParams]);
+
+  function redirectToSignIn() {
+    router.replace(`/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
+  }
+
+  useEffect(() => {
+    if (!auth.isLoading && !auth.isAuthenticated) {
+      router.replace(`/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
+    }
+  }, [auth.isLoading, auth.isAuthenticated, router, returnTo]);
+
   useEffect(() => {
     setDraft(readStoredDraft());
-    setHydrated(true);
+    // Defer so we never persist the empty SSR draft over a saved one.
+    queueMicrotask(() => setHydrated(true));
   }, []);
 
   useEffect(() => {
@@ -221,7 +277,15 @@ function BusinessOnboardingInner() {
     setSaving(true);
     setError("");
     try {
-      const result = await apiFetch<{ business: { id: string } }>("/businesses", {
+      const result = await apiFetch<{
+        business: { id: string };
+        membership?: {
+          businessId: string;
+          businessName: string;
+          role: "owner" | "admin" | "manager" | "staff" | "viewer";
+          status: "active";
+        };
+      }>("/businesses", {
         method: "POST",
         body: JSON.stringify({
           name: nextDraft.name.trim(),
@@ -234,16 +298,26 @@ function BusinessOnboardingInner() {
       });
       const businessId = result.business.id;
       localStorage.setItem("ateno.lastBusinessId", businessId);
-      clearStoredDraft();
-      await business.refreshBusinesses();
-      await business.selectBusiness(businessId);
+      const seed = result.membership ?? {
+        businessId,
+        businessName: nextDraft.name.trim(),
+        role: "owner" as const,
+        status: "active" as const,
+      };
+      await business.selectBusiness(businessId, seed);
       await apiFetch(`/businesses/${businessId}/trial/start`, {
         method: "POST",
         body: JSON.stringify({}),
       });
+      clearStoredDraft();
       router.replace("/overview");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const message = e instanceof Error ? e.message : String(e);
+      if (message.startsWith("AUTH_REQUIRED")) {
+        void auth.refreshSession().finally(() => redirectToSignIn());
+        return;
+      }
+      setError(message);
       setSaving(false);
     }
   }
@@ -279,6 +353,7 @@ function BusinessOnboardingInner() {
       timezone: DEFAULT_TIMEZONE,
     };
     setDraft(nextDraft);
+    writeStoredDraft(nextDraft);
 
     if (!isLast) {
       goToStep(stepIndex + 1);
@@ -290,6 +365,20 @@ function BusinessOnboardingInner() {
 
   const progress = Math.round(((stepIndex + 1) / total) * 100);
   const year = new Date().getFullYear();
+
+  if (auth.isLoading) {
+    return (
+      <AppBootLoader
+        active
+        label={t("shell.checkingSession")}
+        onRetry={() => window.location.reload()}
+      />
+    );
+  }
+
+  if (!auth.isAuthenticated) {
+    return <AppBootLoader active label={t("shell.redirectingSignIn")} />;
+  }
 
   return (
     <main className="flex min-h-svh flex-col bg-background">

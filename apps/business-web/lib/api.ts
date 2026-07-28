@@ -100,12 +100,13 @@ export async function apiFetch<T>(
     return mockApiFetch<T>(path, init, config);
   }
   const baseUrl = config.apiBaseUrl;
+  const headers = new Headers(init?.headers);
+  if (init?.body != null && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
   const response = await authenticatedFetch(`${baseUrl.replace(/\/$/, "")}/api/v1${path}`, {
     ...init,
-    headers: {
-      "content-type": "application/json",
-      ...init?.headers,
-    },
+    headers,
   });
   const payload = (await response.json().catch(() => ({}))) as ApiEnvelope<T> & {
     error?: { code?: string; message?: string };

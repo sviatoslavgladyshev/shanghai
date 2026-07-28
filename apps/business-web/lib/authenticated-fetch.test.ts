@@ -46,7 +46,25 @@ describe("authenticatedFetch", () => {
   it("never sends Bearer undefined", async () => {
     fetchAuthSession.mockResolvedValue({ tokens: {} });
     await expect(authenticatedFetch("https://api.test")).rejects.toThrow("AUTH_REQUIRED");
+    expect(fetchAuthSession).toHaveBeenCalledTimes(2);
+    expect(fetchAuthSession).toHaveBeenNthCalledWith(2, { forceRefresh: true });
     expect(fetch).not.toHaveBeenCalled();
+  });
+  it("force-refreshes Cognito session when access token is missing", async () => {
+    fetchAuthSession
+      .mockResolvedValueOnce({ tokens: {} })
+      .mockResolvedValueOnce({
+        tokens: {
+          accessToken: { toString: () => "refreshed-token" },
+        },
+      });
+    vi.mocked(fetch).mockResolvedValue(new Response(null, { status: 200 }));
+    await authenticatedFetch("https://api.test");
+    expect(fetchAuthSession).toHaveBeenNthCalledWith(2, { forceRefresh: true });
+    const [, init] = vi.mocked(fetch).mock.calls[0]!;
+    expect(new Headers(init?.headers).get("authorization")).toBe(
+      "Bearer refreshed-token",
+    );
   });
   it("refreshes once after 401 and retries at most once", async () => {
     vi.mocked(fetch)

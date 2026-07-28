@@ -39,7 +39,12 @@ async function accessToken(forceRefresh = false) {
   }
 
   const session = await fetchAuthSession(forceRefresh ? { forceRefresh: true } : undefined);
-  const token = session.tokens?.accessToken?.toString();
+  let token = session.tokens?.accessToken?.toString();
+  // Amplify can report an empty session after idle expiry — force-refresh once.
+  if (!token && !forceRefresh) {
+    const refreshed = await fetchAuthSession({ forceRefresh: true });
+    token = refreshed.tokens?.accessToken?.toString();
+  }
   if (!token) throw new Error("AUTH_REQUIRED: Cognito access token is unavailable.");
   return token;
 }
