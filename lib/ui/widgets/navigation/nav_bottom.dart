@@ -15,6 +15,12 @@ class CustomBottomNav extends StatefulWidget {
   final ValueChanged<int>? onHorizontalDragUpdateIndex;
   final List<String> labels;
   final List<TabIconBuilder>? icons;
+
+  /// Per-tab unread counts (same length as [labels]). Zero/null hides badge.
+  final List<int>? badgeCounts;
+
+  /// Optional screen-reader labels that override [labels] (e.g. include unread).
+  final List<String>? semanticLabels;
   final Color backgroundColor;
   final Color selectedColor;
   final Color unselectedColor;
@@ -27,6 +33,8 @@ class CustomBottomNav extends StatefulWidget {
     this.onHorizontalDragUpdateIndex,
     required this.labels,
     this.icons,
+    this.badgeCounts,
+    this.semanticLabels,
     this.backgroundColor = AppColors.white,
     this.selectedColor = AppColors.textPrimary,
     this.unselectedColor = AppColors.textMuted,
@@ -218,65 +226,76 @@ class _CustomBottomNavState extends State<CustomBottomNav> {
                           final icon = _buildIcon(index, itemColor, selected);
                           final pressed = _pressedIndex == index;
 
+                          final semanticLabel =
+                              widget.semanticLabels != null &&
+                                  index < widget.semanticLabels!.length
+                              ? widget.semanticLabels![index]
+                              : widget.labels[index];
+
                           return Expanded(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => widget.onTap(index),
-                              onTapDown: (_) {
-                                // Move (and lock) the highlight onto
-                                // whichever tab is touched immediately on
-                                // press — it shouldn't matter which tab was
-                                // active before, holding here keeps it here.
-                                setState(() {
-                                  _pressedIndex = index;
-                                  _dragLeft = index * tabWidth + minLeft;
-                                });
-                                if (index != widget.currentIndex) {
-                                  widget.onHorizontalDragUpdateIndex?.call(
-                                    index,
-                                  );
-                                }
-                              },
-                              onTapCancel: () => setState(() {
-                                _pressedIndex = null;
-                                _dragLeft = null;
-                              }),
-                              onTapUp: (_) => setState(() {
-                                _pressedIndex = null;
-                                _dragLeft = null;
-                              }),
-                              child: Center(
-                                child: AnimatedScale(
-                                  scale: pressed ? 1.12 : 1.0,
-                                  duration: const Duration(milliseconds: 140),
-                                  curve: pressed
-                                      ? Curves.easeOut
-                                      : Curves.easeOutBack,
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      icon,
-                                      const SizedBox(height: 2),
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 2,
-                                        ),
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: Text(
-                                            widget.labels[index],
-                                            maxLines: 1,
-                                            style: TextStyle(
-                                              color: itemColor,
-                                              fontSize: 10,
-                                              fontWeight: selected
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
+                            child: Semantics(
+                              button: true,
+                              selected: selected,
+                              label: semanticLabel,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => widget.onTap(index),
+                                onTapDown: (_) {
+                                  // Move (and lock) the highlight onto
+                                  // whichever tab is touched immediately on
+                                  // press — it shouldn't matter which tab was
+                                  // active before, holding here keeps it here.
+                                  setState(() {
+                                    _pressedIndex = index;
+                                    _dragLeft = index * tabWidth + minLeft;
+                                  });
+                                  if (index != widget.currentIndex) {
+                                    widget.onHorizontalDragUpdateIndex?.call(
+                                      index,
+                                    );
+                                  }
+                                },
+                                onTapCancel: () => setState(() {
+                                  _pressedIndex = null;
+                                  _dragLeft = null;
+                                }),
+                                onTapUp: (_) => setState(() {
+                                  _pressedIndex = null;
+                                  _dragLeft = null;
+                                }),
+                                child: Center(
+                                  child: AnimatedScale(
+                                    scale: pressed ? 1.12 : 1.0,
+                                    duration: const Duration(milliseconds: 140),
+                                    curve: pressed
+                                        ? Curves.easeOut
+                                        : Curves.easeOutBack,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        icon,
+                                        const SizedBox(height: 2),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 2,
+                                          ),
+                                          child: FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: Text(
+                                              widget.labels[index],
+                                              maxLines: 1,
+                                              style: TextStyle(
+                                                color: itemColor,
+                                                fontSize: 10,
+                                                fontWeight: selected
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -362,18 +381,92 @@ class _CustomBottomNavState extends State<CustomBottomNav> {
     final iconBuilder = widget.icons != null && index < widget.icons!.length
         ? widget.icons![index]
         : null;
+    final badgeCount =
+        widget.badgeCounts != null && index < widget.badgeCounts!.length
+        ? widget.badgeCounts![index]
+        : 0;
+    final badgeLabel = badgeCount > 99
+        ? '99+'
+        : (badgeCount > 0 ? '$badgeCount' : '');
+
+    Widget icon;
     if (iconBuilder != null) {
-      return SizedBox(
+      icon = SizedBox(
         width: 22,
         height: 22,
         child: Center(child: iconBuilder(color, selected: selected)),
       );
+    } else {
+      icon = HugeIcon(
+        icon: _iconFor(index, widget.labels[index]),
+        size: 20,
+        color: color,
+      );
     }
 
-    return HugeIcon(
-      icon: _iconFor(index, widget.labels[index]),
-      size: 20,
-      color: color,
+    if (badgeCount <= 0) return icon;
+
+    final theme = context.appTheme;
+    return SizedBox(
+      width: 30,
+      height: 26,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(left: 4, bottom: 0, child: icon),
+          Positioned(
+            top: -2,
+            right: -4,
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 180),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (child, animation) {
+                return FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(
+                      begin: 0.86,
+                      end: 1,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                );
+              },
+              child: Container(
+                key: ValueKey<String>(badgeLabel),
+                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                padding: EdgeInsets.symmetric(
+                  horizontal: badgeLabel.length > 1 ? 4 : 3,
+                  vertical: 2,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.accent,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: AppColors.white.withValues(
+                      alpha: theme.isDark ? 0.4 : 0.7,
+                    ),
+                    width: 0.8,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  badgeLabel,
+                  style: TextStyle(
+                    color: theme.isDark
+                        ? const Color(0xFF0B1220)
+                        : AppColors.white,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    height: 1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -389,7 +482,7 @@ class _CustomBottomNavState extends State<CustomBottomNav> {
     }
     if (normalized.contains('scan')) return HugeIcons.strokeRoundedCube;
     if (normalized.contains('activity') || normalized.contains('поездк')) {
-      return HugeIcons.strokeRoundedFavourite;
+      return HugeIcons.strokeRoundedRoute01;
     }
     if (normalized.contains('home') || normalized.contains('главн')) {
       return HugeIcons.strokeRoundedHome01;
@@ -399,7 +492,7 @@ class _CustomBottomNavState extends State<CustomBottomNav> {
       case 1:
         return HugeIcons.strokeRoundedSearch01;
       case 2:
-        return HugeIcons.strokeRoundedFavourite;
+        return HugeIcons.strokeRoundedRoute01;
       case 3:
         return HugeIcons.strokeRoundedUser;
       default:

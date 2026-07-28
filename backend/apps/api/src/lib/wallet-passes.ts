@@ -14,12 +14,42 @@ export type WalletPassInput = {
   id: string;
   serialNumber: string;
   title: string;
+  /** Human-readable secondary line (e.g. formatted date/time). */
   subtitle: string;
   detail?: string;
   qrPayload: string;
   relevantDate?: string | null;
   expirationDate?: string | null;
+  /** Optional split fields for richer booking layout. */
+  dateLabel?: string;
+  timeLabel?: string;
+  guestsLabel?: string;
+  locationLabel?: string;
 };
+
+/** Formats an ISO timestamp for Wallet field display (never raw ISO). */
+export function formatWalletDateTime(
+  iso: string | Date,
+  locale: string = "ru-RU"
+): { date: string; time: string; combined: string } {
+  const value = iso instanceof Date ? iso : new Date(iso);
+  if (Number.isNaN(value.getTime())) {
+    const raw = String(iso);
+    return { date: raw, time: "", combined: raw };
+  }
+  const date = new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(value);
+  const time = new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(value);
+  return { date, time, combined: `${date} · ${time}` };
+}
 
 export function appleWalletReady(): boolean {
   return Boolean(
@@ -94,8 +124,14 @@ function walletAssetDir(): string {
 }
 
 function loadWalletAsset(name: string, fallback: Buffer): Buffer {
-  const path = resolve(walletAssetDir(), name);
-  if (existsSync(path)) return readFileSync(path);
+  const dir = walletAssetDir();
+  const candidates = [resolve(dir, name)];
+  // Apple-style aliases used by some asset packs.
+  if (name === "logo@2x.png") candidates.push(resolve(dir, "paula.r@example.org"));
+  if (name === "icon@3x.png") candidates.push(resolve(dir, "carlos.r@example.net"));
+  for (const path of candidates) {
+    if (existsSync(path)) return readFileSync(path);
+  }
   return fallback;
 }
 
@@ -107,7 +143,8 @@ function buildPassJson(input: WalletPassInput) {
     teamIdentifier: config.appleTeamIdentifier!,
     organizationName: config.APPLE_PASS_ORGANIZATION || "Ateno Inc.",
     description: input.title,
-    logoText: "Ateno",
+    // Logo image carries the wordmark; keep logoText empty to avoid "Ateno Ateno".
+    logoText: "",
     foregroundColor: "rgb(255, 255, 255)",
     backgroundColor: "rgb(14, 118, 110)",
     labelColor: "rgb(204, 251, 241)",
@@ -124,14 +161,36 @@ function buildPassJson(input: WalletPassInput) {
   };
 
   if (input.kind === "booking") {
+    const secondary = [
+      ...(input.dateLabel
+        ? [{ key: "date", label: "Дата", value: input.dateLabel }]
+        : [{ key: "when", label: "Когда", value: input.subtitle }]),
+      ...(input.timeLabel
+        ? [{ key: "time", label: "Время", value: input.timeLabel }]
+        : []),
+    ];
+    const auxiliary = [
+      ...(input.guestsLabel
+        ? [{ key: "guests", label: "Гости", value: input.guestsLabel }]
+        : []),
+      ...(input.locationLabel
+        ? [{ key: "location", label: "Локация", value: input.locationLabel }]
+        : []),
+    ];
+    if (auxiliary.length === 0 && input.detail) {
+      auxiliary.push({ key: "detail", label: "Детали", value: input.detail });
+    }
     return {
       ...common,
       eventTicket: {
-        primaryFields: [{ key: "title", label: "Бронирование", value: input.title }],
-        secondaryFields: [{ key: "when", label: "Когда", value: input.subtitle }],
-        auxiliaryFields: input.detail
-          ? [{ key: "detail", label: "Детали", value: input.detail }]
-          : [],
+        headerFields: [
+          { key: "code", label: "Код", value: input.serialNumber.slice(0, 16) },
+        ],
+        primaryFields: [
+          { key: "title", label: "Место", value: input.title },
+        ],
+        secondaryFields: secondary,
+        auxiliaryFields: auxiliary,
       },
     };
   }
@@ -184,6 +243,7 @@ export async function buildApplePkpass(input: WalletPassInput): Promise<Buffer> 
     "icon@3x.png": loadWalletAsset("icon@3x.png", solidPng(87, 87, 14, 118, 110)),
     "logo.png": loadWalletAsset("logo.png", solidPng(160, 50, 45, 212, 191)),
     "logo@2x.png": loadWalletAsset("logo@2x.png", solidPng(320, 100, 45, 212, 191)),
+    "logo@3x.png": loadWalletAsset("logo@3x.png", solidPng(480, 150, 45, 212, 191)),
   };
   const manifest: Record<string, string> = {};
   for (const [name, bytes] of Object.entries(files)) {

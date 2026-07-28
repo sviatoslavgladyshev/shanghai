@@ -54,10 +54,12 @@ class ThemeModeToggle extends StatelessWidget {
       ),
     ];
 
-    final glassColor = theme.isDark ? const Color(0x2EFFFFFF) : theme.glassCard;
+    final glassColor = theme.isDark
+        ? const Color(0x2EFFFFFF)
+        : const Color(0xFFE4E9EF);
     final highlightColor = theme.isDark
         ? const Color(0x38FFFFFF)
-        : theme.glassHighlight;
+        : const Color(0xFFFFFFFF);
 
     return Container(
       decoration: BoxDecoration(
@@ -68,6 +70,12 @@ class ThemeModeToggle extends StatelessWidget {
             blurRadius: 24,
             offset: const Offset(0, 10),
           ),
+          if (!theme.isDark)
+            BoxShadow(
+              color: theme.shadow.withValues(alpha: 0.08),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
+            ),
         ],
       ),
       foregroundDecoration: BoxDecoration(
@@ -87,22 +95,22 @@ class ThemeModeToggle extends StatelessWidget {
         backgroundColor: glassColor,
         indicatorColor: highlightColor,
         useOwnLayer: true,
-        settings: LiquidGlassSettings(
-          thickness: 26,
-          blur: 22,
+        settings: theme.cleanGlassSettings(
+          thickness: 20,
+          blur: 16,
           glassColor: glassColor,
-          lightIntensity: theme.isDark ? 1.15 : theme.glassLightIntensity,
-          ambientStrength: theme.isDark ? 0.5 : theme.glassAmbientStrength,
-          saturation: theme.isDark ? 1.12 : 1.18,
         ),
-        indicatorSettings: LiquidGlassSettings(
-          thickness: 18,
-          blur: 18,
-          glassColor: highlightColor,
-          lightIntensity: theme.isDark ? 1.05 : 1.5,
-          ambientStrength: theme.isDark ? 0.5 : theme.glassAmbientStrength,
-          saturation: theme.isDark ? 1.1 : 1.18,
-        ),
+        indicatorSettings: theme.isDark
+            ? theme.cleanGlassSettings(
+                thickness: 16,
+                blur: 14,
+                glassColor: highlightColor,
+              )
+            : theme.cleanGlassSettings(
+                thickness: 6,
+                blur: 4,
+                glassColor: highlightColor,
+              ),
         indicatorExpansion: const EdgeInsets.symmetric(
           horizontal: 6,
           vertical: 4,

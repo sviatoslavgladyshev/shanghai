@@ -43,6 +43,9 @@ class TabBuilders {
   static TabIconBuilder favorite = (color, {bool selected = false}) =>
       AppIcons.heart(color: color, size: 24);
 
+  static TabIconBuilder trips = (color, {bool selected = false}) =>
+      AppIcons.trips(color: color, size: 24);
+
   static TabIconBuilder designs = (color, {bool selected = false}) =>
       AppIcons.designs(color: color, size: 24);
 

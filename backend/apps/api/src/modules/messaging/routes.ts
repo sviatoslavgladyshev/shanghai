@@ -11,6 +11,7 @@ import {
   isEncryptedBody,
   messagePreview,
 } from "../../lib/message-crypto.js";
+import { scoreB2bPeer, sortByScoreDesc } from "../../lib/business-ranking.js";
 
 const uuid = z.string().uuid();
 const ONLINE_WINDOW_MS = 2 * 60 * 1000;
@@ -390,17 +391,76 @@ export async function messagingRoutes(app: FastifyInstance) {
       limit: z.coerce.number().int().min(1).max(50).default(20),
     }).parse(request.query);
     await requireBusinessAccess(pool, request, q.businessId);
-    const result = await pool.query(
-      `SELECT id, public_name AS name, category, city, country_region AS "countryRegion"
-         FROM businesses
-        WHERE id <> $1
-          AND status = 'ACTIVE'
-          AND ($2 = '' OR public_name ILIKE '%'||$2||'%' OR legal_name ILIKE '%'||$2||'%')
-        ORDER BY public_name
-        LIMIT $3`,
-      [q.businessId, q.search.trim(), q.limit]
+    const acting = await pool.query<{ city: string | null; category: string | null }>(
+      `SELECT city, category FROM businesses WHERE id=$1`,
+      [q.businessId],
     );
-    return { data: result.rows };
+    const actingCity = acting.rows[0]?.city ?? null;
+    const actingCategory = acting.rows[0]?.category ?? null;
+    const search = q.search.trim();
+    const result = await pool.query(
+      `SELECT b.id,
+              b.public_name AS name,
+              b.category,
+              b.city,
+              b.country_region AS "countryRegion",
+              b.peer_rating AS "peerRating",
+              b.peer_review_count AS "peerReviewCount",
+              b.peer_like_count AS "peerLikeCount",
+              b.rating,
+              b.review_count AS "reviewCount",
+              b.like_count AS "likeCount",
+              coalesce(b.velocity_7d, 0) AS "velocity7d",
+              EXISTS (
+                SELECT 1 FROM conversations c
+                 WHERE c.kind = 'B2B'
+                   AND (
+                     (c.business_id = $1 AND c.peer_business_id = b.id)
+                     OR (c.business_id = b.id AND c.peer_business_id = $1)
+                   )
+              ) AS "hadB2bConversation"
+         FROM businesses b
+        WHERE b.id <> $1
+          AND b.status = 'ACTIVE'
+          AND ($2 = '' OR b.public_name ILIKE '%'||$2||'%' OR b.legal_name ILIKE '%'||$2||'%')
+        ORDER BY b.public_name
+        LIMIT $3`,
+      [q.businessId, search, Math.min(50, Math.max(q.limit * 2, q.limit))],
+    );
+    const ranked = sortByScoreDesc(
+      result.rows.map((row) => {
+        const score = scoreB2bPeer({
+          city: row.city,
+          category: row.category,
+          peerRating: Number(row.peerRating ?? 0),
+          peerReviewCount: Number(row.peerReviewCount ?? 0),
+          peerLikeCount: Number(row.peerLikeCount ?? 0),
+          rating: Number(row.rating ?? 0),
+          reviewCount: Number(row.reviewCount ?? 0),
+          actingCity,
+          actingCategory,
+          hadB2bConversation: Boolean(row.hadB2bConversation),
+          velocity7d: Number(row.velocity7d ?? 0),
+        });
+        return {
+          id: row.id,
+          name: row.name,
+          category: row.category,
+          city: row.city,
+          countryRegion: row.countryRegion,
+          peerRating: Number(row.peerRating ?? 0),
+          peerReviewCount: Number(row.peerReviewCount ?? 0),
+          peerLikeCount: Number(row.peerLikeCount ?? 0),
+          rating: Number(row.rating ?? 0),
+          reviewCount: Number(row.reviewCount ?? 0),
+          likeCount: Number(row.likeCount ?? 0),
+          velocity7d: Number(row.velocity7d ?? 0),
+          hadB2bConversation: Boolean(row.hadB2bConversation),
+          score: Number(score.toFixed(4)),
+        };
+      }),
+    );
+    return { data: ranked.slice(0, q.limit) };
   });
 
   app.get("/business/conversations", async (request) => {

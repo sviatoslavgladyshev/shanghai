@@ -1,0 +1,9 @@
+{
+  "environment": "dev_preview",
+  "authMode": "mock",
+  "apiBaseUrl": "http://127.0.0.1:9",
+  "cognitoUserPoolId": "ap-east-1_previewMock",
+  "cognitoHostedUiDomain": "https://preview-mock.auth.ap-east-1.amazoncognito.com",
+  "cognitoIssuer": "https://cognito-idp.ap-east-1.amazonaws.com/ap-east-1_previewMock",
+  "cognitoAdminClientId": "preview-mock-admin-client"
+}

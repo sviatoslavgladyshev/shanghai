@@ -19,9 +19,12 @@ import { reviewRoutes } from "./modules/reviews/routes.js";
 import { scanSessionRoutes } from "./modules/scan-sessions/routes.js";
 import { catalogRoutes } from "./modules/catalogs/routes.js";
 import { directoryRoutes } from "./modules/directory/routes.js";
+import { discoveryEventsRoutes } from "./modules/discovery-events/routes.js";
+import { businessSocialRoutes } from "./modules/business-social/routes.js";
 import { uploadRoutes } from "./modules/uploads/routes.js";
 import { userRoutes } from "./modules/users/routes.js";
 import { walletRoutes } from "./modules/wallet/routes.js";
+import { publicShareRoutes } from "./modules/public-share/routes.js";
 import { authPlugin } from "./plugins/auth.js";
 
 export async function buildApp() {
@@ -71,9 +74,12 @@ export async function buildApp() {
   await app.register(scanSessionRoutes, { prefix: "/api/v1" });
   await app.register(catalogRoutes, { prefix: "/api/v1" });
   await app.register(directoryRoutes, { prefix: "/api/v1" });
+  await app.register(discoveryEventsRoutes, { prefix: "/api/v1" });
+  await app.register(businessSocialRoutes, { prefix: "/api/v1" });
   await app.register(userRoutes, { prefix: "/api/v1" });
   await app.register(uploadRoutes, { prefix: "/api/v1" });
   await app.register(walletRoutes, { prefix: "/api/v1" });
+  await app.register(publicShareRoutes, { prefix: "/api/v1" });
 
   app.setNotFoundHandler((request, reply) =>
     reply.code(404).send({

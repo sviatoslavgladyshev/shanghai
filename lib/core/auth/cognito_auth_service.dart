@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,85 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 enum StartupAuthState { checking, authenticated, unauthenticated, error }
 
 enum CognitoSocialProvider { google, apple }
+
+class CognitoUserProfile {
+  final String? username;
+  final String? sub;
+  final String? email;
+  final String? name;
+  final String? picture;
+
+  const CognitoUserProfile({
+    this.username,
+    this.sub,
+    this.email,
+    this.name,
+    this.picture,
+  });
+
+  factory CognitoUserProfile.fromMap(Map<String, dynamic> map) {
+    String? clean(Object? value) {
+      final text = value?.toString().trim();
+      if (text == null || text.isEmpty) return null;
+      return text;
+    }
+
+    return CognitoUserProfile(
+      username: clean(map['username']),
+      sub: clean(map['sub']),
+      email: clean(map['email']),
+      name: clean(map['name']),
+      picture: clean(map['picture']),
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+    if (username != null) 'username': username,
+    if (sub != null) 'sub': sub,
+    if (email != null) 'email': email,
+    if (name != null) 'name': name,
+    if (picture != null) 'picture': picture,
+  };
+
+  String get displayName => name ?? email ?? username ?? 'Путешественник';
+
+  String get initials {
+    final rawName = name?.trim();
+    final source = (rawName != null && rawName.isNotEmpty)
+        ? rawName
+        : _localPart(email) ?? _localPart(username);
+    if (source == null || source.isEmpty) return '';
+
+    final parts = source
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .toList(growable: false);
+    if (parts.isEmpty) return '';
+
+    String firstGrapheme(String value) {
+      final iterator = value.runes.iterator;
+      if (!iterator.moveNext()) return '';
+      return String.fromCharCode(iterator.current).toUpperCase();
+    }
+
+    if (parts.length == 1) {
+      return firstGrapheme(parts.first);
+    }
+    final a = firstGrapheme(parts[0]);
+    final b = firstGrapheme(parts[1]);
+    if (a.isEmpty) return b;
+    if (b.isEmpty) return a;
+    return '$a$b';
+  }
+
+  static String? _localPart(String? value) {
+    final cleaned = value?.trim();
+    if (cleaned == null || cleaned.isEmpty) return null;
+    final at = cleaned.indexOf('@');
+    if (at <= 0) return cleaned;
+    return cleaned.substring(0, at);
+  }
+}
 
 class CognitoAuthException implements Exception {
   const CognitoAuthException(this.code, this.message);
@@ -28,16 +108,27 @@ class CognitoAuthService {
   static final instance = CognitoAuthService._();
   static const _storage = FlutterSecureStorage();
   static const _guestModeEnabledKey = 'guest_mode_enabled_v1';
+  static const _cachedProfileNameKey = 'cached_profile_name_v1';
+  static const _cachedProfileEmailKey = 'cached_profile_email_v1';
+  static const _cachedProfileUsernameKey = 'cached_profile_username_v1';
+  static const _cachedProfileSubKey = 'cached_profile_sub_v1';
+  static const _cachedProfilePictureKey = 'cached_profile_picture_v1';
+  static const _cachedProfileAuthMethodKey = 'cached_profile_auth_method_v1';
 
   final ValueNotifier<StartupAuthState> authState = ValueNotifier(
     StartupAuthState.checking,
   );
   final ValueNotifier<bool> guestModeListenable = ValueNotifier(false);
+  final ValueNotifier<CognitoUserProfile?> cachedUserProfile = ValueNotifier(
+    null,
+  );
+  final ValueNotifier<String?> cachedAuthMethod = ValueNotifier(null);
   Future<void>? _checkInFlight;
   GoogleSignIn? _googleSignIn;
 
   bool get isGuestSession =>
-      guestModeListenable.value && authState.value == StartupAuthState.authenticated;
+      guestModeListenable.value &&
+      authState.value == StartupAuthState.authenticated;
 
   static String get _issuer => (dotenv.env['COGNITO_ISSUER'] ?? '').trim();
   static String get _clientId =>
@@ -92,14 +183,20 @@ class CognitoAuthService {
     if (error is CognitoAuthException) return error.message;
     final raw = error.toString();
     return raw
-        .replaceAll(RegExp(r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'), '[redacted-jwt]')
+        .replaceAll(
+          RegExp(r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'),
+          '[redacted-jwt]',
+        )
         .replaceAll(RegExp(r'GOCSPX-[A-Za-z0-9_-]+'), '[redacted]')
         .trim();
   }
 
-  void _setState(StartupAuthState state) {
+  void _setState(StartupAuthState state, {String? reason}) {
     if (authState.value != state) {
       authState.value = state;
+      if (state == StartupAuthState.unauthenticated && reason != null) {
+        _log('AuthGate: unauthenticated ($reason)');
+      }
     }
   }
 
@@ -116,6 +213,7 @@ class CognitoAuthService {
   Future<void> _checkStoredSessionInternal() async {
     _setState(StartupAuthState.checking);
     _log('AuthGate: checking stored session');
+    await hydrateCachedUserProfile();
 
     try {
       await _restoreGuestModeFlag();
@@ -134,8 +232,7 @@ class CognitoAuthService {
           return;
         }
         _log('AuthGate: no stored token');
-        _setState(StartupAuthState.unauthenticated);
-        _log('AuthGate: unauthenticated');
+        _setState(StartupAuthState.unauthenticated, reason: 'no stored token');
         return;
       }
 
@@ -153,16 +250,17 @@ class CognitoAuthService {
         if (accessToValidate == null || accessToValidate.isEmpty) {
           _log('AuthGate: refresh failed, clearing session');
           await clearStoredSession();
-          _setState(StartupAuthState.unauthenticated);
-          _log('AuthGate: unauthenticated');
+          _setState(StartupAuthState.unauthenticated, reason: 'refresh failed');
           return;
         }
       }
 
       if (accessToValidate == null || accessToValidate.isEmpty) {
         _log('AuthGate: no stored token');
-        _setState(StartupAuthState.unauthenticated);
-        _log('AuthGate: unauthenticated');
+        _setState(
+          StartupAuthState.unauthenticated,
+          reason: 'empty access token',
+        );
         return;
       }
 
@@ -172,8 +270,7 @@ class CognitoAuthService {
       if (profile == null) {
         _log('AuthGate: refresh failed, clearing session');
         await clearStoredSession();
-        _setState(StartupAuthState.unauthenticated);
-        _log('AuthGate: unauthenticated');
+        _setState(StartupAuthState.unauthenticated, reason: 'GetUser failed');
         return;
       }
 
@@ -272,8 +369,10 @@ class CognitoAuthService {
       );
       if (profile == null) {
         await clearStoredSession();
-        _setState(StartupAuthState.unauthenticated);
-        _log('AuthGate: unauthenticated');
+        _setState(
+          StartupAuthState.unauthenticated,
+          reason: 'social GetUser failed',
+        );
         throw const CognitoAuthException(
           'SESSION_VALIDATION_FAILED',
           'Cognito session validation failed after social sign-in.',
@@ -282,6 +381,9 @@ class CognitoAuthService {
 
       await _exitGuestMode();
       _setState(StartupAuthState.authenticated);
+      await _cacheAuthMethod(
+        provider == CognitoSocialProvider.google ? 'google' : 'apple',
+      );
       _log('AuthGate: authenticated via $provider');
       return true;
     } on CognitoAuthException catch (error) {
@@ -339,7 +441,7 @@ class CognitoAuthService {
         throw const CognitoAuthException(
           'AUTH_FLOW_NOT_COMPLETED',
           'Google sign-in did not return an identity token. '
-          'Confirm GOOGLE_SERVER_CLIENT_ID is the web OAuth client ID.',
+              'Confirm GOOGLE_SERVER_CLIENT_ID is the web OAuth client ID.',
         );
       }
       return _NativeSocialCredential(
@@ -384,10 +486,10 @@ class CognitoAuthService {
           'Apple sign-in did not return an identity token.',
         );
       }
-      final parts = [
-        credential.givenName,
-        credential.familyName,
-      ].whereType<String>().map((value) => value.trim()).where((value) => value.isNotEmpty);
+      final parts = [credential.givenName, credential.familyName]
+          .whereType<String>()
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty);
       final fullName = parts.isEmpty ? null : parts.join(' ');
       _log(
         'AuthGate: Apple credential received '
@@ -407,8 +509,8 @@ class CognitoAuthService {
         throw CognitoAuthException(
           'APPLE_NATIVE_FAILED',
           'Apple sign-in failed on this device. '
-          'On Simulator, sign into an Apple ID in Settings, '
-          'or test on a real iPhone.',
+              'On Simulator, sign into an Apple ID in Settings, '
+              'or test on a real iPhone.',
         );
       }
       throw CognitoAuthException(error.code.name, error.message);
@@ -496,8 +598,10 @@ class CognitoAuthService {
     await _exitGuestMode();
     final token = await accessToken();
     if (token == null || token.isEmpty) {
-      _setState(StartupAuthState.unauthenticated);
-      _log('AuthGate: unauthenticated');
+      _setState(
+        StartupAuthState.unauthenticated,
+        reason: 'exitGuestMode without token',
+      );
     }
   }
 
@@ -531,6 +635,7 @@ class CognitoAuthService {
     }
 
     await _saveFromAuthResult(authResult);
+    await _cacheAuthMethod('email');
     final token = authResult['AccessToken']?.toString() ?? '';
     if (token.isEmpty) {
       throw const CognitoAuthException(
@@ -542,8 +647,10 @@ class CognitoAuthService {
     final profile = await _verifyAccessTokenWithCognitoGetUser(token);
     if (profile == null) {
       await clearStoredSession();
-      _setState(StartupAuthState.unauthenticated);
-      _log('AuthGate: unauthenticated');
+      _setState(
+        StartupAuthState.unauthenticated,
+        reason: 'email GetUser failed',
+      );
       throw const CognitoAuthException(
         'SESSION_VALIDATION_FAILED',
         'Cognito session validation failed after sign-in.',
@@ -679,8 +786,7 @@ class CognitoAuthService {
   Future<void> signOut() async {
     await clearStoredSession();
     await _exitGuestMode();
-    _setState(StartupAuthState.unauthenticated);
-    _log('AuthGate: unauthenticated');
+    _setState(StartupAuthState.unauthenticated, reason: 'signOut');
   }
 
   /// Permanently deletes the Cognito user for the current access token.
@@ -703,7 +809,7 @@ class CognitoAuthService {
     await _callCognitoIdp('DeleteUser', {'AccessToken': token});
     await clearStoredSession();
     await _exitGuestMode();
-    _setState(StartupAuthState.unauthenticated);
+    _setState(StartupAuthState.unauthenticated, reason: 'account deleted');
     _log('AuthGate: account deleted');
   }
 
@@ -725,6 +831,113 @@ class CognitoAuthService {
     await _storage.delete(key: 'refresh_token');
     await _storage.delete(key: 'id_token');
     await _storage.delete(key: 'expires_at');
+    await _clearCachedUserProfile();
+  }
+
+  Future<void> hydrateCachedUserProfile() async {
+    if (cachedUserProfile.value != null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final email = prefs.getString(_cachedProfileEmailKey);
+    final name = prefs.getString(_cachedProfileNameKey);
+    final username = prefs.getString(_cachedProfileUsernameKey);
+    final sub = prefs.getString(_cachedProfileSubKey);
+    final picture = prefs.getString(_cachedProfilePictureKey);
+    cachedAuthMethod.value = prefs.getString(_cachedProfileAuthMethodKey);
+    if (email == null &&
+        name == null &&
+        username == null &&
+        sub == null &&
+        picture == null) {
+      return;
+    }
+    cachedUserProfile.value = CognitoUserProfile(
+      email: email,
+      name: name,
+      username: username,
+      sub: sub,
+      picture: picture,
+    );
+  }
+
+  Future<void> _cacheAuthMethod(String method) async {
+    cachedAuthMethod.value = method;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_cachedProfileAuthMethodKey, method);
+  }
+
+  /// Updates the cached profile photo URL (or clears it when [picture] is null).
+  Future<void> updateCachedPicture(String? picture) async {
+    final current = cachedUserProfile.value;
+    final next = CognitoUserProfile(
+      username: current?.username,
+      sub: current?.sub,
+      email: current?.email,
+      name: current?.name,
+      picture: picture,
+    );
+    cachedUserProfile.value = next;
+    final prefs = await SharedPreferences.getInstance();
+    final cleaned = picture?.trim();
+    if (cleaned == null || cleaned.isEmpty) {
+      await prefs.remove(_cachedProfilePictureKey);
+    } else {
+      await prefs.setString(_cachedProfilePictureKey, cleaned);
+    }
+  }
+
+  /// Updates the cached display name used across Profile and Account.
+  Future<void> updateCachedName(String? name) async {
+    final current = cachedUserProfile.value;
+    final cleaned = name?.trim();
+    final next = CognitoUserProfile(
+      username: current?.username,
+      sub: current?.sub,
+      email: current?.email,
+      name: (cleaned == null || cleaned.isEmpty) ? null : cleaned,
+      picture: current?.picture,
+    );
+    cachedUserProfile.value = next;
+    final prefs = await SharedPreferences.getInstance();
+    if (cleaned == null || cleaned.isEmpty) {
+      await prefs.remove(_cachedProfileNameKey);
+    } else {
+      await prefs.setString(_cachedProfileNameKey, cleaned);
+    }
+  }
+
+  Future<void> _cacheUserProfile(Map<String, dynamic> profile) async {
+    final snapshot = CognitoUserProfile.fromMap(profile);
+    cachedUserProfile.value = snapshot;
+    final prefs = await SharedPreferences.getInstance();
+    Future<void> write(String key, String? value) async {
+      if (value == null || value.isEmpty) {
+        await prefs.remove(key);
+      } else {
+        await prefs.setString(key, value);
+      }
+    }
+
+    await Future.wait([
+      write(_cachedProfileEmailKey, snapshot.email),
+      write(_cachedProfileNameKey, snapshot.name),
+      write(_cachedProfileUsernameKey, snapshot.username),
+      write(_cachedProfileSubKey, snapshot.sub),
+      write(_cachedProfilePictureKey, snapshot.picture),
+    ]);
+  }
+
+  Future<void> _clearCachedUserProfile() async {
+    cachedUserProfile.value = null;
+    cachedAuthMethod.value = null;
+    final prefs = await SharedPreferences.getInstance();
+    await Future.wait([
+      prefs.remove(_cachedProfileEmailKey),
+      prefs.remove(_cachedProfileNameKey),
+      prefs.remove(_cachedProfileUsernameKey),
+      prefs.remove(_cachedProfileSubKey),
+      prefs.remove(_cachedProfilePictureKey),
+      prefs.remove(_cachedProfileAuthMethodKey),
+    ]);
   }
 
   Future<Map<String, dynamic>> verifyCurrentUser() async {
@@ -799,12 +1012,16 @@ class CognitoAuthService {
         }
       }
 
-      return <String, dynamic>{
+      final profile = <String, dynamic>{
         'username': username,
         'sub': attributes['sub'] ?? username,
         'email': attributes['email'],
         'name': attributes['name'],
+        'picture': attributes['picture'],
       };
+      // Fire-and-forget persistence; memory cache is set first.
+      unawaited(_cacheUserProfile(profile));
+      return profile;
     } on CognitoAuthException catch (error) {
       if (error.code == 'NotAuthorizedException' ||
           error.code == 'UserNotFoundException') {

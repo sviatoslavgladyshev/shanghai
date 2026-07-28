@@ -4,10 +4,11 @@ vi.mock("./config.js", () => ({
   config: {
     NODE_ENV: "test", PORT: 8080, LOG_LEVEL: "silent",
     DATABASE_URL: "postgres://unused", CORS_ORIGINS: "http://localhost:3000",
+    PUBLIC_WEB_BASE_URL: "http://localhost:3002",
     S3_REGION: "ap-east-1", S3_BUCKET: "test", S3_FORCE_PATH_STYLE: false,
     AMAP_BASE_URL: "https://restapi.amap.com"
   },
-  corsOrigins: new Set(["http://localhost:3000"]),
+  corsOrigins: new Set(["http://localhost:3000", "http://localhost:3002"]),
   cognitoClientIds: ["test-client"]
 }));
 vi.mock("./database/pool.js", () => ({

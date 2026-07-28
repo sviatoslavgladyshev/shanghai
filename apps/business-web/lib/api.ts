@@ -18,6 +18,9 @@ export type Conversation = {
 export type DirectoryBusiness = {
   id: string; name: string; category?: string | null; city?: string | null;
   countryRegion?: string | null;
+  peerRating?: number; peerReviewCount?: number; peerLikeCount?: number;
+  rating?: number; reviewCount?: number; likeCount?: number;
+  score?: number; hadB2bConversation?: boolean;
 };
 export type Message = {
   id: string; body: string; sender_role: string; sent_at: string;
@@ -41,14 +44,62 @@ export type Notification = {
   id: string; type: string; title: string; body: string; priority: string;
   read_at?: string; created_at: string; data_json?: Record<string, unknown>;
 };
+export type BusinessAnalytics = {
+  from: string;
+  to: string;
+  bookings: number;
+  completed: number;
+  today: number;
+  revenueMinor: number;
+  currency: string;
+  likes: number;
+  favorites: number;
+  reviews: number;
+  avgRating: number;
+  messages: number;
+  couponsRedeemed: number;
+  impressions: number;
+  clicks: number;
+  converts: number;
+  ctr: number;
+  series: {
+    bookings: Array<{ day: string; bookings: number; revenueMinor: number }>;
+    engagement: Array<{
+      day: string;
+      impressions: number;
+      clicks: number;
+      converts: number;
+    }>;
+  };
+  funnel: {
+    impressions: number;
+    clicks: number;
+    favoritesOrLikes: number;
+    bookings: number;
+  };
+  insights: Array<{
+    id: string;
+    severity: string;
+    title: string;
+    detail: string;
+  }>;
+};
 import { runtimeConfig } from "./runtime-config";
 import { authenticatedFetch } from "./authenticated-fetch";
+import { mockApiFetch } from "./mock-api";
 
 export async function apiFetch<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const baseUrl = runtimeConfig().apiBaseUrl;
+  const config = runtimeConfig();
+  if (config.authMode === "mock") {
+    if (config.environment !== "dev_preview") {
+      throw new Error("Mock API is only available in dev_preview");
+    }
+    return mockApiFetch<T>(path, init, config);
+  }
+  const baseUrl = config.apiBaseUrl;
   const response = await authenticatedFetch(`${baseUrl.replace(/\/$/, "")}/api/v1${path}`, {
     ...init,
     headers: {

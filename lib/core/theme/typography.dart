@@ -30,6 +30,15 @@ class AppTextStyles {
     letterSpacing: -0.2,
   );
 
+  /// Compact title beside [AppBackButton] on pushed screens.
+  /// Tab roots still use [screenTitle]; nav bars never should.
+  static const TextStyle navTitle = TextStyle(
+    fontSize: 17,
+    fontWeight: FontWeight.w600,
+    height: 1.2,
+    letterSpacing: -0.3,
+  );
+
   static const TextStyle subheading = TextStyle(
     fontSize: 17,
     fontWeight: FontWeight.w500,
@@ -80,6 +89,8 @@ class AppTypographyData {
   TextStyle get title => AppTextStyles.title.copyWith(color: theme.textPrimary);
   TextStyle get sectionTitle =>
       AppTextStyles.sectionTitle.copyWith(color: theme.textPrimary);
+  TextStyle get navTitle =>
+      AppTextStyles.navTitle.copyWith(color: theme.textPrimary);
   TextStyle get subheading =>
       AppTextStyles.subheading.copyWith(color: theme.textPrimary);
   TextStyle get body => AppTextStyles.body.copyWith(color: theme.textPrimary);

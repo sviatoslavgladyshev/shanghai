@@ -9,21 +9,41 @@ final class AppleWalletBridge: NSObject, PKAddPassesViewControllerDelegate {
   private var pendingResult: FlutterResult?
   private weak var presenter: UIViewController?
 
-  func register(with registrar: FlutterPluginRegistrar) {
+  func register(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(
       name: AppleWalletBridge.channelName,
-      binaryMessenger: registrar.messenger()
+      binaryMessenger: messenger
     )
     channel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call: call, result: result)
     }
   }
 
+  /// Back-compat for older registrar-based registration.
+  func register(with registrar: FlutterPluginRegistrar) {
+    register(messenger: registrar.messenger())
+  }
+
   private func handle(call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "isSupported":
+      #if targetEnvironment(simulator)
+      // Simulator reports canAddPasses() unpredictably; Wallet add never works there.
+      result(false)
+      #else
       result(PKAddPassesViewController.canAddPasses())
+      #endif
     case "addPass":
+      #if targetEnvironment(simulator)
+      result(
+        FlutterError(
+          code: "unsupported",
+          message: "Apple Wallet cannot add passes in the iOS Simulator. Use a physical iPhone.",
+          details: nil
+        )
+      )
+      return
+      #else
       guard let args = call.arguments as? FlutterStandardTypedData else {
         result(
           FlutterError(
@@ -35,6 +55,7 @@ final class AppleWalletBridge: NSObject, PKAddPassesViewControllerDelegate {
         return
       }
       addPass(data: args.data, result: result)
+      #endif
     default:
       result(FlutterMethodNotImplemented)
     }

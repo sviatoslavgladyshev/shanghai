@@ -1,48 +1,54 @@
 import 'package:flutter/widgets.dart';
 import 'package:hugeicons/hugeicons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show LightweightLiquidGlass;
 import '../../core/theme/theme.dart';
 
 class LiquidGlassPanel extends StatelessWidget {
   final Widget child;
   final EdgeInsets padding;
   final double radius;
+  final EdgeInsetsGeometry? margin;
   const LiquidGlassPanel({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(16),
     this.radius = 28,
+    this.margin,
   });
   @override
   Widget build(BuildContext context) {
     final t = context.appTheme;
     return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+      width: double.infinity,
+      margin: margin ?? const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
         boxShadow: [
           BoxShadow(
-            color: t.glassShadow(),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
+            color: t.shadow.withValues(alpha: t.isDark ? 0.28 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: t.glassBorder, width: .9),
-      ),
-      child: LiquidGlass.withOwnLayer(
-        settings: LiquidGlassSettings(
-          thickness: t.isDark ? 24 : 18,
-          blur: 18,
-          glassColor: t.glassCard,
-          lightIntensity: t.glassLightIntensity,
-          ambientStrength: t.glassAmbientStrength,
-          saturation: 1.12,
+      child: LightweightLiquidGlass(
+        settings: t.cleanGlassSettings(
+          thickness: t.isDark ? 16 : 10,
+          blur: t.isDark ? 14 : 12,
         ),
         shape: LiquidRoundedSuperellipse(borderRadius: radius),
-        child: Padding(padding: padding, child: child),
+        child: Container(
+          width: double.infinity,
+          padding: padding,
+          decoration: BoxDecoration(
+            color: t.glassCard,
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(color: t.glassBorder, width: 0.75),
+          ),
+          child: child,
+        ),
       ),
     );
   }
@@ -54,6 +60,7 @@ class LiquidGlassCard extends LiquidGlassPanel {
     required super.child,
     super.padding,
     super.radius,
+    super.margin,
   });
 }
 
@@ -92,6 +99,7 @@ class _LiquidGlassButtonState extends State<LiquidGlassButton> {
     final t = context.appTheme;
     final resolvedIcon = widget.icon;
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: widget.onTap,
       onTapDown: widget.onTap == null
           ? null
@@ -166,7 +174,7 @@ class LiquidGlassStatusBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: t.accent.withValues(alpha: .12),
         borderRadius: BorderRadius.circular(99),
-        border: Border.all(color: t.accent.withValues(alpha: .35)),
+        border: Border.all(color: t.accent.withValues(alpha: .28), width: 0.8),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
@@ -174,7 +182,7 @@ class LiquidGlassStatusBadge extends StatelessWidget {
           label,
           style: t.text.caption.copyWith(
             color: t.accent,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
@@ -206,7 +214,13 @@ class LiquidGlassUnreadBadge extends StatelessWidget {
 }
 
 class LiquidGlassBookingCard extends LiquidGlassCard {
-  const LiquidGlassBookingCard({super.key, required super.child});
+  const LiquidGlassBookingCard({
+    super.key,
+    required super.child,
+    super.padding = const EdgeInsets.fromLTRB(18, 18, 18, 16),
+    super.radius = 26,
+    super.margin = const EdgeInsets.only(bottom: 0),
+  });
 }
 
 class LiquidGlassCouponCard extends LiquidGlassCard {
@@ -245,6 +259,7 @@ class LiquidGlassSegmentedControl extends LiquidGlassPanel {
     required super.child,
     super.padding = const EdgeInsets.all(5),
     super.radius = 26,
+    super.margin,
   });
 }
 

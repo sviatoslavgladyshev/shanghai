@@ -104,9 +104,8 @@ class AppHeader extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style:
                                     titleStyle ??
-                                    AppTextStyles.subheading.copyWith(
+                                    AppTextStyles.navTitle.copyWith(
                                       color: theme.textPrimary,
-                                      fontWeight: FontWeight.w600,
                                     ),
                               ),
                             if (subtitle != null && subtitle!.trim().isNotEmpty)

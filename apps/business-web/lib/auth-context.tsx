@@ -100,6 +100,9 @@ export function CognitoAuthProvider({ config, children }: {
     if (config.environment === "production" && config.authMode !== "cognito") {
       throw new Error("Production requires real Cognito authentication");
     }
+    if (config.authMode === "mock") {
+      return;
+    }
     Amplify.configure({
       Auth: { Cognito: {
         userPoolId: config.cognitoUserPoolId,
@@ -120,6 +123,24 @@ export function CognitoAuthProvider({ config, children }: {
 
   const refreshSession = useCallback(async () => {
     try {
+      if (config.authMode === "mock") {
+        const mockUser = {
+          username: "preview-owner",
+          userId: "00000000-0000-4000-8000-000000000001",
+          signInDetails: undefined,
+        } as AmplifyUser;
+        const mockToken = "preview-mock-access-token";
+        setUser(mockUser);
+        setSession({
+          tokens: {
+            accessToken: { toString: () => mockToken },
+            idToken: { toString: () => mockToken },
+          },
+        } as AmplifySession);
+        setAccessToken(mockToken);
+        return;
+      }
+
       let stored = readStoredAuthTokens();
       if (stored && stored.expiresAt <= Date.now() + 60_000 && stored.refreshToken) {
         stored = await refreshStoredAuthTokens(config.cognitoIssuer);
@@ -145,7 +166,7 @@ export function CognitoAuthProvider({ config, children }: {
       setLoading(false);
       completeAuthInitialization();
     }
-  }, [config.cognitoIssuer]);
+  }, [config.authMode, config.cognitoIssuer]);
   useEffect(() => { void refreshSession(); }, [refreshSession]);
 
   const finish = useCallback(async () => {
@@ -180,6 +201,11 @@ export function CognitoAuthProvider({ config, children }: {
     confirmationStage,
     socialProviders: config.socialProviders,
     async signIn(email, password, returnTo) {
+      if (config.authMode === "mock") {
+        if (returnTo) sessionStorage.setItem(returnToKey, safeReturnTo(returnTo));
+        await finish();
+        return;
+      }
       const normalized = normalizeEmail(email);
       if (returnTo) sessionStorage.setItem(returnToKey, safeReturnTo(returnTo));
       clearStoredAuthTokens();
@@ -187,6 +213,9 @@ export function CognitoAuthProvider({ config, children }: {
       await handleSignInStep(result.nextStep.signInStep, normalized);
     },
     async signUp(email, password) {
+      if (config.authMode === "mock") {
+        throw new Error("Регистрация недоступна в UI preview (authMode=mock).");
+      }
       const normalized = normalizeEmail(email);
       const result = await amplifySignUp({
         username: normalized, password,
@@ -201,6 +230,9 @@ export function CognitoAuthProvider({ config, children }: {
       else throw new Error(`Неподдерживаемый этап регистрации: ${result.nextStep.signUpStep}`);
     },
     async confirmSignUp(code) {
+      if (config.authMode === "mock") {
+        throw new Error("Подтверждение недоступно в UI preview (authMode=mock).");
+      }
       const username = sessionStorage.getItem(authEmailKey);
       if (!username) throw new Error("Адрес email не найден. Начните регистрацию заново.");
       setConfirmationStage("verifying");
@@ -231,23 +263,34 @@ export function CognitoAuthProvider({ config, children }: {
       await finish();
     },
     async resendConfirmationCode() {
+      if (config.authMode === "mock") return;
       const username = sessionStorage.getItem(authEmailKey);
       if (!username) throw new Error("Адрес email не найден. Начните регистрацию заново.");
       await resendSignUpCode({ username });
     },
     async beginPasswordReset(email) {
+      if (config.authMode === "mock") {
+        throw new Error("Сброс пароля недоступен в UI preview (authMode=mock).");
+      }
       const username = normalizeEmail(email);
       sessionStorage.setItem(authEmailKey, username);
       await amplifyResetPassword({ username });
       router.push("/reset-password");
     },
     async confirmPasswordReset(code, password) {
+      if (config.authMode === "mock") {
+        throw new Error("Сброс пароля недоступен в UI preview (authMode=mock).");
+      }
       const username = sessionStorage.getItem(authEmailKey);
       if (!username) throw new Error("Адрес email не найден. Начните восстановление заново.");
       await amplifyConfirmResetPassword({ username, confirmationCode: code, newPassword: password });
       router.replace("/sign-in?reset=1");
     },
     async completeChallenge(response) {
+      if (config.authMode === "mock") {
+        await finish();
+        return;
+      }
       const result = await amplifyConfirmSignIn({ challengeResponse: response });
       await handleSignInStep(
         result.nextStep.signInStep,
@@ -257,12 +300,19 @@ export function CognitoAuthProvider({ config, children }: {
     async signOut() {
       invalidateAuthenticatedRequests();
       clearStoredAuthTokens();
-      try { await amplifySignOut(); } catch { /* ignore */ }
+      if (config.authMode !== "mock") {
+        try { await amplifySignOut(); } catch { /* ignore */ }
+      }
       setUser(null); setSession(null); setAccessToken("");
       sessionStorage.removeItem(challengeKey);
       router.replace("/sign-in");
     },
     async socialSignIn(provider, returnTo) {
+      if (config.authMode === "mock") {
+        if (returnTo) sessionStorage.setItem(returnToKey, safeReturnTo(returnTo));
+        await finish();
+        return;
+      }
       if (!config.socialProviders.includes(provider)) {
         throw new Error(`${provider} не настроен для этого окружения.`);
       }

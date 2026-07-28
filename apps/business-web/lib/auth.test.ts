@@ -22,6 +22,18 @@ describe("custom Cognito authentication",()=>{
   it("routes SMS, email, TOTP and new-password challenges",()=>{expect(challengeForStep("CONFIRM_SIGN_IN_WITH_SMS_CODE")).toBe("sms");expect(challengeForStep("CONFIRM_SIGN_IN_WITH_EMAIL_CODE")).toBe("email");expect(challengeForStep("CONFIRM_SIGN_IN_WITH_TOTP_CODE")).toBe("totp");expect(challengeForStep("CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED")).toBe("new-password");expect(challengeForStep("FUTURE_UNKNOWN_STEP")).toBeUndefined()});
   it("preserves only safe protected-route destinations",()=>{expect(safeReturnTo("/bookings")).toBe("/bookings");expect(safeReturnTo("//evil.example")).toBe("/overview")});
   it("restores the complete real production configuration",()=>expect(validateRuntimeConfig(production)).toEqual(production));
-  it("production cannot select mock authentication",()=>expect(()=>validateRuntimeConfig({...production,authMode:"mock"})).toThrow("Only real Cognito"));
+  it("production cannot select mock authentication",()=>expect(()=>validateRuntimeConfig({...production,authMode:"mock"})).toThrow(/Mock authentication|Only real Cognito/));
+  it("allows mock authentication only in dev_preview",()=>{
+    const preview=validateRuntimeConfig({
+      ...production,
+      environment:"dev_preview",
+      authMode:"mock",
+      cognitoUserPoolId:"ap-east-1_previewMock",
+      cognitoHostedUiDomain:"https://preview-mock.auth.ap-east-1.amazoncognito.com",
+      cognitoIssuer:"https://cognito-idp.ap-east-1.amazonaws.com/ap-east-1_previewMock",
+      cognitoWebClientId:"preview-mock-web-client",
+    });
+    expect(preview.authMode).toBe("mock");
+  });
   it.each(["PasswordResetRequiredException","InvalidPasswordException","LimitExceededException","TooManyRequestsException"])("maps %s",name=>expect(authErrorMessage(named(name))).not.toContain("undefined"));
 });

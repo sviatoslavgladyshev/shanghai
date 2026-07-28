@@ -1,9 +1,11 @@
 import 'package:flutter/widgets.dart';
 
 import '../../core/theme/theme.dart';
+import '../../features/discovery/discovery_onboarding_screen.dart';
 import '../../features/platform/liquid_platform_ui.dart';
 import '../../ui/screens/auth/auth_intro_screen.dart';
 import '../../ui/screens/shared/main_host.dart';
+import '../../ui/widgets/loaders/custom_loader.dart';
 import '../../ui/widgets/misc/auth_animated_background.dart';
 import 'cognito_auth_service.dart';
 
@@ -43,8 +45,7 @@ class _AuthGateState extends State<AuthGate> {
       valueListenable: CognitoAuthService.instance.authState,
       builder: (context, state, _) {
         final previous = _previousState;
-        final handoff =
-            previous != null && _isSessionHandoff(previous, state);
+        final handoff = previous != null && _isSessionHandoff(previous, state);
 
         if (previous == StartupAuthState.authenticated &&
             state == StartupAuthState.unauthenticated) {
@@ -61,7 +62,7 @@ class _AuthGateState extends State<AuthGate> {
             child = const _AuthLoadingScreen();
             viewKey = 'checking';
           case StartupAuthState.authenticated:
-            child = widget.authenticatedHome;
+            child = DiscoveryOnboardingGate(child: widget.authenticatedHome);
             viewKey = 'authenticated';
           case StartupAuthState.unauthenticated:
             child = const AuthIntroScreen();
@@ -105,13 +106,10 @@ class _AuthLoadingScreen extends StatelessWidget {
     final theme = context.appTheme;
     return ColoredBox(
       color: theme.background,
-      child: const Center(
-        child: SizedBox(
-          width: 28,
-          height: 28,
-          child: DecoratedBox(
-            decoration: BoxDecoration(shape: BoxShape.circle),
-          ),
+      child: Center(
+        child: CustomLoader(
+          size: 36,
+          color: theme.textPrimary.withValues(alpha: 0.72),
         ),
       ),
     );

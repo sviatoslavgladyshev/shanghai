@@ -1,6 +1,13 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { pool } from "../../database/pool.js";
+import {
+  blendSearchScore,
+  scoreConsumerBusiness,
+  sortByScoreDesc,
+} from "../../lib/business-ranking.js";
+import { expandInterestTokens } from "../../lib/discovery-interests.js";
+import { loadEngagementWindows } from "../../lib/discovery-engagement.js";
 
 /**
  * Public discovery directory — commerce businesses customers can book,
@@ -14,6 +21,7 @@ export async function directoryRoutes(app: FastifyInstance) {
         q: z.string().max(150).optional(),
         city: z.string().max(80).optional(),
         category: z.string().max(80).optional(),
+        sort: z.enum(["ranked", "newest"]).default("ranked"),
         limit: z.coerce.number().int().min(1).max(100).default(50),
       })
       .parse(request.query);
@@ -24,15 +32,28 @@ export async function directoryRoutes(app: FastifyInstance) {
     `;
 
     let filter = whereSql;
-    if (query.q) {
-      values.push(`%${query.q.trim()}%`);
-      filter += ` AND (
-        b.public_name ILIKE $${values.length}
-        OR coalesce(b.description,'') ILIKE $${values.length}
-        OR coalesce(b.category,'') ILIKE $${values.length}
-        OR coalesce(b.city,'') ILIKE $${values.length}
-        OR coalesce(b.address,'') ILIKE $${values.length}
-      )`;
+    const rawQ = query.q?.trim() ?? "";
+    const hasQuery = rawQ.length > 0;
+    let textScoreExpr = "0::float8";
+
+    if (hasQuery) {
+      const needle = rawQ.toLowerCase();
+      values.push(needle);
+      const qIdx = values.length;
+      values.push(`%${needle}%`);
+      const likeIdx = values.length;
+      // Short queries: ILIKE only (trigram `%` is weak under 3 chars).
+      // Longer: trigram match OR substring so exact tokens still hit.
+      if (needle.length < 3) {
+        filter += ` AND coalesce(b.search_text, '') ILIKE $${likeIdx}`;
+        textScoreExpr = `similarity(coalesce(b.search_text, ''), $${qIdx})`;
+      } else {
+        filter += ` AND (
+          coalesce(b.search_text, '') % $${qIdx}
+          OR coalesce(b.search_text, '') ILIKE $${likeIdx}
+        )`;
+        textScoreExpr = `similarity(coalesce(b.search_text, ''), $${qIdx})`;
+      }
     }
     if (query.city) {
       values.push(`%${query.city.trim()}%`);
@@ -47,7 +68,16 @@ export async function directoryRoutes(app: FastifyInstance) {
       values.push(`%${query.category.trim()}%`);
       filter += ` AND coalesce(b.category,'') ILIKE $${values.length}`;
     }
-    values.push(query.limit);
+    // Fetch a wider window when ranking so affinity can re-order before limit.
+    const fetchLimit =
+      query.sort === "ranked"
+        ? Math.min(100, Math.max(query.limit * 2, query.limit))
+        : query.limit;
+    values.push(fetchLimit);
+
+    const orderSql = hasQuery
+      ? `${textScoreExpr} DESC, b.created_at DESC`
+      : `b.created_at DESC`;
 
     const result = await pool.query(
       `WITH primary_loc AS (
@@ -67,9 +97,19 @@ export async function directoryRoutes(app: FastifyInstance) {
          b.phone,
          b.verification_state,
          b.status,
+         b.like_count,
+         b.rating,
+         b.review_count,
+         b.peer_like_count,
+         b.peer_rating,
+         b.peer_review_count,
+         b.velocity_7d,
+         b.engagement_score,
+         b.created_at,
          loc.id AS location_id,
          loc.name AS location_name,
          loc.address AS location_address,
+         (${textScoreExpr}) AS text_score,
          (SELECT count(*)::int FROM services s
            WHERE s.business_id=b.id AND s.deleted_at IS NULL AND s.active IS DISTINCT FROM false) AS services_count,
          (SELECT count(*)::int FROM business_catalogs c
@@ -80,17 +120,53 @@ export async function directoryRoutes(app: FastifyInstance) {
        FROM businesses b
        LEFT JOIN primary_loc loc ON loc.business_id=b.id
        WHERE ${filter}
-       ORDER BY b.created_at DESC
+       ORDER BY ${orderSql}
        LIMIT $${values.length}`,
       values,
     );
 
-    return {
-      data: result.rows.map((row) => ({
+    const profile = await loadConsumerProfilePreferences(request);
+    const preferredCategories = profile.categories;
+    const preferredCity = query.city ?? profile.destinationCity ?? null;
+    const engagement = await loadEngagementWindows(
+      result.rows.map((row) => row.id as string),
+    );
+
+    const mapped = result.rows.map((row) => {
+      const city = row.city || inferCity(row.address || row.location_address);
+      const window = engagement.get(row.id) ?? {
+        impressions7d: 0,
+        clicks7d: 0,
+        converts7d: 0,
+        velocity7d: Number(row.velocity_7d ?? 0),
+      };
+      const consumerScore = scoreConsumerBusiness({
+        city,
+        category: row.category,
+        rating: Number(row.rating ?? 0),
+        reviewCount: row.review_count ?? 0,
+        likeCount: row.like_count ?? 0,
+        couponsCount: row.coupons_count ?? 0,
+        servicesCount: row.services_count ?? 0,
+        catalogsCount: row.catalogs_count ?? 0,
+        verificationState: row.verification_state,
+        createdAt: row.created_at,
+        preferredCity,
+        preferredCategories,
+        impressions7d: window.impressions7d,
+        clicks7d: window.clicks7d,
+        converts7d: window.converts7d,
+        velocity7d: window.velocity7d,
+      });
+      const textScore = Number(row.text_score ?? 0);
+      const score = hasQuery
+        ? blendSearchScore(textScore, consumerScore)
+        : consumerScore;
+      return {
         id: row.id,
         name: row.name,
         category: row.category || "Бизнес",
-        city: row.city || inferCity(row.address || row.location_address),
+        city,
         address: row.address || row.location_address || "",
         locationName: row.location_name || null,
         description: row.description || "",
@@ -100,11 +176,28 @@ export async function directoryRoutes(app: FastifyInstance) {
         servicesCount: row.services_count ?? 0,
         catalogsCount: row.catalogs_count ?? 0,
         couponsCount: row.coupons_count ?? 0,
-        // Approximate Shanghai/Beijing coords when GPS missing — clients may override.
+        likeCount: row.like_count ?? 0,
+        rating: Number(row.rating ?? 0),
+        reviewCount: row.review_count ?? 0,
+        peerLikeCount: row.peer_like_count ?? 0,
+        peerRating: Number(row.peer_rating ?? 0),
+        peerReviewCount: row.peer_review_count ?? 0,
+        impressions7d: window.impressions7d,
+        clicks7d: window.clicks7d,
+        converts7d: window.converts7d,
+        velocity7d: window.velocity7d,
+        textScore: Number(textScore.toFixed(4)),
+        score: Number(score.toFixed(4)),
+        createdAt: row.created_at,
         latitude: approxLat(row.city || row.address || row.location_address),
         longitude: approxLng(row.city || row.address || row.location_address),
-      })),
-    };
+      };
+    });
+
+    const ordered =
+      query.sort === "newest" ? mapped : sortByScoreDesc(mapped);
+
+    return { data: ordered.slice(0, query.limit) };
   });
 
   app.get("/directory/businesses/:businessId", async (request) => {
@@ -112,6 +205,10 @@ export async function directoryRoutes(app: FastifyInstance) {
     const list = await pool.query(
       `SELECT b.id, b.public_name AS name, b.category, b.city, b.address, b.description,
               b.phone, b.verification_state, b.status,
+              b.like_count, b.rating, b.review_count,
+              b.peer_like_count, b.peer_rating, b.peer_review_count,
+              b.velocity_7d, b.engagement_score,
+              b.created_at,
               (SELECT count(*)::int FROM services s WHERE s.business_id=b.id AND s.deleted_at IS NULL) AS services_count,
               (SELECT count(*)::int FROM business_catalogs c WHERE c.business_id=b.id AND c.status='PUBLISHED') AS catalogs_count,
               (SELECT count(*)::int FROM coupons cp WHERE cp.business_id=b.id AND cp.active=true AND cp.status='ACTIVE' AND cp.expires_at>now()) AS coupons_count
@@ -128,12 +225,36 @@ export async function directoryRoutes(app: FastifyInstance) {
         WHERE business_id=$1 AND deleted_at IS NULL ORDER BY created_at`,
       [businessId],
     );
+    const city = row.city || inferCity(row.address);
+    const engagement = await loadEngagementWindows([businessId]);
+    const window = engagement.get(businessId) ?? {
+      impressions7d: 0,
+      clicks7d: 0,
+      converts7d: 0,
+      velocity7d: Number(row.velocity_7d ?? 0),
+    };
+    const score = scoreConsumerBusiness({
+      city,
+      category: row.category,
+      rating: Number(row.rating ?? 0),
+      reviewCount: row.review_count ?? 0,
+      likeCount: row.like_count ?? 0,
+      couponsCount: row.coupons_count ?? 0,
+      servicesCount: row.services_count ?? 0,
+      catalogsCount: row.catalogs_count ?? 0,
+      verificationState: row.verification_state,
+      createdAt: row.created_at,
+      impressions7d: window.impressions7d,
+      clicks7d: window.clicks7d,
+      converts7d: window.converts7d,
+      velocity7d: window.velocity7d,
+    });
     return {
       data: {
         id: row.id,
         name: row.name,
         category: row.category || "Бизнес",
-        city: row.city || inferCity(row.address),
+        city,
         address: row.address || "",
         description: row.description || "",
         phone: row.phone || null,
@@ -142,6 +263,17 @@ export async function directoryRoutes(app: FastifyInstance) {
         servicesCount: row.services_count ?? 0,
         catalogsCount: row.catalogs_count ?? 0,
         couponsCount: row.coupons_count ?? 0,
+        likeCount: row.like_count ?? 0,
+        rating: Number(row.rating ?? 0),
+        reviewCount: row.review_count ?? 0,
+        peerLikeCount: row.peer_like_count ?? 0,
+        peerRating: Number(row.peer_rating ?? 0),
+        peerReviewCount: row.peer_review_count ?? 0,
+        impressions7d: window.impressions7d,
+        clicks7d: window.clicks7d,
+        converts7d: window.converts7d,
+        velocity7d: window.velocity7d,
+        score: Number(score.toFixed(4)),
         locations: locations.rows,
         latitude: approxLat(row.city || row.address),
         longitude: approxLng(row.city || row.address),
@@ -175,6 +307,69 @@ export async function directoryRoutes(app: FastifyInstance) {
       },
     };
   });
+}
+
+async function loadConsumerProfilePreferences(
+  request: FastifyRequest,
+): Promise<{ categories: Set<string>; destinationCity: string | null }> {
+  const userId = request.auth?.sub;
+  if (!userId) {
+    return { categories: new Set(), destinationCity: null };
+  }
+
+  const categories = new Set<string>();
+  let destinationCity: string | null = null;
+
+  const profile = await pool.query<{
+    interested_categories: string[] | null;
+    destination_city: string | null;
+  }>(
+    `SELECT interested_categories, destination_city
+       FROM users
+      WHERE id = $1 AND deleted_at IS NULL`,
+    [userId],
+  );
+  const row = profile.rows[0];
+  if (row) {
+    destinationCity = row.destination_city?.trim() || null;
+    for (const token of expandInterestTokens(row.interested_categories ?? [])) {
+      categories.add(token);
+    }
+  }
+
+  const social = await pool.query<{ category: string | null }>(
+    `SELECT DISTINCT coalesce(nullif(trim(b.category), ''), '') AS category
+       FROM businesses b
+      WHERE b.id IN (
+        SELECT business_id FROM business_likes WHERE user_id = $1
+        UNION
+        SELECT business_id FROM business_favorites WHERE user_id = $1
+      )
+        AND coalesce(nullif(trim(b.category), ''), '') <> ''`,
+    [userId],
+  );
+  for (const socialRow of social.rows) {
+    for (const token of expandInterestTokens([socialRow.category ?? ""])) {
+      categories.add(token);
+    }
+  }
+
+  const booked = await pool.query<{ category: string | null }>(
+    `SELECT coalesce(nullif(trim(b.category), ''), '') AS category
+       FROM bookings bk
+       JOIN businesses b ON b.id = bk.business_id
+      WHERE bk.customer_id = $1 AND bk.deleted_at IS NULL
+      ORDER BY bk.created_at DESC
+      LIMIT 20`,
+    [userId],
+  );
+  for (const bookedRow of booked.rows) {
+    for (const token of expandInterestTokens([bookedRow.category ?? ""])) {
+      categories.add(token);
+    }
+  }
+
+  return { categories, destinationCity };
 }
 
 function inferCity(address?: string | null) {

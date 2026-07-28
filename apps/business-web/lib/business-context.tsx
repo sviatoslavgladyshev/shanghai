@@ -53,9 +53,9 @@ export function BusinessProvider({children}:{children:React.ReactNode}){
  },[businesses,queryClient]);
  const refreshBusinesses=useCallback(async()=>{await queryClient.invalidateQueries({queryKey:["identity"]})},[queryClient]);
  const activeBusiness=businesses.find(x=>x.businessId===activeId);
- // While memberships are loading, keep the shell in loading state even if we already
- // restored a persisted id — otherwise DashboardShell redirects to /select-business.
- const isLoading=auth.isLoading||(auth.isAuthenticated&&(identity.isLoading||!identity.data));
+ const isLoading=
+   auth.isLoading||
+   (auth.isAuthenticated&&!identity.isSuccess&&!identity.isError);
  const value=useMemo<Value>(()=>({businesses,activeBusiness,activeBusinessId:activeBusiness?.businessId,
    activeMembership:activeBusiness,role:activeBusiness?.role,
    permissions:activeBusiness?rolePermissions[activeBusiness.role]:[],isLoading,

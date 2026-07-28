@@ -8,6 +8,7 @@ import UserNotifications
   private let scanLiveActivityChannel = "com.ateno/scan_live_activity"
   private let subscriptionManagementChannel = "com.ateno/subscription_management"
   private let appleWalletBridge = AppleWalletBridge()
+  private let appleCalendarBridge = AppleCalendarBridge()
 
   override func application(
     _ application: UIApplication,
@@ -20,38 +21,29 @@ import UserNotifications
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
-    guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: scanLiveActivityChannel)
-    else {
-      return
-    }
+    let messenger = engineBridge.applicationRegistrar.messenger()
+
     let channel = FlutterMethodChannel(
       name: scanLiveActivityChannel,
-      binaryMessenger: registrar.messenger()
+      binaryMessenger: messenger
     )
     channel.setMethodCallHandler { call, result in
       ScanLiveActivityManager.shared.handle(call: call, result: result)
     }
     ScanLiveActivityManager.shared.channel = channel
 
-    guard let subscriptionRegistrar = engineBridge.pluginRegistry.registrar(
-      forPlugin: subscriptionManagementChannel
-    ) else {
-      return
-    }
-
     let subscriptionChannel = FlutterMethodChannel(
       name: subscriptionManagementChannel,
-      binaryMessenger: subscriptionRegistrar.messenger()
+      binaryMessenger: messenger
     )
     subscriptionChannel.setMethodCallHandler { [weak self] call, result in
       self?.handleSubscriptionManagement(call: call, result: result)
     }
 
-    if let walletRegistrar = engineBridge.pluginRegistry.registrar(
-      forPlugin: AppleWalletBridge.channelName
-    ) {
-      appleWalletBridge.register(with: walletRegistrar)
-    }
+    // Always register via applicationRegistrar — registrar(forPlugin:) can be nil
+    // and silently skip the channel (MissingPluginException → generic Wallet error).
+    appleWalletBridge.register(messenger: messenger)
+    appleCalendarBridge.register(messenger: messenger)
   }
 
   override func userNotificationCenter(

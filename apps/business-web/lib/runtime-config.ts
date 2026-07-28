@@ -1,6 +1,6 @@
 export type RuntimeConfig = {
   environment: "dev_preview" | "production";
-  authMode: "cognito";
+  authMode: "cognito" | "mock";
   apiBaseUrl: string;
   cognitoUserPoolId: string;
   cognitoHostedUiDomain: string;
@@ -10,6 +10,7 @@ export type RuntimeConfig = {
   googleClientId?: string;
   appleClientId?: string;
   vapidPublicKey?: string;
+  businessId?: string;
 };
 
 let current: RuntimeConfig | undefined;
@@ -46,7 +47,13 @@ export function validateRuntimeConfig(value: unknown): RuntimeConfig {
   if (config.environment !== "dev_preview" && config.environment !== "production") {
     throw new Error("Runtime configuration environment is invalid");
   }
-  if (config.authMode !== "cognito") {
+  if (config.authMode !== "cognito" && config.authMode !== "mock") {
+    throw new Error("Runtime configuration authMode is invalid");
+  }
+  if (config.authMode === "mock" && config.environment !== "dev_preview") {
+    throw new Error("Mock authentication is only allowed when environment is dev_preview");
+  }
+  if (config.environment === "production" && config.authMode !== "cognito") {
     throw new Error("Only real Cognito authentication is supported");
   }
   if (config.googleClientId != null && typeof config.googleClientId !== "string") {
@@ -55,18 +62,31 @@ export function validateRuntimeConfig(value: unknown): RuntimeConfig {
   if (config.appleClientId != null && typeof config.appleClientId !== "string") {
     throw new Error("Runtime configuration appleClientId is invalid");
   }
-  const hostedUi = new URL(String(config.cognitoHostedUiDomain));
-  const issuer = new URL(String(config.cognitoIssuer));
-  if (!hostedUi.hostname.endsWith(".auth.ap-east-1.amazoncognito.com")) {
-    throw new Error("Cognito hosted UI domain is invalid");
+  if (config.businessId != null && typeof config.businessId !== "string") {
+    throw new Error("Runtime configuration businessId is invalid");
   }
-  if (issuer.hostname !== "cognito-idp.ap-east-1.amazonaws.com") {
-    throw new Error("Cognito issuer is invalid");
+
+  // Cognito host checks apply to real auth; mock UI preview may use placeholder URLs.
+  if (config.authMode === "cognito") {
+    const hostedUi = new URL(String(config.cognitoHostedUiDomain));
+    const issuer = new URL(String(config.cognitoIssuer));
+    if (!hostedUi.hostname.endsWith(".auth.ap-east-1.amazoncognito.com")) {
+      throw new Error("Cognito hosted UI domain is invalid");
+    }
+    if (issuer.hostname !== "cognito-idp.ap-east-1.amazonaws.com") {
+      throw new Error("Cognito issuer is invalid");
+    }
   }
+
   return config as RuntimeConfig;
 }
 
 export function runtimeConfig(): RuntimeConfig {
   if (!current) throw new Error("Runtime configuration has not loaded");
   return current;
+}
+
+/** Test helper — resets the in-memory cache between vitest cases. */
+export function __resetRuntimeConfigForTests() {
+  current = undefined;
 }

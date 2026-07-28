@@ -34,13 +34,10 @@ class AppCloseButton extends StatelessWidget {
           label: 'Close',
           useOwnLayer: true,
           shape: const LiquidOval(),
-          settings: LiquidGlassSettings(
-            thickness: 18,
-            blur: 18,
+          settings: theme.cleanGlassSettings(
+            thickness: 14,
+            blur: 12,
             glassColor: theme.glassControl,
-            lightIntensity: theme.isDark ? 1.0 : theme.glassLightIntensity,
-            ambientStrength: theme.isDark ? 0.5 : theme.glassAmbientStrength,
-            saturation: theme.isDark ? 1.1 : 1.18,
           ),
           interactionScale: 1.04,
           stretch: 0.18,

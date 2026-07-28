@@ -40,6 +40,15 @@ class Business {
   final String metro;
   final double rating;
   final int reviewCount;
+  final int likeCount;
+  final double peerRating;
+  final int peerReviewCount;
+  final int peerLikeCount;
+  final double? score;
+  final int impressions7d;
+  final int clicks7d;
+  final int converts7d;
+  final double velocity7d;
   final String priceRange;
   final double distanceKm;
   final double latitude;
@@ -64,6 +73,15 @@ class Business {
     required this.metro,
     required this.rating,
     required this.reviewCount,
+    this.likeCount = 0,
+    this.peerRating = 0,
+    this.peerReviewCount = 0,
+    this.peerLikeCount = 0,
+    this.score,
+    this.impressions7d = 0,
+    this.clicks7d = 0,
+    this.converts7d = 0,
+    this.velocity7d = 0,
     required this.priceRange,
     required this.distanceKm,
     required this.latitude,
@@ -76,4 +94,53 @@ class Business {
     required this.requirements,
     this.verification = VerificationStatus.unverified,
   });
+
+  Business copyWith({
+    double? rating,
+    int? reviewCount,
+    int? likeCount,
+    double? peerRating,
+    int? peerReviewCount,
+    int? peerLikeCount,
+    double? score,
+    int? impressions7d,
+    int? clicks7d,
+    int? converts7d,
+    double? velocity7d,
+    double? distanceKm,
+  }) {
+    return Business(
+      id: id,
+      name: name,
+      description: description,
+      category: category,
+      city: city,
+      district: district,
+      chineseAddress: chineseAddress,
+      translatedAddress: translatedAddress,
+      metro: metro,
+      rating: rating ?? this.rating,
+      reviewCount: reviewCount ?? this.reviewCount,
+      likeCount: likeCount ?? this.likeCount,
+      peerRating: peerRating ?? this.peerRating,
+      peerReviewCount: peerReviewCount ?? this.peerReviewCount,
+      peerLikeCount: peerLikeCount ?? this.peerLikeCount,
+      score: score ?? this.score,
+      impressions7d: impressions7d ?? this.impressions7d,
+      clicks7d: clicks7d ?? this.clicks7d,
+      converts7d: converts7d ?? this.converts7d,
+      velocity7d: velocity7d ?? this.velocity7d,
+      priceRange: priceRange,
+      distanceKm: distanceKm ?? this.distanceKm,
+      latitude: latitude,
+      longitude: longitude,
+      openNow: openNow,
+      russianSpeaking: russianSpeaking,
+      englishSpeaking: englishSpeaking,
+      paymentMethods: paymentMethods,
+      tags: tags,
+      requirements: requirements,
+      verification: verification,
+    );
+  }
 }

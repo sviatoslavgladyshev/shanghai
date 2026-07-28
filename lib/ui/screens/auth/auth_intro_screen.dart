@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, debugPrint, kDebugMode, kIsWeb;
 import 'package:flutter/gestures.dart';
@@ -14,7 +16,6 @@ import '../../../core/auth/cognito_auth_service.dart';
 import '../../../core/theme/theme.dart';
 import '../../../core/utils/status_bar.dart';
 import '../../../services/push_notification_service.dart';
-import '../../widgets/misc/auth_animated_background.dart';
 import '../../widgets/misc/logo_ateno_full.dart';
 import '../../widgets/misc/slide_route.dart';
 import '../shared/privacy_policy_screen.dart';
@@ -53,6 +54,11 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
   late final TapGestureRecognizer _termsTap;
   late final TapGestureRecognizer _privacyTap;
   late final AnimationController _introController;
+  late final Animation<double> _logoReveal;
+  late final Animation<Offset> _logoSlide;
+  late final Animation<Offset> _headlineSlide;
+  late final Animation<double> _headlineFade;
+  late final Animation<Offset> _sheetSlide;
 
   bool get _showAppleSignIn =>
       CognitoAuthService.isAppleSignInAvailable &&
@@ -70,6 +76,30 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
       vsync: this,
       duration: AppMotion.heroSlow,
     )..forward();
+    _logoReveal = CurvedAnimation(
+      parent: _introController,
+      curve: const Interval(0.0, 1.0, curve: AppMotion.standard),
+    );
+    _logoSlide = Tween<Offset>(
+      begin: const Offset(0, -3.0),
+      end: Offset.zero,
+    ).animate(_logoReveal);
+    final headlineCurve = CurvedAnimation(
+      parent: _introController,
+      curve: const Interval(0.14, 1.0, curve: AppMotion.standard),
+    );
+    _headlineFade = headlineCurve;
+    _headlineSlide = Tween<Offset>(
+      begin: const Offset(0, 0.04),
+      end: Offset.zero,
+    ).animate(headlineCurve);
+    _sheetSlide = Tween<Offset>(begin: const Offset(0, 0.28), end: Offset.zero)
+        .animate(
+          CurvedAnimation(
+            parent: _introController,
+            curve: const Interval(0.28, 1.0, curve: AppMotion.standard),
+          ),
+        );
     _termsTap = TapGestureRecognizer()
       ..onTap = () => _openLegalDocument('terms');
     _privacyTap = TapGestureRecognizer()
@@ -103,7 +133,7 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
         setState(() => _loadingAction = null);
         return;
       }
-      await PushNotificationService.instance.registerCurrentToken();
+      unawaited(PushNotificationService.instance.registerCurrentToken());
       // Keep the loading state while AuthGate crossfades into home.
     } catch (error) {
       if (!mounted) return;
@@ -133,7 +163,7 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
         setState(() => _loadingAction = null);
         return;
       }
-      await PushNotificationService.instance.registerCurrentToken();
+      unawaited(PushNotificationService.instance.registerCurrentToken());
       // Keep the loading state while AuthGate crossfades into home.
     } catch (error) {
       if (!mounted) return;
@@ -201,8 +231,10 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
           } else {
             setState(() {
               _surface = _AuthSurface.emailConfirm;
+              _codeController.clear();
               _loadingAction = null;
             });
+            _scheduleEmailKeyboard();
             return;
           }
         case _AuthSurface.emailConfirm:
@@ -226,6 +258,7 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
             _passwordController.clear();
             _loadingAction = null;
           });
+          _scheduleEmailKeyboard();
           return;
         case _AuthSurface.emailReset:
           await CognitoAuthService.instance.confirmForgotPassword(
@@ -299,6 +332,7 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
       _error = null;
       _surface = _AuthSurface.emailSignIn;
     });
+    _scheduleEmailKeyboard();
   }
 
   void _showForgotPassword() {
@@ -307,6 +341,7 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
       _surface = _AuthSurface.emailForgot;
       _codeController.clear();
     });
+    _scheduleEmailKeyboard();
   }
 
   void _toggleEmailMode() {
@@ -321,18 +356,38 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
         _AuthSurface.social => _AuthSurface.emailSignIn,
       };
     });
+    _scheduleEmailKeyboard();
   }
 
   void _backFromEmail() {
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _error = null;
       _surface = switch (_surface) {
         _AuthSurface.emailForgot ||
         _AuthSurface.emailReset ||
-        _AuthSurface.emailConfirm =>
-          _AuthSurface.emailSignIn,
+        _AuthSurface.emailConfirm => _AuthSurface.emailSignIn,
         _ => _AuthSurface.social,
       };
+    });
+    if (_surface != _AuthSurface.social) {
+      _scheduleEmailKeyboard();
+    }
+  }
+
+  void _dismissKeyboard() {
+    FocusManager.instance.primaryFocus?.unfocus();
+  }
+
+  /// Focus after the social↔email fade so the keyboard doesn't fight it.
+  void _scheduleEmailKeyboard() {
+    Future<void>.delayed(const Duration(milliseconds: 240), () {
+      if (!mounted || _surface == _AuthSurface.social) return;
+      final node = switch (_surface) {
+        _AuthSurface.emailConfirm || _AuthSurface.emailReset => _codeFocus,
+        _ => _emailFocus,
+      };
+      node.requestFocus();
     });
   }
 
@@ -385,7 +440,7 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
       return kDebugMode
           ? 'Apple: $detail'
           : 'Не удалось войти через Apple на этом устройстве. '
-              'На симуляторе войдите в Apple ID в Настройках или проверьте на iPhone.';
+                'На симуляторе войдите в Apple ID в Настройках или проверьте на iPhone.';
     }
     if (kDebugMode) return 'Apple: $detail';
     return 'Не удалось войти через Apple. Попробуйте еще раз.';
@@ -397,17 +452,138 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
     final text = context.appText;
     const footerOverflow = 56.0;
     const footerVisibleBottomPadding = 8.0;
+    const sheetBorder = Color(0x66FFFFFF);
     final media = MediaQuery.of(context);
     final keyboardInset = media.viewInsets.bottom;
     final keyboardOpen = keyboardInset > 0;
-    final bottomSafe = media.padding.bottom;
+    // viewPadding.bottom stays stable while the keyboard animates; padding.bottom
+    // often drops to 0 as soon as viewInsets > 0. Using max() avoids a one-frame
+    // squeeze when the keyboard is just opening or almost closed.
+    final clearBottom = media.viewPadding.bottom > keyboardInset
+        ? media.viewPadding.bottom
+        : keyboardInset;
     final availableHeight = media.size.height;
-    final footerMaxHeight = keyboardOpen
-        ? (availableHeight - media.padding.top - 72 - keyboardInset).clamp(
-            240.0,
-            availableHeight,
+    // One sheet, bottom-anchored. Bottom padding includes the keyboard inset so
+    // the *same* painted surface continues behind the keyboard — content stays
+    // above it, the container never lifts.
+    final sheetBottomPadding =
+        footerOverflow + footerVisibleBottomPadding + clearBottom;
+    final sheetMaxHeight =
+        (availableHeight - media.padding.top - 72 + footerOverflow).clamp(
+          240.0,
+          availableHeight + footerOverflow,
+        );
+
+    void dismissKeyboard() => _dismissKeyboard();
+
+    final legalText = RichText(
+      textAlign: TextAlign.center,
+      text: TextSpan(
+        style: text.caption.copyWith(
+          fontSize: 12,
+          color: AppColors.white.withValues(alpha: 0.72),
+          height: 1.5,
+          fontWeight: FontWeight.w500,
+        ),
+        children: [
+          const TextSpan(text: 'Продолжая, вы соглашаетесь с '),
+          TextSpan(
+            text: 'условиями',
+            recognizer: _termsTap,
+            style: const TextStyle(
+              color: AppColors.white,
+              decoration: TextDecoration.underline,
+              decorationColor: AppColors.white,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const TextSpan(text: ' и '),
+          TextSpan(
+            text: 'политикой конфиденциальности',
+            recognizer: _privacyTap,
+            style: const TextStyle(
+              color: AppColors.white,
+              decoration: TextDecoration.underline,
+              decorationColor: AppColors.white,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const TextSpan(text: '.'),
+        ],
+      ),
+    );
+
+    final isSocial = _surface == _AuthSurface.social;
+    final formBody = Column(
+      key: ValueKey(isSocial ? 'social' : 'email'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (isSocial)
+          Text(
+            _footerTitle,
+            textAlign: TextAlign.center,
+            style: text.body.copyWith(
+              fontSize: 15,
+              color: AppColors.white,
+              fontWeight: FontWeight.w600,
+            ),
           )
-        : availableHeight * 0.72;
+        else
+          Row(
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _isLoading ? null : _backFromEmail,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      HugeIcon(
+                        icon: HugeIcons.strokeRoundedArrowLeft01,
+                        size: 16,
+                        color: _isLoading
+                            ? AppColors.white.withValues(alpha: 0.42)
+                            : AppColors.white.withValues(alpha: 0.68),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Назад',
+                        style: text.body.copyWith(
+                          fontSize: 14,
+                          color: _isLoading
+                              ? AppColors.white.withValues(alpha: 0.42)
+                              : AppColors.white.withValues(alpha: 0.68),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  _footerTitle,
+                  textAlign: TextAlign.center,
+                  style: text.body.copyWith(
+                    fontSize: 15,
+                    color: AppColors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 64),
+            ],
+          ),
+        const SizedBox(height: 16),
+        if (isSocial) _buildSocialActions() else _buildEmailActions(),
+        if (_error != null) ...[
+          const SizedBox(height: 14),
+          _AuthErrorBanner(message: _error!),
+        ],
+      ],
+    );
 
     return StatusBar(
       brightness: Brightness.dark,
@@ -415,24 +591,44 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
         color: theme.background,
         child: Stack(
           children: [
-            const AtenoAuthAnimatedBackground(repeat: false),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: dismissKeyboard,
+              child: const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    stops: [0.0, 0.45, 1.0],
+                    colors: [
+                      Color(0xFF0D9488),
+                      Color(0xFF0F766E),
+                      Color(0xFF134E4A),
+                    ],
+                  ),
+                ),
+                child: SizedBox.expand(),
+              ),
+            ),
             Positioned(
               top: media.padding.top,
               left: 0,
               right: 0,
-              child: _buildIntroReveal(
-                delay: 0.0,
-                begin: const Offset(0, -3.0),
-                child: const Center(
-                  child: AtenoInAppLogo(
-                    size: 28,
-                    contentColor: Color(0xFFFFFFFF),
-                    pillColor: Color(0x33FFFFFF),
-                    borderColor: Color(0x33FFFFFF),
-                    blurSigma: 12.0,
-                    showLogo: true,
-                    showText: true,
-                    usePill: true,
+              child: FadeTransition(
+                opacity: _logoReveal,
+                child: SlideTransition(
+                  position: _logoSlide,
+                  child: const Center(
+                    child: AtenoInAppLogo(
+                      size: 28,
+                      contentColor: Color(0xFFFFFFFF),
+                      pillColor: Color(0x33FFFFFF),
+                      borderColor: Color(0x33FFFFFF),
+                      blurSigma: 12.0,
+                      showLogo: true,
+                      showText: true,
+                      usePill: true,
+                    ),
                   ),
                 ),
               ),
@@ -440,65 +636,56 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
             if (!keyboardOpen)
               Align(
                 alignment: const Alignment(-1, -0.35),
-                child: _buildIntroReveal(
-                  delay: 0.14,
-                  begin: const Offset(0, 0.04),
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 24),
-                    child: SizedBox(
-                      width: media.size.width - 48,
-                      child: const _TypewriterText(
-                        phrases: [
-                          'Места рядом.',
-                          'Твои поездки.',
-                          'Гайды Китая.',
-                          'Шанхай сейчас.',
-                        ],
+                child: FadeTransition(
+                  opacity: _headlineFade,
+                  child: SlideTransition(
+                    position: _headlineSlide,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 24),
+                      child: SizedBox(
+                        width: media.size.width - 48,
+                        child: const _TypewriterText(
+                          phrases: [
+                            'Места рядом.',
+                            'Твои поездки.',
+                            'Гайды Китая.',
+                            'Шанхай сейчас.',
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            AnimatedPositioned(
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              bottom: keyboardOpen ? keyboardInset : -footerOverflow,
+            // Single bottom sheet: one DecoratedBox from the top radius through
+            // the keyboard zone. The trailing SizedBox is empty padding *inside*
+            // that same paint — so the surface continues behind the keyboard.
+            Positioned(
+              bottom: -footerOverflow,
               left: 0,
               right: 0,
-              child: _buildSlideReveal(
-                delay: 0.28,
-                begin: const Offset(0, 0.45),
-                child: LiquidGlassLayer(
-                  settings: const LiquidGlassSettings(
-                    thickness: 30,
-                    blur: 24,
-                    glassColor: Color(0x40FFFFFF),
-                    lightIntensity: 1.2,
-                    ambientStrength: 0.18,
-                    saturation: 1.25,
-                  ),
-                  child: LiquidGlass(
-                    shape: LiquidRoundedSuperellipse(borderRadius: 40),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 240),
-                      curve: Curves.easeOutCubic,
-                      constraints: BoxConstraints(maxHeight: footerMaxHeight),
-                      padding: EdgeInsets.fromLTRB(
-                        24,
-                        24,
-                        24,
-                        footerVisibleBottomPadding +
-                            (keyboardOpen
-                                ? 12.0
-                                : bottomSafe + footerOverflow),
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0x1AFFFFFF),
-                        borderRadius: const BorderRadius.vertical(
+              child: SlideTransition(
+                position: _sheetSlide,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onVerticalDragEnd: (details) {
+                    final velocity = details.primaryVelocity ?? 0;
+                    if (velocity > 280) _dismissKeyboard();
+                  },
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: sheetMaxHeight),
+                    child: DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: Color(0x66FFFFFF),
+                        borderRadius: BorderRadius.vertical(
                           top: Radius.circular(40),
                         ),
-                        border: Border.all(color: const Color(0x66FFFFFF)),
-                        boxShadow: const [
+                        border: Border(
+                          top: BorderSide(color: sheetBorder),
+                          left: BorderSide(color: sheetBorder),
+                          right: BorderSide(color: sheetBorder),
+                        ),
+                        boxShadow: [
                           BoxShadow(
                             color: Color(0x26000000),
                             blurRadius: 24,
@@ -507,71 +694,33 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
                           ),
                         ],
                       ),
-                      child: SingleChildScrollView(
-                        physics: const BouncingScrollPhysics(),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _footerTitle,
-                              style: text.body.copyWith(
-                                fontSize: 15,
-                                color: AppColors.white,
-                                fontWeight: FontWeight.w600,
-                              ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 24, 24, 0),
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 200),
+                              switchInCurve: Curves.easeOutCubic,
+                              switchOutCurve: Curves.easeOutCubic,
+                              layoutBuilder: (currentChild, previousChildren) =>
+                                  currentChild ?? const SizedBox.shrink(),
+                              transitionBuilder: (child, animation) {
+                                return FadeTransition(
+                                  opacity: animation,
+                                  child: child,
+                                );
+                              },
+                              child: formBody,
                             ),
-                            const SizedBox(height: 16),
-                            if (_surface == _AuthSurface.social)
-                              _buildSocialActions()
-                            else
-                              _buildEmailActions(),
-                            if (_error != null) ...[
-                              const SizedBox(height: 14),
-                              _AuthErrorBanner(message: _error!),
-                            ],
-                            const SizedBox(height: 14),
-                            RichText(
-                              textAlign: TextAlign.center,
-                              text: TextSpan(
-                                style: text.caption.copyWith(
-                                  fontSize: 12,
-                                  color: AppColors.white.withValues(
-                                    alpha: 0.72,
-                                  ),
-                                  height: 1.5,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                                children: [
-                                  const TextSpan(
-                                    text: 'Продолжая, вы соглашаетесь с ',
-                                  ),
-                                  TextSpan(
-                                    text: 'условиями',
-                                    recognizer: _termsTap,
-                                    style: const TextStyle(
-                                      color: AppColors.white,
-                                      decoration: TextDecoration.underline,
-                                      decorationColor: AppColors.white,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const TextSpan(text: ' и '),
-                                  TextSpan(
-                                    text: 'политикой конфиденциальности',
-                                    recognizer: _privacyTap,
-                                    style: const TextStyle(
-                                      color: AppColors.white,
-                                      decoration: TextDecoration.underline,
-                                      decorationColor: AppColors.white,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const TextSpan(text: '.'),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: 14),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            child: legalText,
+                          ),
+                          SizedBox(height: sheetBottomPadding),
+                        ],
                       ),
                     ),
                   ),
@@ -605,18 +754,16 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
                   width: null,
                 ),
               ),
-            if (_showGoogleSignIn && _showAppleSignIn) const SizedBox(width: 10),
+            if (_showGoogleSignIn && _showAppleSignIn)
+              const SizedBox(width: 10),
             if (_showAppleSignIn)
               Expanded(
                 child: _LiquidGlassAuthButton(
                   label: 'Apple',
-                  icon: const Text(
-                    '',
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF1A1A1A),
-                    ),
+                  icon: SvgPicture.asset(
+                    'assets/Apple_logo_black.svg',
+                    width: 16,
+                    height: 20,
                   ),
                   onTap: _isLoading ? null : _handleAppleSignIn,
                   isLoading: _loadingAction == _LoadingAction.apple,
@@ -627,7 +774,7 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
         ),
         const SizedBox(height: 10),
         _LiquidGlassAuthButton(
-          label: 'Email',
+          label: 'Email (coming soon)',
           icon: const HugeIcon(
             icon: HugeIcons.strokeRoundedMail01,
             size: 20,
@@ -646,6 +793,7 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
               _loadingAction == _LoadingAction.guest
                   ? 'Открываем…'
                   : 'Смотреть как гость',
+              textAlign: TextAlign.center,
               style: text.body.copyWith(
                 fontSize: 14,
                 color: _isLoading
@@ -715,19 +863,14 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
                 ),
               ),
             ),
-          _AuthTextField(
+          _AuthDigitCodeField(
             controller: _codeController,
             focusNode: _codeFocus,
-            placeholder: 'Код подтверждения',
-            keyboardType: TextInputType.number,
-            textInputAction: showPassword
-                ? TextInputAction.next
-                : TextInputAction.done,
-            onSubmitted: (_) {
-              if (showPassword) {
-                _passwordFocus.requestFocus();
-              } else {
+            onCompleted: (_) {
+              if (_surface == _AuthSurface.emailConfirm) {
                 _handleEmailPrimary();
+              } else if (_surface == _AuthSurface.emailReset) {
+                _passwordFocus.requestFocus();
               }
             },
           ),
@@ -744,33 +887,7 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _handleEmailPrimary(),
           ),
-          if (showForgotLink) ...[
-            const SizedBox(height: 4),
-            Align(
-              alignment: Alignment.centerRight,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _isLoading ? null : _showForgotPassword,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 8,
-                  ),
-                  child: Text(
-                    'Забыли пароль?',
-                    style: text.body.copyWith(
-                      fontSize: 13,
-                      color: _isLoading
-                          ? AppColors.white.withValues(alpha: 0.42)
-                          : AppColors.white.withValues(alpha: 0.78),
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ] else
-            const SizedBox(height: 4),
+          const SizedBox(height: 4),
         ],
         const SizedBox(height: 10),
         _LiquidGlassAuthButton(
@@ -793,34 +910,19 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
         Row(
           children: [
             Expanded(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: _isLoading
-                    ? null
-                    : (leftIsResend ? _handleResendCode : _backFromEmail),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      if (!leftIsResend)
-                        HugeIcon(
-                          icon: HugeIcons.strokeRoundedArrowLeft01,
-                          size: 16,
-                          color: _isLoading
-                              ? AppColors.white.withValues(alpha: 0.42)
-                              : AppColors.white.withValues(alpha: 0.68),
+              child: leftIsResend
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _isLoading ? null : _handleResendCode,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 10,
                         ),
-                      if (!leftIsResend) const SizedBox(width: 4),
-                      Flexible(
                         child: Text(
-                          leftIsResend
-                              ? (_loadingAction == _LoadingAction.resend
-                                    ? 'Отправляем…'
-                                    : 'Отправить код повторно')
-                              : 'Назад',
+                          _loadingAction == _LoadingAction.resend
+                              ? 'Отправляем…'
+                              : 'Отправить код повторно',
                           textAlign: TextAlign.left,
                           style: text.body.copyWith(
                             fontSize: 14,
@@ -831,10 +933,30 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
                           ),
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
+                    )
+                  : showForgotLink
+                  ? GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _isLoading ? null : _showForgotPassword,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 10,
+                        ),
+                        child: Text(
+                          'Забыли пароль?',
+                          textAlign: TextAlign.left,
+                          style: text.body.copyWith(
+                            fontSize: 14,
+                            color: _isLoading
+                                ? AppColors.white.withValues(alpha: 0.42)
+                                : AppColors.white.withValues(alpha: 0.78),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
             ),
             Expanded(
               child: GestureDetector(
@@ -862,39 +984,6 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
           ],
         ),
       ],
-    );
-  }
-
-  Widget _buildIntroReveal({
-    required double delay,
-    required Offset begin,
-    required Widget child,
-  }) {
-    final curved = CurvedAnimation(
-      parent: _introController,
-      curve: Interval(delay, 1.0, curve: AppMotion.standard),
-    );
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween<Offset>(begin: begin, end: Offset.zero).animate(curved),
-        child: child,
-      ),
-    );
-  }
-
-  Widget _buildSlideReveal({
-    required double delay,
-    required Offset begin,
-    required Widget child,
-  }) {
-    final curved = CurvedAnimation(
-      parent: _introController,
-      curve: Interval(delay, 1.0, curve: AppMotion.standard),
-    );
-    return SlideTransition(
-      position: Tween<Offset>(begin: begin, end: Offset.zero).animate(curved),
-      child: child,
     );
   }
 
@@ -951,6 +1040,235 @@ class _AuthErrorBanner extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AuthDigitCodeField extends StatefulWidget {
+  const _AuthDigitCodeField({
+    required this.controller,
+    required this.focusNode,
+    this.onCompleted,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<String>? onCompleted;
+  static const int length = 6;
+
+  @override
+  State<_AuthDigitCodeField> createState() => _AuthDigitCodeFieldState();
+}
+
+class _AuthDigitCodeFieldState extends State<_AuthDigitCodeField> {
+  late final List<TextEditingController> _digits;
+  late final List<FocusNode> _nodes;
+  bool _syncingFromParent = false;
+  bool _syncingToParent = false;
+
+  int get _length => _AuthDigitCodeField.length;
+
+  @override
+  void initState() {
+    super.initState();
+    _digits = List.generate(_length, (_) => TextEditingController());
+    _nodes = List.generate(_length, (index) {
+      return index == 0 ? widget.focusNode : FocusNode();
+    });
+    for (final node in _nodes) {
+      node.addListener(_onFocusChanged);
+    }
+    widget.controller.addListener(_pullFromParent);
+    _pullFromParent();
+  }
+
+  void _onFocusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant _AuthDigitCodeField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_pullFromParent);
+      widget.controller.addListener(_pullFromParent);
+      _pullFromParent();
+    }
+    if (oldWidget.focusNode != widget.focusNode) {
+      oldWidget.focusNode.removeListener(_onFocusChanged);
+      _nodes[0] = widget.focusNode;
+      widget.focusNode.addListener(_onFocusChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_pullFromParent);
+    for (var i = 0; i < _digits.length; i++) {
+      _nodes[i].removeListener(_onFocusChanged);
+      _digits[i].dispose();
+      if (i > 0) _nodes[i].dispose();
+    }
+    super.dispose();
+  }
+
+  void _pullFromParent() {
+    if (_syncingToParent) return;
+    final raw = widget.controller.text.replaceAll(RegExp(r'\D'), '');
+    final clipped = raw.length > _length
+        ? raw.substring(0, _length)
+        : raw;
+    _syncingFromParent = true;
+    for (var i = 0; i < _length; i++) {
+      final next = i < clipped.length ? clipped[i] : '';
+      if (_digits[i].text != next) {
+        _digits[i].value = TextEditingValue(
+          text: next,
+          selection: TextSelection.collapsed(offset: next.length),
+        );
+      }
+    }
+    _syncingFromParent = false;
+  }
+
+  void _pushToParent() {
+    if (_syncingFromParent) return;
+    final code = _digits.map((c) => c.text).join();
+    _syncingToParent = true;
+    if (widget.controller.text != code) {
+      widget.controller.value = TextEditingValue(
+        text: code,
+        selection: TextSelection.collapsed(offset: code.length),
+      );
+    }
+    _syncingToParent = false;
+    if (code.length == _length) {
+      widget.onCompleted?.call(code);
+    }
+  }
+
+  void _onDigitChanged(int index, String value) {
+    final digitsOnly = value.replaceAll(RegExp(r'\D'), '');
+
+    // Paste / autofill can land multiple characters in one box.
+    if (digitsOnly.length > 1) {
+      final chars = digitsOnly.split('');
+      for (var i = 0; i < _length; i++) {
+        final next = i < chars.length ? chars[i] : '';
+        _digits[i].value = TextEditingValue(
+          text: next,
+          selection: TextSelection.collapsed(offset: next.length),
+        );
+      }
+      _pushToParent();
+      final focusAt = chars.length >= _length
+          ? _length - 1
+          : chars.length;
+      _nodes[focusAt].requestFocus();
+      setState(() {});
+      return;
+    }
+
+    final digit = digitsOnly.isEmpty ? '' : digitsOnly[digitsOnly.length - 1];
+    if (_digits[index].text != digit) {
+      _digits[index].value = TextEditingValue(
+        text: digit,
+        selection: TextSelection.collapsed(offset: digit.length),
+      );
+    }
+    _pushToParent();
+
+    if (digit.isNotEmpty && index < _length - 1) {
+      _nodes[index + 1].requestFocus();
+    }
+    setState(() {});
+  }
+
+  KeyEventResult _onKey(int index, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (event.logicalKey != LogicalKeyboardKey.backspace) {
+      return KeyEventResult.ignored;
+    }
+    if (_digits[index].text.isNotEmpty) {
+      _digits[index].clear();
+      _pushToParent();
+      setState(() {});
+      return KeyEventResult.handled;
+    }
+    if (index > 0) {
+      _digits[index - 1].clear();
+      _pushToParent();
+      _nodes[index - 1].requestFocus();
+      setState(() {});
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        for (var i = 0; i < _length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: Focus(
+              onKeyEvent: (_, event) => _onKey(i, event),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                height: 52,
+                decoration: BoxDecoration(
+                  color: const Color(0x22FFFFFF),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: _nodes[i].hasFocus
+                        ? const Color(0xCCFFFFFF)
+                        : const Color(0x66FFFFFF),
+                    width: _nodes[i].hasFocus ? 1.4 : 1,
+                  ),
+                ),
+                alignment: Alignment.center,
+                child: EditableText(
+                  controller: _digits[i],
+                  focusNode: _nodes[i],
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Color(0xFFFFFFFF),
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.5,
+                  ),
+                  cursorColor: AppColors.white,
+                  backgroundCursorColor: const Color(0x66FFFFFF),
+                  keyboardType: TextInputType.number,
+                  textInputAction: i == _length - 1
+                      ? TextInputAction.done
+                      : TextInputAction.next,
+                  autofillHints: i == 0
+                      ? const [AutofillHints.oneTimeCode]
+                      : null,
+                  maxLines: 1,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(_length),
+                  ],
+                  onChanged: (value) => _onDigitChanged(i, value),
+                  onSubmitted: (_) {
+                    if (i == _length - 1) {
+                      final code = _digits.map((c) => c.text).join();
+                      if (code.length == _length) {
+                        widget.onCompleted?.call(code);
+                      }
+                    } else {
+                      _nodes[i + 1].requestFocus();
+                    }
+                  },
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -1088,25 +1406,25 @@ class _LiquidGlassAuthButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(24),
           border: Border.all(color: const Color(0x80FFFFFF), width: 1),
         ),
-        child: Center(
+        child: SizedBox.expand(
           child: isLoading
-              ? const _GlassLoader(size: 22, color: Color(0xFF1A1A1A))
+              ? const Center(
+                  child: _GlassLoader(size: 22, color: Color(0xFF1A1A1A)),
+                )
               : label == null
-              ? icon
+              ? Center(child: icon)
               : Row(
-                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     icon,
                     const SizedBox(width: 10),
-                    Flexible(
-                      child: Text(
-                        label!,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF1A1A1A),
-                        ),
+                    Text(
+                      label!,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1A1A1A),
                       ),
                     ),
                   ],

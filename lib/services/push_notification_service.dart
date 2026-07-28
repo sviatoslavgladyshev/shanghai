@@ -1,14 +1,26 @@
 import 'dart:async';
+import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
 import '../data/platform/platform_api.dart';
+
+enum PushPermissionStatus { unknown, granted, denied }
 
 /// AWS-only notification client.
 ///
-/// In-app delivery uses authenticated polling so customers see business replies
-/// while the app is open. Native APNs/SNS can be layered later via device API.
+/// System permission is requested through the existing native channel
+/// (`com.ateno/scan_live_activity` → `requestNotificationPermission`).
+/// In-app delivery still uses authenticated polling while the app is open.
 class PushNotificationService {
   PushNotificationService._();
   static final instance = PushNotificationService._();
+  static const _permissionKey = 'push_permission_status_v1';
+  static const _channel = MethodChannel('com.ateno/scan_live_activity');
+
   final _api = PlatformApi();
   Timer? _poller;
   Timer? _presencePoller;
@@ -16,10 +28,15 @@ class PushNotificationService {
   final ValueNotifier<Map<String, dynamic>?> latestForeground =
       ValueNotifier<Map<String, dynamic>?>(null);
   final ValueNotifier<int> unreadCount = ValueNotifier<int>(0);
+  final ValueNotifier<PushPermissionStatus> permissionStatus =
+      ValueNotifier(PushPermissionStatus.unknown);
   void Function(Map<String, dynamic> data)? onNotificationTap;
   void Function(Map<String, dynamic> notification)? onForegroundMessage;
 
+  bool _permissionLoaded = false;
+
   Future<void> initialize() async {
+    await loadPermissionStatus();
     _poller?.cancel();
     _presencePoller?.cancel();
     _poller = Timer.periodic(const Duration(seconds: 4), (_) => _poll());
@@ -31,9 +48,84 @@ class PushNotificationService {
     unawaited(_heartbeat());
   }
 
+  Future<void> loadPermissionStatus() async {
+    if (_permissionLoaded) return;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_permissionKey);
+    permissionStatus.value = switch (raw) {
+      'granted' => PushPermissionStatus.granted,
+      'denied' => PushPermissionStatus.denied,
+      _ => PushPermissionStatus.unknown,
+    };
+    _permissionLoaded = true;
+  }
+
+  Future<void> _persistPermission(PushPermissionStatus status) async {
+    permissionStatus.value = status;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _permissionKey,
+      switch (status) {
+        PushPermissionStatus.granted => 'granted',
+        PushPermissionStatus.denied => 'denied',
+        PushPermissionStatus.unknown => 'unknown',
+      },
+    );
+  }
+
+  String statusLabelRu(PushPermissionStatus status) {
+    return switch (status) {
+      PushPermissionStatus.granted => 'Разрешены',
+      PushPermissionStatus.denied => 'Запрещены',
+      PushPermissionStatus.unknown => 'Не настроены',
+    };
+  }
+
+  /// Shows the OS notification permission dialog when possible.
+  ///
+  /// Returns `true` when notifications are allowed. If the user previously
+  /// denied the prompt permanently, returns `false` without showing a dialog —
+  /// call [openSystemSettings] so they can enable it manually.
   Future<bool> requestPermission() async {
-    await _poll();
-    return true;
+    if (kIsWeb) {
+      await _persistPermission(PushPermissionStatus.granted);
+      return true;
+    }
+
+    if (!Platform.isIOS && !Platform.isAndroid) {
+      await _persistPermission(PushPermissionStatus.granted);
+      return true;
+    }
+
+    try {
+      final granted =
+          await _channel.invokeMethod<bool>('requestNotificationPermission') ??
+          false;
+      await _persistPermission(
+        granted ? PushPermissionStatus.granted : PushPermissionStatus.denied,
+      );
+      if (granted) {
+        unawaited(registerCurrentToken());
+      }
+      return granted;
+    } catch (error) {
+      debugPrint('[PushNotificationService] Permission request failed: $error');
+      await _persistPermission(PushPermissionStatus.denied);
+      return false;
+    }
+  }
+
+  Future<void> markPermissionDenied() async {
+    await _persistPermission(PushPermissionStatus.denied);
+  }
+
+  Future<bool> openSystemSettings() async {
+    try {
+      return await Geolocator.openAppSettings();
+    } catch (error) {
+      debugPrint('[PushNotificationService] openAppSettings failed: $error');
+      return false;
+    }
   }
 
   Future<void> registerCurrentToken() async {
@@ -50,7 +142,7 @@ class PushNotificationService {
       body: {
         'platform': platform,
         'token': endpointArn,
-        'appVersion': '1.0.1',
+        'appVersion': '1.0.2',
         'locale': 'ru',
         'deviceName': defaultTargetPlatform.name,
       },

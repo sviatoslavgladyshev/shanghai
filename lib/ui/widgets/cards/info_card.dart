@@ -28,13 +28,9 @@ class InfoCard extends StatelessWidget {
         border: Border.all(color: theme.glassBorder, width: 0.9),
       ),
       child: LiquidGlass.withOwnLayer(
-        settings: LiquidGlassSettings(
-          thickness: theme.isDark ? 24 : 18,
-          blur: theme.isDark ? 20 : 18,
-          glassColor: theme.glassCard,
-          lightIntensity: theme.glassLightIntensity,
-          ambientStrength: theme.glassAmbientStrength,
-          saturation: theme.isDark ? 1.1 : 1.18,
+        settings: theme.cleanGlassSettings(
+          thickness: theme.isDark ? 20 : 12,
+          blur: theme.isDark ? 16 : 12,
         ),
         shape: LiquidRoundedSuperellipse(borderRadius: AppDimens.radiusL),
         clipBehavior: Clip.none,

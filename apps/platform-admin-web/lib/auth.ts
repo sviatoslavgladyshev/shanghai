@@ -1,6 +1,7 @@
 "use client";
 import { Amplify } from "aws-amplify";
 import { fetchAuthSession, signInWithRedirect, signOut } from "aws-amplify/auth";
+import { mockAdminFetch, mockAdminMe } from "./mock-api";
 import { runtimeConfig, type RuntimeConfig } from "./runtime-config";
 
 export type Admin = { sub: string; role: string };
@@ -21,6 +22,7 @@ let configured: Promise<RuntimeConfig> | undefined;
 const postLoginRedirectKey = "platform_admin_post_login_redirect";
 export function configureAuth() {
   configured ??= runtimeConfig().then(c => {
+    if (c.authMode === "mock") return c;
     Amplify.configure({Auth:{Cognito:{
       userPoolId:c.cognitoUserPoolId,userPoolClientId:c.cognitoAdminClientId,
       loginWith:{oauth:{domain:new URL(c.cognitoHostedUiDomain).hostname,
@@ -58,6 +60,17 @@ function diagnose(c:RuntimeConfig, claims:TokenClaims) {
 
 export async function accessToken(forceRefresh=false) {
   const c=await configureAuth();
+  if (c.authMode === "mock") {
+    return {
+      c,
+      token: "preview-mock-admin-token",
+      claims: { token_use: "access", sub: mockAdminMe.sub } satisfies TokenClaims,
+      identity: {
+        email: "admin@preview.local",
+        sub: mockAdminMe.sub,
+      } satisfies SafeIdentity,
+    };
+  }
   const session=await fetchAuthSession({forceRefresh});
   const token=session.tokens?.accessToken?.toString();
   if(!token)throw new ApiError("Sign in is required.",401);
@@ -71,6 +84,12 @@ export async function accessToken(forceRefresh=false) {
 
 async function request<T>(path:string,init:RequestInit|undefined,forceRefresh:boolean) {
   const {c,token,identity}=await accessToken(forceRefresh);
+  if (c.authMode === "mock") {
+    if (c.environment !== "dev_preview") {
+      throw new ApiError("Mock API is only available in dev_preview", 500, identity);
+    }
+    return { data: mockAdminFetch<T>(path, init), identity, status: 200 };
+  }
   const response=await fetch(`${c.apiBaseUrl}/api/v1${path}`,{
     ...init,cache:"no-store",
     headers:{"content-type":"application/json",authorization:`Bearer ${token}`,...init?.headers}
@@ -88,6 +107,10 @@ async function request<T>(path:string,init:RequestInit|undefined,forceRefresh:bo
 }
 
 export async function adminRequest<T>(path:string,init?:RequestInit) {
+  const c = await configureAuth();
+  if (c.authMode === "mock") {
+    return request<T>(path, init, false);
+  }
   try { return await request<T>(path,init,false); }
   catch(error) {
     if(error instanceof ApiError&&(error.status===401||error.status===403))
@@ -106,6 +129,13 @@ export function consumePostLoginRedirect(defaultPath="/"){
 }
 
 export async function login(nextPath?:string){
+  const c = await configureAuth();
+  if (c.authMode === "mock") {
+    if (typeof window !== "undefined") {
+      location.assign(nextPath && nextPath.startsWith("/") ? nextPath : "/");
+    }
+    return;
+  }
   if(typeof window!=="undefined"&&nextPath&&nextPath.startsWith("/")){
     sessionStorage.setItem(postLoginRedirectKey,nextPath);
   }
@@ -114,6 +144,11 @@ export async function login(nextPath?:string){
   await signInWithRedirect();
 }
 export async function logout(){
+  const c = await configureAuth();
+  if (c.authMode === "mock") {
+    clearBrowserAuthStorage();
+    return;
+  }
   await configureAuth();
   try { await signOut(); } finally { clearBrowserAuthStorage(); }
 }

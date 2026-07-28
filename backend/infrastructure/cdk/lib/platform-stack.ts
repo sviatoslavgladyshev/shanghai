@@ -60,6 +60,7 @@ type Configuration = {
   googleWebClientId?: string;
   appleOauthClientIds?: string;
   appleServicesClientId?: string;
+  publicWebBaseUrl?: string;
   /** Optional Secrets Manager ARN with JSON `{ "apiKey": "sk-..." }` for menu AI. */
   openaiSecretArn?: string;
   /** Optional Secrets Manager ARN with JSON Apple Wallet PEM material. */
@@ -438,11 +439,13 @@ export class AtenoPlatformStack extends Stack {
       APPLE_OAUTH_CLIENT_IDS: [...appleOauthClientIds].join(","),
       BUSINESS_PORTAL_URL: portalUrl,
       PLATFORM_ADMIN_PORTAL_URL: adminPortalUrl,
+      PUBLIC_WEB_BASE_URL: c.publicWebBaseUrl ?? portalUrl,
       PLATFORM_ADMIN_INVITATION_TTL_HOURS: String(c.platformAdminInvitationTtlHours ?? 72),
       BUSINESS_INVITATION_TTL_HOURS: String(c.businessInvitationTtlHours ?? 168),
-      CORS_ORIGINS: [portalUrl, adminPortalUrl, "http://localhost:3001",
+      CORS_ORIGINS: [portalUrl, adminPortalUrl, c.publicWebBaseUrl, "http://localhost:3001", "http://localhost:3002",
         ...localWebOrigins, ...c.corsOrigins.split(",")]
-        .map((origin) => origin.trim()).filter(Boolean)
+        .filter((origin): origin is string => typeof origin === "string" && origin.trim().length > 0)
+        .map((origin) => origin.trim())
         .filter((value, index, values) => values.indexOf(value) === index).join(","),
       S3_BUCKET: media.bucketName,
       S3_FORCE_PATH_STYLE: "false",

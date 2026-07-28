@@ -26,12 +26,14 @@ const schema = z.object({
   APPLE_OAUTH_CLIENT_IDS: z.string().optional(),
   BUSINESS_PORTAL_URL: z.string().url().default("http://localhost:3000"),
   PLATFORM_ADMIN_PORTAL_URL: z.string().url().default("http://localhost:3001"),
+  /** Read-only public booking/coupon viewer (Messages / WhatsApp share links). */
+  PUBLIC_WEB_BASE_URL: z.string().url().default("http://localhost:3002"),
   INVITATION_FROM_EMAIL: z.string().trim().email().optional(),
   PLATFORM_ADMIN_INVITE_FROM_EMAIL: z.string().trim().email().optional(),
   BUSINESS_INVITE_FROM_EMAIL: z.string().trim().email().optional(),
   PLATFORM_ADMIN_INVITATION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(72),
   BUSINESS_INVITATION_TTL_HOURS: z.coerce.number().int().min(1).max(720).default(168),
-  CORS_ORIGINS: z.string().default("http://localhost:3000"),
+  CORS_ORIGINS: z.string().default("http://localhost:3000,http://localhost:3001,http://localhost:3002"),
   S3_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().default("ap-east-1"),
   S3_BUCKET: z.string().default("ateno-local"),
@@ -170,7 +172,10 @@ export const databaseUrl = config.DATABASE_URL ?? new URL(
   `postgresql://${encodeURIComponent(config.DB_USER!)}:${encodeURIComponent(config.DB_PASSWORD!)}@${config.DB_HOST}:${config.DB_PORT}/${encodeURIComponent(config.DB_NAME)}`
 ).toString();
 export const corsOrigins = new Set(
-  config.CORS_ORIGINS.split(",").map((value) => value.trim()).filter(Boolean)
+  [
+    ...config.CORS_ORIGINS.split(",").map((value) => value.trim()).filter(Boolean),
+    config.PUBLIC_WEB_BASE_URL,
+  ].filter(Boolean),
 );
 export const cognitoClientIds = (config.COGNITO_CLIENT_IDS ?? "")
   .split(",").map((value) => value.trim()).filter(Boolean);

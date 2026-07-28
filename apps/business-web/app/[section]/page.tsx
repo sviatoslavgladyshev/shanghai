@@ -4,26 +4,33 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
 import { useParams } from "next/navigation";
+import {
+  Bell,
+  CalendarRange,
+  MessageCircle,
+} from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { DashboardShell } from "@/components/dashboard-shell";
+import { AttentionPanel } from "@/components/dashboard/attention-panel";
+import { MetricCard } from "@/components/dashboard/metric-card";
+import { UpcomingBookings } from "@/components/dashboard/upcoming-bookings";
 import {
   apiFetch, Booking, Conversation, Coupon, DirectoryBusiness, Message, Notification,
 } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
-import { useEffect, useState } from "react";
+import { PAGE_TITLES } from "@/lib/nav-config";
+import { bookingStatusLabel, bookingStatusTone } from "@/lib/booking-labels";
+import { useEffect, useMemo, useState } from "react";
 import { subscribeToWebPush } from "@/lib/web-push";
 import { ScanPanel } from "@/components/scan-panel";
 import { CatalogPanel } from "@/components/catalog-panel";
+import { PeerSocialPanel } from "@/components/peer-social-panel";
+import { AnalyticsPanel } from "@/components/analytics-panel";
 import { ThemeToggle } from "@/lib/theme";
+import { Badge } from "@/components/ui";
+import { cn } from "@/lib/utils";
 
-const titles: Record<string, string> = {
-  overview: "Обзор", calendar: "Календарь", bookings: "Бронирования",
-  scan: "Сканер QR", messages: "Сообщения", catalog: "Каталог / меню",
-  services: "Услуги", staff: "Сотрудники",
-  availability: "Доступность", coupons: "Купоны", customers: "Клиенты",
-  notifications: "Уведомления", analytics: "Аналитика", locations: "Локации",
-  settings: "Настройки",
-};
+const titles = PAGE_TITLES;
 
 function Empty({ text }: { text: string }) {
   return <div className="empty">{text}</div>;
@@ -35,7 +42,13 @@ export default function DashboardSection() {
   const authenticated = auth.isAuthenticated && !auth.isLoading;
   return (
     <DashboardShell>
-      <div className="page-heading"><div><span>Ateno China</span><h1>{titles[section] ?? section}</h1></div></div>
+      {section !== "overview" && section !== "scan" ? (
+        <div className="mb-5">
+          <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+            {titles[section] ?? section}
+          </h1>
+        </div>
+      ) : null}
       {section === "overview" && <Overview enabled={authenticated}/>}
       {(section === "bookings" || section === "calendar") && <Bookings enabled={authenticated} calendar={section === "calendar"}/>}
       {section === "scan" && <ScanPanel enabled={authenticated}/>}
@@ -43,7 +56,8 @@ export default function DashboardSection() {
       {section === "messages" && <Messages enabled={authenticated}/>}
       {section === "coupons" && <Coupons enabled={authenticated}/>}
       {section === "notifications" && <Notifications enabled={authenticated}/>}
-      {["services","staff","locations","customers","availability","analytics"].includes(section) && <OperationalSection section={section} enabled={authenticated}/>}
+      {["services","staff","locations","customers","availability"].includes(section) && <OperationalSection section={section} enabled={authenticated}/>}
+      {section === "analytics" && <AnalyticsPanel enabled={authenticated}/>}
       {section==="settings"&&<BusinessSettings enabled={authenticated}/>}
     </DashboardShell>
   );
@@ -52,12 +66,10 @@ export default function DashboardSection() {
 function OperationalSection({section,enabled}:{section:string;enabled:boolean}){
  const id=useBusiness().activeBusinessId;
  const endpoint=section==="customers"?`/businesses/${id}/customers`:
-   section==="analytics"?`/businesses/${id}/analytics`:
    section==="availability"?`/businesses/${id}/locations`:`/businesses/${id}/${section}`;
  const query=useQuery({queryKey:["business",id,section],queryFn:()=>apiFetch<Record<string,unknown>[]|Record<string,unknown>>(endpoint),enabled:enabled&&!!id});
  if(query.isLoading)return <section className="panel"><Empty text="Загрузка данных…"/></section>;
  if(query.error)return <section className="panel"><p className="auth-alert error">{query.error.message}</p></section>;
- if(section==="analytics"){const value=(query.data??{}) as Record<string,unknown>;return <div className="metrics">{Object.entries(value).map(([key,v])=><article key={key}><span>{key}</span><strong>{String(v??0)}</strong></article>)}</div>}
  const rows=Array.isArray(query.data)?query.data:[];
  return <section className="panel"><h2>{titles[section]}</h2>{rows.length===0?<Empty text="Данных пока нет. Добавьте их в настройках бизнеса или после первых бронирований."/>:
  <div className="data-grid">{rows.map((row,index)=><article className="data-card" key={String(row.id??row.customerSub??index)}>{Object.entries(row).filter(([,v])=>typeof v!=="object").map(([key,value])=><div key={key}><small>{key}</small><b>{String(value??"—")}</b></div>)}</article>)}</div>}</section>
@@ -77,18 +89,127 @@ function BusinessSettings({enabled}:{enabled:boolean}){
 
 function Overview({ enabled }: { enabled: boolean }) {
   const id = useBusiness().activeBusinessId;
-  const bookings = useQuery({ queryKey:["business",id,"bookings"], queryFn:()=>apiFetch<Booking[]>(`/business/bookings?businessId=${id}`), enabled:enabled&&!!id });
-  const conversations = useQuery({ queryKey:["business",id,"conversations"], queryFn:()=>apiFetch<Conversation[]>(`/business/conversations?businessId=${id}`), enabled:enabled&&!!id });
-  const notifications = useQuery({ queryKey:["business",id,"notification-count"], queryFn:()=>apiFetch<{count:number}>(`/business/notifications/unread-count?businessId=${id}`), enabled:enabled&&!!id });
+  const bookings = useQuery({
+    queryKey: ["business", id, "bookings"],
+    queryFn: () => apiFetch<Booking[]>(`/business/bookings?businessId=${id}`),
+    enabled: enabled && !!id,
+  });
+  const conversations = useQuery({
+    queryKey: ["business", id, "conversations"],
+    queryFn: () =>
+      apiFetch<Conversation[]>(`/business/conversations?businessId=${id}`),
+    enabled: enabled && !!id,
+  });
+  const notifications = useQuery({
+    queryKey: ["business", id, "notification-count"],
+    queryFn: () =>
+      apiFetch<{ count: number }>(
+        `/business/notifications/unread-count?businessId=${id}`,
+      ),
+    enabled: enabled && !!id,
+  });
+
   const items = bookings.data ?? [];
   const today = new Date().toDateString();
-  const metrics = [
-    ["Сегодня", items.filter(x=>new Date(x.starts_at).toDateString()===today).length],
-    ["Ждут подтверждения", items.filter(x=>x.status==="PENDING").length],
-    ["Непрочитанные сообщения", (conversations.data??[]).reduce((n,x)=>n+Number(x.unread_count),0)],
-    ["Уведомления", notifications.data?.count??0],
-  ];
-  return <><div className="metrics">{metrics.map(([label,value])=><article key={label}><span>{label}</span><strong>{value}</strong></article>)}</div><section className="panel"><h2>Ближайшие бронирования</h2><BookingRows items={items.slice(0,6)}/></section></>;
+  const todayCount = items.filter(
+    (x) => new Date(x.starts_at).toDateString() === today,
+  ).length;
+  const pendingCount = items.filter((x) => x.status === "PENDING").length;
+  const unreadMessages = (conversations.data ?? []).reduce(
+    (n, x) => n + Number(x.unread_count),
+    0,
+  );
+  const unreadNotifications = notifications.data?.count ?? 0;
+
+  const attention = useMemo(() => {
+    const rows = [];
+    if (pendingCount > 0) {
+      rows.push({
+        id: "pending-bookings",
+        title: `${pendingCount} бронирований ждут подтверждения`,
+        description: "Требуют действия",
+        href: "/bookings",
+      });
+    }
+    if (unreadMessages > 0) {
+      rows.push({
+        id: "unread-messages",
+        title: `${unreadMessages} непрочитанных сообщений`,
+        description: "Открыть сообщения",
+        href: "/messages",
+      });
+    }
+    if (unreadNotifications > 0) {
+      rows.push({
+        id: "unread-notifications",
+        title: `${unreadNotifications} новых уведомлений`,
+        description: "За последние обновления",
+        href: "/notifications",
+      });
+    }
+    return rows;
+  }, [pendingCount, unreadMessages, unreadNotifications]);
+
+  const upcoming = items
+    .filter((x) => {
+      const status = x.status.toUpperCase();
+      return status === "PENDING" || status === "CONFIRMED" || status === "CHECKED_IN";
+    })
+    .slice()
+    .sort(
+      (a, b) =>
+        new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime(),
+    )
+    .slice(0, 6);
+
+  const todayLabel = format(new Date(), "d MMMM yyyy", { locale: ru });
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="m-0 text-sm text-muted-foreground sm:text-base">
+            Сводка по вашему бизнесу на сегодня.
+          </p>
+        </div>
+        <p className="text-sm text-muted-foreground">{todayLabel}</p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard
+          label="Бронирования сегодня"
+          value={todayCount}
+          icon={CalendarRange}
+          hint="На сегодня"
+          href="/bookings"
+        />
+        <MetricCard
+          label="Ожидают подтверждения"
+          value={pendingCount}
+          icon={CalendarRange}
+          hint="Требуют действия"
+          href="/bookings"
+        />
+        <MetricCard
+          label="Непрочитанные сообщения"
+          value={unreadMessages}
+          icon={MessageCircle}
+          hint="Открыть сообщения"
+          href="/messages"
+        />
+        <MetricCard
+          label="Новые уведомления"
+          value={unreadNotifications}
+          icon={Bell}
+          hint="За последние 24 часа"
+          href="/notifications"
+        />
+      </div>
+
+      <AttentionPanel items={attention} />
+      <UpcomingBookings items={upcoming} enabled={enabled} />
+    </div>
+  );
 }
 
 function Bookings({ enabled, calendar }: { enabled:boolean; calendar:boolean }) {
@@ -106,7 +227,7 @@ function BookingRows({items,enabled=true}:{items:Booking[];enabled?:boolean}) {
     onSuccess:()=>qc.invalidateQueries({queryKey:["business",businessId,"bookings"]}),
   });
   if(!items.length)return <Empty text="Бронирований пока нет"/>;
-  return <div className="table"><div className="table-head"><span>Дата</span><span>Клиент</span><span>Код</span><span>Статус</span><span/></div>{items.map(x=><div className="table-row" key={x.id}><span>{format(new Date(x.starts_at),"d MMM, HH:mm",{locale:ru})}</span><b>{x.customer_name}</b><code>{x.confirmation_code}</code><span className={`badge ${x.status.toLowerCase()}`}>{x.status}</span><span className="actions">{enabled&&x.status==="PENDING"&&<><button onClick={()=>action.mutate({id:x.id,status:"CONFIRMED"})}>Подтвердить</button><button onClick={()=>action.mutate({id:x.id,status:"REJECTED"})}>Отклонить</button></>}{enabled&&x.status==="CONFIRMED"&&<button onClick={()=>action.mutate({id:x.id,status:"CHECKED_IN"})}>Отметить</button>}</span></div>)}</div>;
+  return <div className="table"><div className="table-head"><span>Дата</span><span>Клиент</span><span>Код</span><span>Статус</span><span/></div>{items.map(x=><div className="table-row" key={x.id}><span>{format(new Date(x.starts_at),"d MMM, HH:mm",{locale:ru})}</span><b>{x.customer_name}</b><code className="text-muted-foreground">{x.confirmation_code}</code><Badge className={cn("border w-fit", bookingStatusTone(x.status))}>{bookingStatusLabel(x.status)}</Badge><span className="actions">{enabled&&x.status==="PENDING"&&<><button onClick={()=>action.mutate({id:x.id,status:"CONFIRMED"})}>Подтвердить</button><button onClick={()=>action.mutate({id:x.id,status:"REJECTED"})}>Отклонить</button></>}{enabled&&x.status==="CONFIRMED"&&<button onClick={()=>action.mutate({id:x.id,status:"CHECKED_IN"})}>Отметить</button>}</span></div>)}</div>;
 }
 
 function Messages({enabled}:{enabled:boolean}) {
@@ -236,7 +357,15 @@ function Messages({enabled}:{enabled:boolean}) {
       <input className="input" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск бизнеса…"/>
       <div className="choice-list">
         {(directory.data??[]).map(b=><button key={b.id} type="button" className={peerId===b.id?"selected":""} onClick={()=>setPeerId(b.id)}>
-          <span><b>{b.name}</b><small>{[b.category,b.city].filter(Boolean).join(" · ")||"Бизнес"}</small></span>
+          <span>
+            <b>{b.name}</b>
+            <small>
+              {[b.category,b.city].filter(Boolean).join(" · ")||"Бизнес"}
+              {typeof b.peerReviewCount==="number"&&b.peerReviewCount>0?` · B2B ★ ${b.peerRating??0} (${b.peerReviewCount})`:""}
+              {typeof b.score==="number"&&b.score>=12?" · рекомендован":""}
+              {b.hadB2bConversation?" · уже писали":""}
+            </small>
+          </span>
           <small>{peerId===b.id?"Выбран":"Выбрать"}</small>
         </button>)}
       </div>
@@ -258,7 +387,14 @@ function Messages({enabled}:{enabled:boolean}) {
         {!conversations.data?.length&&<div className="empty">Диалогов пока нет</div>}
       </aside>
       <section>
-        {selectedConversation&&<div className="presence"><i className={selectedConversation.peer_online?"on":""}/><span>{selectedConversation.peer_online?"Собеседник в сети":selectedConversation.peer_last_seen_at?`Был(а) ${format(new Date(selectedConversation.peer_last_seen_at),"d MMM, HH:mm",{locale:ru})}`:"Не в сети"}</span><span className="enc-badge">AES-256</span></div>}
+        {selectedConversation&&<div className="presence"><i className={selectedConversation.peer_online?"on":""}/><span>{selectedConversation.peer_online?"Собеседник в сети":selectedConversation.peer_last_seen_at?`Был(а) ${format(new Date(selectedConversation.peer_last_seen_at),"d MMM, HH:mm",{locale:ru})}`:"Не в сети"}</span><span className="enc-badge">Соединение защищено</span></div>}
+        {selectedConversation?.kind==="B2B"&&id&&selectedConversation.counterpart_business_id&&(
+          <PeerSocialPanel
+            businessId={id}
+            subjectBusinessId={selectedConversation.counterpart_business_id}
+            subjectName={selectedConversation.counterpart_name||selectedConversation.subject||"Партнёр"}
+          />
+        )}
         <div className="messages">
           {(messages.data??[]).slice().reverse().map(m=>{
             const mine=selectedConversation?.kind==="B2B"

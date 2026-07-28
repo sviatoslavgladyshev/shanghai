@@ -5,8 +5,11 @@ import '../../../core/theme/theme.dart';
 class SlideRoute<T> extends CupertinoPageRoute<T> {
   final Widget page;
 
-  SlideRoute({required this.page, super.settings})
-    : super(builder: (_) => page);
+  SlideRoute({
+    required this.page,
+    super.settings,
+    super.fullscreenDialog,
+  }) : super(builder: (_) => page);
 
   @override
   Duration get transitionDuration => AppMotion.slow;

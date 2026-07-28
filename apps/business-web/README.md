@@ -4,7 +4,20 @@ Static Next.js business portal hosted from a private S3 bucket through
 CloudFront. CDK writes `runtime-config.json` during deployment, so AWS-generated
 API, Cognito and portal values are not baked into the browser build.
 
-Development preview (real AWS API and Cognito, with the beta business):
+## UI-only preview (no Cognito / live API)
+
+Use fixtures for dashboard styling and section work:
+
+```bash
+npm install
+cp public/runtime-config.ui-preview.example.json public/runtime-config.json
+npm run dev
+```
+
+Requires `"environment":"dev_preview"` and `"authMode":"mock"`. Production
+configs cannot select mock auth.
+
+## Integration preview (real AWS API + Cognito)
 
 ```bash
 npm install

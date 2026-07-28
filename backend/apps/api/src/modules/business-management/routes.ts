@@ -10,6 +10,7 @@ import { requireUser } from "../../plugins/auth.js";
 import {
   requireBusinessAccess, requireBusinessPermission, type BusinessRole
 } from "../commerce/support.js";
+import { buildBusinessAnalytics } from "../../lib/business-analytics.js";
 import { teamInvitationMailer } from "./invitation-mailer.js";
 
 const uuid = z.string().uuid();
@@ -163,13 +164,24 @@ export async function businessManagementRoutes(app: FastifyInstance) {
   app.get("/businesses/:businessId/analytics", async request => {
     const {businessId}=z.object({businessId:uuid}).parse(request.params);
     await requireBusinessAccess(pool,request,businessId);
-    const result=await pool.query(
-      `SELECT count(*)::int AS bookings,
-       count(*) FILTER(WHERE status='COMPLETED')::int AS completed,
-       count(*) FILTER(WHERE starts_at::date=current_date)::int AS today,
-       coalesce(sum(total_minor) FILTER(WHERE status IN('CONFIRMED','CHECKED_IN','COMPLETED')),0)::bigint AS "revenueMinor",
-       max(currency) AS currency FROM bookings WHERE business_id=$1`,[businessId]);
-    return {data:result.rows[0]};
+    const range = z.object({
+      from: z.string().date().optional(),
+      to: z.string().date().optional(),
+    }).parse(request.query);
+    const data = await buildBusinessAnalytics(businessId, range.from, range.to);
+    return {data};
+  });
+
+  app.get("/businesses/:businessId/analytics/export", async request => {
+    const {businessId}=z.object({businessId:uuid}).parse(request.params);
+    await requireBusinessAccess(pool,request,businessId);
+    const range = z.object({
+      from: z.string().date().optional(),
+      to: z.string().date().optional(),
+      format: z.enum(["json"]).default("json"),
+    }).parse(request.query);
+    const data = await buildBusinessAnalytics(businessId, range.from, range.to);
+    return {data: {...data, format: range.format}};
   });
 
   app.post("/businesses", async (request, reply) => {

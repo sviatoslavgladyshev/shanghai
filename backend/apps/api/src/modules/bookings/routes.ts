@@ -4,7 +4,7 @@ import { pool, inTransaction } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
 import { requireUser } from "../../plugins/auth.js";
 import { createNotificationEvent, requireBusinessAccess } from "../commerce/support.js";
-import { assertBookingTransition, calculateCouponDiscount } from "../../lib/commerce-rules.js";
+import { assertBookingTransition } from "../../lib/commerce-rules.js";
 
 const uuid = z.string().uuid();
 const bookingInput = z.object({
@@ -12,7 +12,7 @@ const bookingInput = z.object({
   startsAt: z.string().datetime(), partySize: z.number().int().min(1).max(100).default(1),
   customerName: z.string().min(1).max(100), customerPhone: z.string().max(40).optional(),
   customerEmail: z.string().email().optional(), languagePreference: z.enum(["ru","en","zh-Hans"]).default("ru"),
-  specialRequests: z.string().max(2000).optional(), couponId: uuid.optional()
+  specialRequests: z.string().max(2000).optional(),
 });
 
 function confirmationCode() {
@@ -121,13 +121,13 @@ export async function bookingRoutes(app: FastifyInstance) {
     return { data: { timezone: service.timezone, slots: slots.rows } };
   });
 
+  // Bookings are reservations only — no payments yet. Kept for clients that still call it.
   app.post("/bookings/price-preview", async (request) => {
-    const auth = requireUser(request);
-    const body = bookingInput.pick({
-      businessId:true,locationId:true,serviceId:true,startsAt:true,partySize:true,couponId:true
+    requireUser(request);
+    bookingInput.pick({
+      businessId:true,locationId:true,serviceId:true,startsAt:true,partySize:true,
     }).parse(request.body);
-    const price = await calculatePrice(pool, auth.sub, body);
-    return { data: price };
+    return { data: { subtotalMinor: 0, discountMinor: 0, totalMinor: 0, currency: "CNY" } };
   });
 
   app.post("/bookings", async (request, reply) => {
@@ -159,7 +159,6 @@ export async function bookingRoutes(app: FastifyInstance) {
       if (location.capacity && Number(capacity.rows[0]!.used) + body.partySize > location.capacity) {
         throw new ApiError(409,"CAPACITY_EXCEEDED","This time no longer has enough capacity.");
       }
-      const price = await calculatePrice(client, auth.sub, body, true);
       let result;
       try {
         result = await client.query(
@@ -172,7 +171,7 @@ export async function bookingRoutes(app: FastifyInstance) {
           [auth.sub,body.businessId,body.locationId,body.serviceId ?? null,body.staffId ?? null,
             startsAt,endsAt,location.timezone,body.partySize,body.customerName,body.customerPhone ?? null,
             body.customerEmail ?? null,body.languagePreference,body.specialRequests ?? null,confirmationCode(),
-            price.subtotalMinor,price.discountMinor,price.totalMinor,price.currency,body.couponId ?? null,idempotencyKey]
+            0, 0, 0, "CNY", null, idempotencyKey]
         );
       } catch (error: unknown) {
         if ((error as { constraint?:string }).constraint === "no_staff_double_booking") {
@@ -185,13 +184,6 @@ export async function bookingRoutes(app: FastifyInstance) {
         "INSERT INTO booking_status_history(booking_id,next_status,actor_id,actor_role,reason) VALUES($1,'PENDING',$2,$3,'Created')",
         [row.id,auth.sub,auth.role]
       );
-      if (body.couponId && price.discountMinor > 0) {
-        await client.query(
-          `INSERT INTO coupon_redemptions(coupon_id,customer_id,booking_id,business_id,discount_minor)
-           VALUES($1,$2,$3,$4,$5)`,
-          [body.couponId,auth.sub,row.id,body.businessId,price.discountMinor]
-        );
-      }
       await createNotificationEvent(client,{
         type:"BOOKING_CREATED",aggregateType:"BOOKING",aggregateId:row.id,recipientId:auth.sub,
         actorId:auth.sub,businessId:body.businessId,locationId:body.locationId,
@@ -203,9 +195,21 @@ export async function bookingRoutes(app: FastifyInstance) {
   });
 
   app.get("/bookings/me", async (request) => {
-    const auth=requireUser(request);
-    const result=await pool.query("SELECT * FROM bookings WHERE customer_id=$1 AND deleted_at IS NULL ORDER BY starts_at DESC",[auth.sub]);
-    return {data:result.rows};
+    const auth = requireUser(request);
+    const result = await pool.query(
+      `SELECT b.id, b.status, b.confirmation_code, b.timezone, b.starts_at, b.ends_at,
+              b.party_size, b.total_minor, b.discount_minor, b.currency,
+              b.business_id, b.location_id,
+              biz.public_name AS business_name,
+              loc.name AS location_name
+         FROM bookings b
+         JOIN businesses biz ON biz.id = b.business_id
+         LEFT JOIN business_locations loc ON loc.id = b.location_id
+        WHERE b.customer_id = $1 AND b.deleted_at IS NULL
+        ORDER BY b.starts_at DESC`,
+      [auth.sub],
+    );
+    return { data: result.rows };
   });
   app.get("/bookings/:bookingId", async (request) => {
     const auth=requireUser(request); const {bookingId}=z.object({bookingId:uuid}).parse(request.params);
@@ -407,27 +411,3 @@ async function customerTransition(request:any,nextStatus:string) {
   });
 }
 
-async function calculatePrice(db:any,customerId:string,body:any,lock=false) {
-  const service=body.serviceId?(await db.query(`SELECT price_minor,currency FROM services WHERE id=$1 AND business_id=$2 AND active ${lock?"FOR SHARE":""}`,[body.serviceId,body.businessId])).rows[0]:{price_minor:0,currency:"CNY"};
-  if(!service) throw new ApiError(404,"SERVICE_UNAVAILABLE","Service is unavailable.");
-  const subtotalMinor=Number(service.price_minor)*Number(body.partySize??1);
-  let discountMinor=0;
-  if(body.couponId){
-    const coupon=(await db.query(`SELECT * FROM coupons WHERE id=$1 AND business_id=$2 ${lock?"FOR UPDATE":""}`,[body.couponId,body.businessId])).rows[0];
-    if(!coupon||!coupon.active||coupon.status!=="ACTIVE") throw new ApiError(422,"COUPON_INACTIVE","Coupon is inactive.");
-    const now=new Date(),starts=new Date(body.startsAt);
-    if(now<coupon.starts_at||now>=coupon.expires_at) throw new ApiError(422,"COUPON_EXPIRED","Coupon is expired.");
-    if(subtotalMinor<Number(coupon.minimum_spend_minor)) throw new ApiError(422,"COUPON_MINIMUM_SPEND","Minimum spend was not reached.");
-    const used=await db.query("SELECT count(*)::int total,count(*) FILTER(WHERE customer_id=$2)::int customer FROM coupon_redemptions WHERE coupon_id=$1 AND status='REDEEMED'",[body.couponId,customerId]);
-    if(coupon.total_redemption_limit&&used.rows[0].total>=coupon.total_redemption_limit) throw new ApiError(409,"COUPON_EXHAUSTED","Coupon redemption limit was reached.");
-    if(used.rows[0].customer>=coupon.per_customer_limit) throw new ApiError(409,"COUPON_ALREADY_USED","Per-customer redemption limit was reached.");
-    discountMinor=calculateCouponDiscount({
-      subtotalMinor,
-      percentage:coupon.discount_percentage==null?null:Number(coupon.discount_percentage),
-      fixedMinor:coupon.discount_minor==null?null:Number(coupon.discount_minor),
-      maximumMinor:coupon.maximum_discount_minor==null?null:Number(coupon.maximum_discount_minor)
-    });
-    void starts;
-  }
-  return {subtotalMinor,discountMinor,totalMinor:subtotalMinor-discountMinor,currency:service.currency};
-}

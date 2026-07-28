@@ -1,7 +1,12 @@
 import 'dart:convert';
+
 import 'package:http/http.dart' as http;
+
 import '../../core/auth/cognito_auth_service.dart';
 import '../../core/config/api_config.dart';
+import '../../core/config/app_environment.dart';
+import '../../features/discovery/discovery_preferences.dart';
+import 'dev_preview_platform_api.dart';
 
 class PlatformApiException implements Exception {
   final String code;
@@ -12,22 +17,56 @@ class PlatformApiException implements Exception {
   String toString() => message;
 }
 
-class PlatformApi {
-  PlatformApi({http.Client? client}) : _client = client ?? http.Client();
+abstract class PlatformApi {
+  factory PlatformApi({http.Client? client}) {
+    if (AppEnvironmentConfig.allowsMockData) {
+      return DevPreviewPlatformApi.instance;
+    }
+    return HttpPlatformApi(client: client);
+  }
+
+  Future<dynamic> get(String path, {Map<String, String>? query});
+  Future<dynamic> post(String path, {Object? body, String? idempotencyKey});
+  Future<dynamic> postPublic(String path, {Object? body});
+  Future<dynamic> put(String path, {Object? body});
+  Future<dynamic> patch(String path, {Object? body});
+  Future<dynamic> delete(String path, {Object? body});
+  Future<List<int>> getBytes(String path);
+  Future<dynamic> getPublic(String path, {Map<String, String>? query});
+}
+
+class HttpPlatformApi implements PlatformApi {
+  HttpPlatformApi({http.Client? client}) : _client = client ?? http.Client();
   final http.Client _client;
 
+  String get _acceptLanguage =>
+      DiscoveryPreferences.instance.language.code;
+
+  @override
   Future<dynamic> get(String path, {Map<String, String>? query}) =>
       _send('GET', path, query: query);
+
+  @override
   Future<dynamic> post(String path, {Object? body, String? idempotencyKey}) =>
       _send('POST', path, body: body, idempotencyKey: idempotencyKey);
+
+  @override
+  Future<dynamic> postPublic(String path, {Object? body}) =>
+      _send('POST', path, body: body, requireAuth: false);
+
+  @override
   Future<dynamic> put(String path, {Object? body}) =>
       _send('PUT', path, body: body);
+
+  @override
   Future<dynamic> patch(String path, {Object? body}) =>
       _send('PATCH', path, body: body);
+
+  @override
   Future<dynamic> delete(String path, {Object? body}) =>
       _send('DELETE', path, body: body);
 
-  /// Binary download (Apple Wallet .pkpass, etc.).
+  @override
   Future<List<int>> getBytes(String path) async {
     final token = await CognitoAuthService.instance.accessToken();
     if (token == null) {
@@ -43,7 +82,7 @@ class PlatformApi {
       headers: {
         'authorization': 'Bearer $token',
         'accept': '*/*',
-        'accept-language': 'ru',
+        'accept-language': _acceptLanguage,
       },
     );
     if (response.statusCode >= 400) {
@@ -67,7 +106,7 @@ class PlatformApi {
     return response.bodyBytes;
   }
 
-  /// Public endpoints (published catalogs, etc.) — auth optional.
+  @override
   Future<dynamic> getPublic(String path, {Map<String, String>? query}) =>
       _send('GET', path, query: query, requireAuth: false);
 
@@ -91,7 +130,7 @@ class PlatformApi {
     final uri = query == null ? base : base.replace(queryParameters: query);
     final request = http.Request(method, uri)
       ..headers['content-type'] = 'application/json'
-      ..headers['accept-language'] = 'ru';
+      ..headers['accept-language'] = _acceptLanguage;
     if (token != null) {
       request.headers['authorization'] = 'Bearer $token';
     }

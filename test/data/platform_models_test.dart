@@ -26,9 +26,25 @@ void main() {
       'status': 'ACTIVE',
       'expires_at': '2026-09-01T00:00:00.000Z',
       'claimed': true,
+      'discount_percentage': 20,
+      'currency': 'CNY',
     });
     expect(coupon.title, 'Скидка 20%');
     expect(coupon.claimed, isTrue);
+    expect(coupon.valueLabel, '−20%');
+  });
+
+  test('formats fixed coupon discount as currency', () {
+    final coupon = CouponSummary.fromJson({
+      'id': 'coupon-2',
+      'title': {'ru': 'Скидка ¥50'},
+      'status': 'ACTIVE',
+      'expires_at': '2026-09-01T00:00:00.000Z',
+      'claimed': false,
+      'discount_minor': 5000,
+      'currency': 'CNY',
+    });
+    expect(coupon.valueLabel, '¥50');
   });
 
   test('parses conversation unread count from PostgreSQL strings', () {

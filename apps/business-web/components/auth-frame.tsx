@@ -18,7 +18,7 @@ export function AuthFrame({
 }) {
   return (
     <main className="auth-page">
-      <Card>
+      <Card className="w-full max-w-[420px] p-8">
         <div className="auth-topbar">
           <Link className="auth-logo" href="/sign-in">
             <span className="auth-logo-mark" aria-hidden>

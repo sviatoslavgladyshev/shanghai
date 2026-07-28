@@ -72,6 +72,14 @@ class AppIcons {
     );
   }
 
+  static Widget trips({Color? color, double size = 24.0}) {
+    return HugeIcon(
+      icon: HugeIcons.strokeRoundedRoute01,
+      size: size,
+      color: color ?? AppColors.primary,
+    );
+  }
+
   static Widget designs({Color? color, double size = 24.0}) {
     return HugeIcon(
       icon: HugeIcons.strokeRoundedGridView,

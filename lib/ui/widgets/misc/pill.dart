@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:hugeicons/hugeicons.dart';
-import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 import '../../../core/theme/theme.dart';
 
@@ -59,7 +59,9 @@ class AppPill extends StatelessWidget {
     final Color icn = iconColor ?? context.appTheme.textSecondary;
 
     final pillRadius = borderRadius ?? BorderRadius.circular(999);
-    final pillTextStyle = (textStyle ?? AppTextStyles.label).copyWith(color: txt);
+    final pillTextStyle = (textStyle ?? AppTextStyles.label).copyWith(
+      color: txt,
+    );
 
     final content = Row(
       mainAxisSize: MainAxisSize.min,
@@ -79,31 +81,31 @@ class AppPill extends StatelessWidget {
         boxShadow: [
           BoxShadow(
             color: theme.glassShadow(),
-            blurRadius: theme.isDark ? 12 : 16,
-            offset: const Offset(0, 4),
+            blurRadius: theme.isDark ? 10 : 12,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: pillRadius,
-        border: Border.all(
-          color: borderColor ?? theme.glassBorder,
-          width: borderWidth ?? 0.9,
-        ),
-      ),
-      child: LiquidGlass.withOwnLayer(
-        settings: LiquidGlassSettings(
-          thickness: theme.isDark ? 16 : 12,
+      child: LightweightLiquidGlass(
+        settings: theme.cleanGlassSettings(
+          thickness: theme.isDark ? 14 : 10,
           blur: theme.isDark ? 12 : 10,
-          glassColor: backgroundColor ?? theme.glassCard,
-          lightIntensity: theme.glassLightIntensity,
-          ambientStrength: theme.glassAmbientStrength,
-          saturation: theme.isDark ? 1.05 : 1.12,
+          glassColor: backgroundColor,
         ),
         shape: LiquidRoundedSuperellipse(borderRadius: radius),
-        clipBehavior: Clip.none,
         child: Container(
-          padding: EdgeInsets.symmetric(horizontal: hPadding, vertical: vPadding),
+          padding: EdgeInsets.symmetric(
+            horizontal: hPadding,
+            vertical: vPadding,
+          ),
+          decoration: BoxDecoration(
+            color: backgroundColor ?? theme.glassCard,
+            borderRadius: pillRadius,
+            border: Border.all(
+              color: borderColor ?? theme.glassBorder,
+              width: borderWidth ?? 0.9,
+            ),
+          ),
           child: content,
         ),
       ),

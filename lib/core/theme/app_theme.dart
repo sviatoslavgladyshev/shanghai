@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
 
 class AppThemeData {
   final Brightness brightness;
@@ -121,35 +122,60 @@ extension AppThemeContext on BuildContext {
 
 extension AppThemeGlass on AppThemeData {
   Color get glassControl =>
-      isDark ? const Color(0x3D000000) : const Color(0x66FFFFFF);
+      isDark ? const Color(0x3D000000) : const Color(0xD6FFFFFF);
 
   Color get glassControlPressed =>
-      isDark ? const Color(0x4A000000) : const Color(0x82FFFFFF);
+      isDark ? const Color(0x4A000000) : const Color(0xE8FFFFFF);
 
   Color get glassControlOverlay =>
       isDark ? const Color(0x12000000) : const Color(0x2EFFFFFF);
 
+  /// Clean frosted fill for cards/rows. Light mode stays near-white so
+  /// refraction never reads as a muddy gray smear on flat backgrounds.
   Color get glassCard =>
-      isDark ? const Color(0x24000000) : const Color(0x58FFFFFF);
+      isDark ? const Color(0x24000000) : const Color(0xF2FFFFFF);
 
   Color get glassCardPressed =>
-      isDark ? const Color(0x38FFFFFF) : const Color(0x78FFFFFF);
+      isDark ? const Color(0x38FFFFFF) : const Color(0xFFFFFFFF);
 
   Color get glassBorder =>
-      isDark ? const Color(0x42FFFFFF) : const Color(0xB8FFFFFF);
+      isDark ? const Color(0x42FFFFFF) : const Color(0x66C5CDD6);
 
   Color get glassControlBorder =>
-      isDark ? const Color(0x38FFFFFF) : const Color(0xC7FFFFFF);
+      isDark ? const Color(0x38FFFFFF) : const Color(0x73C5CDD6);
 
   Color get glassHighlight =>
       isDark ? const Color(0x12FFFFFF) : const Color(0xE6FFFFFF);
 
   Color glassShadow({bool pressed = false}) {
-    final alpha = pressed ? (isDark ? 0.34 : 0.16) : (isDark ? 0.3 : 0.22);
+    final alpha = pressed ? (isDark ? 0.34 : 0.10) : (isDark ? 0.3 : 0.12);
     return shadow.withValues(alpha: alpha);
   }
 
-  double get glassLightIntensity => isDark ? 1.08 : 1.62;
+  double get glassLightIntensity => isDark ? 1.08 : 1.25;
 
-  double get glassAmbientStrength => isDark ? 0.48 : 0.26;
+  double get glassAmbientStrength => isDark ? 0.48 : 0.16;
+
+  /// Shared settings for clean liquid-glass surfaces (cards, pills, sheets).
+  LiquidGlassSettings cleanGlassSettings({
+    double? thickness,
+    double? blur,
+    Color? glassColor,
+  }) {
+    return LiquidGlassSettings(
+      thickness: thickness ?? (isDark ? 16 : 10),
+      blur: blur ?? (isDark ? 16 : 12),
+      glassColor:
+          glassColor ??
+          (isDark ? const Color(0x3D000000) : const Color(0xE8FFFFFF)),
+      refractiveIndex: 1.05,
+      chromaticAberration: 0,
+      lightIntensity: isDark ? glassLightIntensity : 1.15,
+      ambientStrength: isDark ? glassAmbientStrength : 0.14,
+      saturation: 1.0,
+      whitenStrength: isDark ? 0 : 0.55,
+      whitenGated: false,
+      shadowElevation: 0.6,
+    );
+  }
 }

@@ -1,30 +1,14 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useAuth } from "@/lib/auth-context";
-import {
-  Bell, BookOpen, CalendarDays, CalendarRange, ChartNoAxesCombined, Clock3, LayoutDashboard,
-  LogOut, MapPin, MessageCircle, QrCode, Settings, Sparkles, Tags, Users, Utensils,
-} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
+import { AppSidebar } from "@/components/dashboard/app-sidebar";
+import { DashboardHeader } from "@/components/dashboard/dashboard-header";
+import { useAuth } from "@/lib/auth-context";
 import { useBusiness } from "@/lib/business-context";
-import { ThemeToggle } from "@/lib/theme";
-import { apiFetch, type Notification } from "@/lib/api";
-
-const navigation = [
-  ["overview", "Обзор", LayoutDashboard], ["calendar", "Календарь", CalendarDays],
-  ["bookings", "Бронирования", CalendarRange], ["scan", "Сканер", QrCode],
-  ["messages", "Сообщения", MessageCircle],
-  ["catalog", "Каталог", BookOpen],
-  ["services", "Услуги", Utensils], ["staff", "Сотрудники", Users],
-  ["availability", "Доступность", Clock3], ["coupons", "Купоны", Tags],
-  ["customers", "Клиенты", Users], ["notifications", "Уведомления", Bell],
-  ["analytics", "Аналитика", ChartNoAxesCombined], ["locations", "Локации", MapPin],
-  ["settings", "Настройки", Settings],
-  ["settings/team", "Команда и доступ", Users],
-] as const;
+import { apiFetch, type Conversation, type Notification } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
@@ -33,31 +17,62 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const business = useBusiness();
   const id = business.activeBusinessId;
   const [toast, setToast] = useState<Notification | null>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const lastUnread = useRef(0);
 
   useEffect(() => {
     if (!auth.isLoading && !auth.isAuthenticated) {
       router.replace(`/sign-in?returnTo=${encodeURIComponent(pathname)}`);
     }
-  }, [auth.isLoading, auth.isAuthenticated, router]);
+  }, [auth.isLoading, auth.isAuthenticated, router, pathname]);
+
   useEffect(() => {
     if (auth.isAuthenticated && !business.isLoading) {
       if (business.businesses.length === 0) router.replace("/onboarding/business");
       else if (!business.activeBusinessId) router.replace("/select-business");
     }
-  }, [auth.isAuthenticated, business.isLoading, business.businesses.length, business.activeBusinessId, router, pathname]);
+  }, [
+    auth.isAuthenticated,
+    business.isLoading,
+    business.businesses.length,
+    business.activeBusinessId,
+    router,
+  ]);
+
+  const identity = useQuery({
+    queryKey: ["identity"],
+    queryFn: () =>
+      apiFetch<{ user: { email: string; displayName: string } }>("/me"),
+    enabled: auth.isAuthenticated && !auth.isLoading,
+    retry: false,
+  });
 
   const unread = useQuery({
     queryKey: ["business", id, "notification-count-live"],
-    queryFn: () => apiFetch<{ count: number }>(`/business/notifications/unread-count?businessId=${id}`),
+    queryFn: () =>
+      apiFetch<{ count: number }>(
+        `/business/notifications/unread-count?businessId=${id}`,
+      ),
     enabled: auth.isAuthenticated && !!id,
     refetchInterval: auth.isAuthenticated && id ? 4000 : false,
   });
+
   const latest = useQuery({
     queryKey: ["business", id, "notifications-live"],
-    queryFn: () => apiFetch<Notification[]>(`/business/notifications?businessId=${id}&unread=true`),
+    queryFn: () =>
+      apiFetch<Notification[]>(
+        `/business/notifications?businessId=${id}&unread=true`,
+      ),
     enabled: auth.isAuthenticated && !!id,
     refetchInterval: auth.isAuthenticated && id ? 5000 : false,
+  });
+
+  const conversations = useQuery({
+    queryKey: ["business", id, "conversations", "badge"],
+    queryFn: () =>
+      apiFetch<Conversation[]>(`/business/conversations?businessId=${id}`),
+    enabled: auth.isAuthenticated && !!id,
+    refetchInterval: auth.isAuthenticated && id ? 8000 : false,
   });
 
   useEffect(() => {
@@ -75,58 +90,101 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       const newest = latest.data?.[0];
       if (newest) {
         setToast(newest);
-        window.setTimeout(() => setToast((current) => (current?.id === newest.id ? null : current)), 7000);
+        window.setTimeout(
+          () => setToast((current) => (current?.id === newest.id ? null : current)),
+          7000,
+        );
       }
     }
     lastUnread.current = count;
   }, [unread.data?.count, latest.data]);
 
-  if (auth.isLoading || business.isLoading) return <main className="loading">Загружаем рабочее пространство…</main>;
+  if (auth.isLoading || business.isLoading) {
+    return (
+      <main className="grid min-h-svh place-items-center text-muted-foreground">
+        Загружаем рабочее пространство…
+      </main>
+    );
+  }
   if (!auth.isAuthenticated) return null;
-  if (!business.activeBusiness) return <main className="loading">Загружаем доступные бизнесы…</main>;
+  if (!business.activeBusiness) {
+    return (
+      <main className="grid min-h-svh place-items-center text-muted-foreground">
+        Загружаем доступные бизнесы…
+      </main>
+    );
+  }
+
   const unreadCount = unread.data?.count ?? 0;
+  const unreadMessages = (conversations.data ?? []).reduce(
+    (sum, row) => sum + Number(row.unread_count ?? 0),
+    0,
+  );
+
   return (
-    <div className="dashboard">
-      <aside className="sidebar">
-        <div className="brand"><span><Sparkles size={19}/></span><div><b>Ateno Business</b><small>China operations</small></div></div>
-        <div className="business-switcher"><select value={business.activeBusinessId}
-          onChange={event=>void business.selectBusiness(event.target.value)}>
-          {business.businesses.map(item=><option value={item.businessId} key={item.businessId}>{item.businessName} · {item.role}</option>)}
-        </select></div>
-        <nav>{navigation.map(([path, label, Icon]) => (
-          <Link key={path} href={`/${path}`} className={pathname === `/${path}` ? "active" : ""}>
-            <Icon size={18}/>{label}
-            {path === "notifications" && unreadCount > 0 ? <i className="nav-badge">{unreadCount}</i> : null}
-            {path === "messages" && unreadCount > 0 ? <i className="nav-badge">!</i> : null}
-          </Link>
-        ))}</nav>
-        <button className="signout" onClick={() => void auth.signOut()}><LogOut size={17}/>Выйти</button>
-      </aside>
-      <div className="workspace">
-        <header>
-          <div><small>Рабочее пространство</small><b>Управление бизнесом</b></div>
-          <div className="header-actions">
-            <ThemeToggle compact />
-            <Link href="/notifications" className="header-bell">
-              <Bell size={19}/>
-              {unreadCount > 0 ? <span className="header-bell-count">{unreadCount}</span> : null}
-            </Link>
-          </div>
-        </header>
-        <main>{children}</main>
-      </div>
-      {toast ? (
-        <button
-          type="button"
-          className="live-toast"
-          onClick={() => {
-            setToast(null);
-            router.push(toast.type.includes("MESSAGE") ? "/messages" : "/notifications");
-          }}
+    <div className="flex h-svh overflow-hidden bg-muted/20">
+      <AppSidebar
+        mobileOpen={mobileOpen}
+        onMobileOpenChange={setMobileOpen}
+        unreadNotifications={unreadCount}
+        unreadMessages={unreadMessages}
+        userEmail={identity.data?.user.email}
+        userName={identity.data?.user.displayName}
+      />
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <DashboardHeader
+          pathname={pathname}
+          businessName={business.activeBusiness.businessName}
+          unreadCount={unreadCount}
+          onOpenMobileNav={() => setMobileOpen(true)}
+        />
+        <main
+          className={cn(
+            "mx-auto w-full max-w-[1440px] min-h-0 flex-1",
+            pathname.startsWith("/scan")
+              ? "overflow-hidden px-3 py-3 sm:px-5 sm:py-3 lg:px-6"
+              : "overflow-y-auto px-4 py-5 sm:px-6 sm:py-6 lg:px-8",
+          )}
         >
-          <b>{toast.title}</b>
-          <span>{toast.body}</span>
-        </button>
+          {children}
+        </main>
+      </div>
+
+      {toast && !pathname.startsWith("/scan") ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-40 w-[min(100%-2rem,22rem)] rounded-xl border border-border bg-card p-4 shadow-lg"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="m-0 text-sm font-semibold text-foreground">{toast.title}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{toast.body}</p>
+            </div>
+            <button
+              type="button"
+              className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+              onClick={() => setToast(null)}
+            >
+              Закрыть
+            </button>
+          </div>
+          <button
+            type="button"
+            className={cn(
+              "mt-3 inline-flex h-9 items-center justify-center rounded-lg border border-border px-3 text-sm font-medium text-foreground transition-colors duration-150 hover:bg-muted",
+            )}
+            onClick={() => {
+              setToast(null);
+              router.push(
+                toast.type.includes("MESSAGE") ? "/messages" : "/notifications",
+              );
+            }}
+          >
+            Открыть
+          </button>
+        </div>
       ) : null}
     </div>
   );

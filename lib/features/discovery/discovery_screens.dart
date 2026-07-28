@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:hugeicons/hugeicons.dart';
@@ -9,19 +10,37 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show LightweightLiquidGlass;
 
 import '../../core/auth/cognito_auth_service.dart';
+import '../../core/config/legal_config.dart';
 import '../../core/theme/theme.dart';
+import '../../l10n/app_strings.dart';
 import '../../data/discovery/business.dart';
+import '../../data/discovery/discovery_event_tracker.dart';
 import '../../data/discovery/discovery_repository.dart';
 import '../../data/platform/platform_api.dart';
-import '../../l10n/app_strings.dart';
+import '../../services/push_notification_service.dart';
+import '../../services/theme_mode_service.dart';
 import '../../ui/screens/auth/auth_required_prompt.dart';
 import '../../ui/screens/profile/settings_screen.dart';
-import '../../services/theme_mode_service.dart';
+import '../../ui/screens/shared/main_tab_controller.dart';
+import '../../ui/screens/shared/privacy_policy_screen.dart';
+import '../../ui/screens/shared/terms_of_service_screen.dart';
 import '../../ui/widgets/buttons/toggle.dart';
+import '../../ui/widgets/loaders/custom_loader.dart';
+import '../../ui/widgets/misc/slide_route.dart';
+import '../../ui/widgets/modals/confirm_dialog.dart';
+import '../../ui/widgets/profile/avatar_edit_flow.dart';
+import '../../ui/widgets/profile/editable_avatar.dart';
 import 'amap_map_view.dart';
+import 'app_language.dart';
+import 'discovery_interests.dart';
 import 'discovery_preferences.dart';
+import 'profile_avatar_service.dart';
+import 'user_location.dart';
+import '../platform/booking_flow_screen.dart';
 import '../platform/platform_screens.dart';
 import '../platform/liquid_platform_ui.dart';
+
+part 'discovery_profile_screen.dart';
 
 const _guides = <_GuideArticle>[
   _GuideArticle(
@@ -280,27 +299,35 @@ const double _glassCardRadius = 30;
 List<String> _liveCities() {
   final cities = DiscoveryRepositories.current.cities;
   if (cities.isNotEmpty) return cities;
-  final fromBusinesses = DiscoveryRepositories.current
-      .businesses()
-      .map((b) => b.city.trim())
-      .where((c) => c.isNotEmpty)
-      .toSet()
-      .toList()
-    ..sort();
+  final fromBusinesses =
+      DiscoveryRepositories.current
+          .businesses()
+          .map((b) => b.city.trim())
+          .where((c) => c.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
   return fromBusinesses;
 }
 
 List<String> _liveCategories() {
   final categories = DiscoveryRepositories.current.categories;
   if (categories.isNotEmpty) return categories;
-  final fromBusinesses = DiscoveryRepositories.current
-      .businesses()
-      .map((b) => b.category.trim())
-      .where((c) => c.isNotEmpty)
-      .toSet()
-      .toList()
-    ..sort();
+  final fromBusinesses =
+      DiscoveryRepositories.current
+          .businesses()
+          .map((b) => b.category.trim())
+          .where((c) => c.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort();
   return fromBusinesses;
+}
+
+String _formatDistanceKm(double km) {
+  if (km <= 0) return '— км';
+  if (km < 10) return '${km.toStringAsFixed(1)} км';
+  return '${km.round()} км';
 }
 
 List<List<dynamic>> _categoryIcon(String category) => switch (category) {
@@ -320,7 +347,8 @@ List<List<dynamic>> _tagIcon(String tag) {
   if (normalized.contains('иностран')) return HugeIcons.strokeRoundedGlobe;
   if (normalized.contains('метро')) return HugeIcons.strokeRoundedMetro;
   if (normalized.contains('по-русски')) return HugeIcons.strokeRoundedTranslate;
-  if (normalized.contains('по-английски')) return HugeIcons.strokeRoundedTranslate;
+  if (normalized.contains('по-английски'))
+    return HugeIcons.strokeRoundedTranslate;
   if (normalized.contains('паспорт')) return HugeIcons.strokeRoundedPassport;
   if (normalized.contains('бронь')) return HugeIcons.strokeRoundedCalendar01;
   if (normalized.contains('доставк')) return HugeIcons.strokeRoundedScooter01;
@@ -342,6 +370,10 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
   final LayerLink _cityMenuLink = LayerLink();
   String _city = 'Шанхай';
   String _query = '';
+  List<Business>? _searchResults;
+  bool _searchLoading = false;
+  Timer? _searchDebounce;
+  int _searchToken = 0;
 
   @override
   void initState() {
@@ -353,21 +385,87 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
     final repo = DiscoveryRepositories.current;
     repo.revision.addListener(_onDirectoryChanged);
     repo.ensureLoaded();
+    UserLocation.instance.addListener(_onLocationChanged);
+    // Soft locate when permission already granted — no prompt on cold start.
+    UserLocation.instance.locateIfPermitted();
   }
 
   void _onDirectoryChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _onLocationChanged() {
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   void _syncPreferences() {
     if (!mounted || _city == DiscoveryPreferences.instance.city) return;
     setState(() => _city = DiscoveryPreferences.instance.city);
+    if (_query.trim().isNotEmpty) {
+      _scheduleSearch(_query);
+    }
+  }
+
+  void _onQueryChanged(String value) {
+    setState(() => _query = value);
+    _scheduleSearch(value);
+  }
+
+  void _scheduleSearch(String value) {
+    _searchDebounce?.cancel();
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _searchResults = null;
+        _searchLoading = false;
+      });
+      return;
+    }
+    setState(() => _searchLoading = true);
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      unawaited(_runSearch(trimmed));
+    });
+  }
+
+  Future<void> _runSearch(String query) async {
+    final token = ++_searchToken;
+    final results = await DiscoveryRepositories.current.searchBusinesses(
+      query: query,
+      city: _city,
+    );
+    if (!mounted || token != _searchToken || _query.trim() != query) return;
+    setState(() {
+      _searchResults = results;
+      _searchLoading = false;
+    });
+  }
+
+  Future<void> _locateMe() async {
+    final ok = await UserLocation.instance.locate(switchCity: true);
+    if (!mounted) return;
+    final location = UserLocation.instance;
+    if (ok) {
+      _message(context, 'Местоположение обновлено · места рядом пересчитаны');
+    } else {
+      _message(
+        context,
+        location.lastError ?? 'Не удалось определить местоположение',
+      );
+    }
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     DiscoveryPreferences.instance.removeListener(_syncPreferences);
     DiscoveryRepositories.current.revision.removeListener(_onDirectoryChanged);
+    UserLocation.instance.removeListener(_onLocationChanged);
     super.dispose();
   }
 
@@ -376,15 +474,19 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
     DiscoveryPreferences.instance.load();
     final theme = context.appTheme;
     final strings = AppStrings.of(context);
-    final results = DiscoveryRepositories.current.businesses(
-      city: _city,
-      query: _query,
-    );
+    final searching = _query.trim().isNotEmpty;
+    final results = searching
+        ? (_searchResults ?? const <Business>[])
+        : DiscoveryRepositories.current.businesses(city: _city);
+    final recommended = searching
+        ? const <Business>[]
+        : results.take(8).toList();
     return ColoredBox(
       color: theme.background,
       child: SafeArea(
         bottom: false,
         child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 132),
           children: [
             Row(
@@ -414,16 +516,17 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
                     ],
                   ),
                 ),
-                _CircleIcon(
-                  icon: HugeIcons.strokeRoundedNavigation01,
-                  label: 'Моё местоположение',
+                _LocateMeButton(
+                  locating: UserLocation.instance.locating,
+                  hasFix: UserLocation.instance.hasFix,
+                  onTap: UserLocation.instance.locating ? null : _locateMe,
                 ),
               ],
             ),
             const SizedBox(height: 18),
             _GlassSearchField(
               placeholder: strings.searchHint,
-              onChanged: (value) => setState(() => _query = value),
+              onChanged: _onQueryChanged,
             ),
             const SizedBox(height: 24),
             _SectionTitle('Популярные категории'),
@@ -445,7 +548,7 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
                         (item) => _GlassChip(
                           label: item,
                           icon: _categoryIcon(item),
-                          onTap: () => setState(() => _query = item),
+                          onTap: () => _onQueryChanged(item),
                         ),
                       )
                       .toList(),
@@ -453,12 +556,32 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
               },
             ),
             const SizedBox(height: 26),
-            _SectionTitle(
-              _query.isEmpty ? strings.nearby : 'Результаты поиска',
-            ),
+            if (!searching) ...[
+              _SectionTitle(strings.recommended),
+              const SizedBox(height: 12),
+              if (recommended.isEmpty)
+                const _EmptyCard(
+                  'Рекомендации появятся позже',
+                  'Когда появятся заведения в этом городе, мы подберём лучшие.',
+                )
+              else
+                ...recommended.map(
+                  (business) => Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: BusinessCard(business: business),
+                  ),
+                ),
+              const SizedBox(height: 26),
+            ],
+            _SectionTitle(searching ? 'Результаты поиска' : strings.nearby),
             const SizedBox(height: 12),
-            if (results.isEmpty)
-              _EmptyCard(
+            if (searching && _searchLoading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CustomLoader(size: 28)),
+              )
+            else if (results.isEmpty)
+              const _EmptyCard(
                 'Ничего не найдено',
                 'Попробуйте изменить запрос или выбрать другой город.',
               )
@@ -566,19 +689,37 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
   }
 }
 
-class BusinessCard extends StatelessWidget {
+class BusinessCard extends StatefulWidget {
   final Business business;
   const BusinessCard({super.key, required this.business});
 
   @override
+  State<BusinessCard> createState() => _BusinessCardState();
+}
+
+class _BusinessCardState extends State<BusinessCard> {
+  @override
+  void initState() {
+    super.initState();
+    DiscoveryEventTracker.instance.trackImpression(
+      widget.business.id,
+      surface: 'list',
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
+    final business = widget.business;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => Navigator.push(
-        context,
-        _glassPageRoute(BusinessDetailScreen(business: business)),
-      ),
+      onTap: () {
+        DiscoveryEventTracker.instance.trackClick(business.id, surface: 'list');
+        Navigator.push(
+          context,
+          _glassPageRoute(BusinessDetailScreen(business: business)),
+        );
+      },
       child: _GlassSurface(
         radius: _glassCardRadius,
         padding: const EdgeInsets.all(12),
@@ -624,12 +765,12 @@ class BusinessCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 7),
                   Text(
-                    '★ ${business.rating} (${business.reviewCount})  ·  ${business.priceRange}',
+                    '★ ${business.rating} (${business.reviewCount})  ·  ♥ ${business.likeCount}  ·  ${business.priceRange}',
                     style: theme.text.caption,
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    '${business.district} · ${business.distanceKm} км · ${business.metro.split('·').first}',
+                    '${business.district} · ${_formatDistanceKm(business.distanceKm)} · ${business.metro.split('·').first}',
                     style: theme.text.caption,
                     maxLines: 1,
                   ),
@@ -648,6 +789,192 @@ class BusinessCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _BusinessReviewsSection extends StatefulWidget {
+  final Business business;
+  const _BusinessReviewsSection({required this.business});
+
+  @override
+  State<_BusinessReviewsSection> createState() =>
+      _BusinessReviewsSectionState();
+}
+
+class _BusinessReviewsSectionState extends State<_BusinessReviewsSection> {
+  final _api = PlatformApi();
+  late Future<List<Map<String, dynamic>>> _future;
+  int _draftRating = 5;
+  final _bodyController = TextEditingController();
+  final _focusNode = FocusNode();
+  bool _submitting = false;
+  String? _message;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  @override
+  void dispose() {
+    _bodyController.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  Future<List<Map<String, dynamic>>> _load() async {
+    final data = await _api.getPublic(
+      '/businesses/${widget.business.id}/reviews',
+    );
+    if (data is! List) return const [];
+    return data
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList(growable: false);
+  }
+
+  Future<void> _submit() async {
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      _message = null;
+    });
+    try {
+      await _api.post(
+        '/businesses/${widget.business.id}/reviews',
+        body: {
+          'rating': _draftRating,
+          'body': _bodyController.text.trim(),
+          'language': 'ru',
+        },
+        idempotencyKey:
+            'review-${widget.business.id}-${DateTime.now().millisecondsSinceEpoch}',
+      );
+      _bodyController.clear();
+      setState(() {
+        _message = 'Отзыв сохранён';
+        _future = _load();
+      });
+      await DiscoveryRepositories.current.ensureLoaded(force: true);
+    } catch (error) {
+      setState(() => _message = '$error');
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Отзывы', style: theme.text.title),
+        const SizedBox(height: 10),
+        LiquidGlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Ваша оценка', style: theme.text.label),
+              const SizedBox(height: 8),
+              Row(
+                children: List.generate(5, (index) {
+                  final value = index + 1;
+                  return GestureDetector(
+                    onTap: () => setState(() => _draftRating = value),
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Text(
+                        value <= _draftRating ? '★' : '☆',
+                        style: theme.text.title.copyWith(color: theme.accent),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+              const SizedBox(height: 10),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.surfaceAlt,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  child: EditableText(
+                    controller: _bodyController,
+                    focusNode: _focusNode,
+                    style: theme.text.body,
+                    cursorColor: theme.accent,
+                    backgroundCursorColor: theme.surfaceAlt,
+                    maxLines: null,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              _GlassButton(
+                label: _submitting ? 'Сохранение…' : 'Оставить отзыв',
+                icon: HugeIcons.strokeRoundedStar,
+                onTap: _submitting ? () {} : _submit,
+              ),
+              if (_message != null) ...[
+                const SizedBox(height: 8),
+                Text(_message!, style: theme.text.caption),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        FutureBuilder(
+          future: _future,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return Text('${snapshot.error}', style: theme.text.caption);
+            }
+            if (!snapshot.hasData) {
+              return Text('Загрузка отзывов…', style: theme.text.caption);
+            }
+            final rows = snapshot.data!;
+            if (rows.isEmpty) {
+              return Text(
+                'Пока нет отзывов — будьте первым.',
+                style: theme.text.caption,
+              );
+            }
+            return Column(
+              children: rows
+                  .map(
+                    (row) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: LiquidGlassCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '★ ${row['rating']} · ${row['display_name'] ?? 'Гость'}',
+                              style: theme.text.label,
+                            ),
+                            if ((row['body'] ?? '').toString().isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                row['body'].toString(),
+                                style: theme.text.body,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            );
+          },
+        ),
+      ],
     );
   }
 }
@@ -782,7 +1109,9 @@ class _BusinessCatalogSectionState extends State<_BusinessCatalogSection> {
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, index) {
                       final photo = (catalog['photos'] as List)[index];
-                      final url = photo is Map ? photo['url']?.toString() : null;
+                      final url = photo is Map
+                          ? photo['url']?.toString()
+                          : null;
                       if (url == null || url.isEmpty) {
                         return const SizedBox.shrink();
                       }
@@ -810,12 +1139,12 @@ class _BusinessCatalogSectionState extends State<_BusinessCatalogSection> {
                       : const []) ...[
                 Builder(
                   builder: (context) {
-                    final items =
-                        (section is Map && section['items'] is List)
+                    final items = (section is Map && section['items'] is List)
                         ? section['items'] as List
                         : const [];
-                    final sectionTitle =
-                        _text(section is Map ? section['title'] : null);
+                    final sectionTitle = _text(
+                      section is Map ? section['title'] : null,
+                    );
                     if (items.isEmpty) {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12),
@@ -851,7 +1180,8 @@ class _BusinessCatalogSectionState extends State<_BusinessCatalogSection> {
                                 Padding(
                                   padding: const EdgeInsets.only(bottom: 8),
                                   child: Row(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Expanded(
                                         child: Text(
@@ -935,7 +1265,7 @@ class BusinessDetailScreen extends StatelessWidget {
                       Text(business.name.en, style: theme.text.caption),
                       const SizedBox(height: 12),
                       Text(
-                        '★ ${business.rating} · ${business.reviewCount} отзывов · ${business.openNow ? 'Открыто' : 'Закрыто'}',
+                        '★ ${business.rating} · ${business.reviewCount} отзывов · ♥ ${business.likeCount}${business.peerReviewCount > 0 ? ' · B2B ★ ${business.peerRating} (${business.peerReviewCount})' : ''} · ${business.openNow ? 'Открыто' : 'Закрыто'}',
                         style: theme.text.label.copyWith(
                           color: business.openNow
                               ? theme.success
@@ -991,6 +1321,8 @@ class BusinessDetailScreen extends StatelessWidget {
                           ),
                         ),
                       ),
+                      const SizedBox(height: 22),
+                      _BusinessReviewsSection(business: business),
                       const SizedBox(height: 22),
                       _BusinessCatalogSection(businessId: business.id),
                       const SizedBox(height: 22),
@@ -1120,25 +1452,74 @@ class BusinessDetailScreen extends StatelessWidget {
                 padding: const EdgeInsets.all(12),
                 child: ValueListenableBuilder<Set<String>>(
                   valueListenable: repository.savedIds,
-                  builder: (context, saved, child) => Row(
-                    children: [
-                      Expanded(
-                        child: _GlassButton(
-                          label: strings.route,
-                          icon: HugeIcons.strokeRoundedRoute01,
-                          onTap: () => _openBusinessMap(context, business),
-                        ),
+                  builder: (context, saved, _) =>
+                      ValueListenableBuilder<Set<String>>(
+                        valueListenable: repository.likedIds,
+                        builder: (context, liked, _) =>
+                            ValueListenableBuilder<int>(
+                              valueListenable: repository.revision,
+                              builder: (context, _, child) {
+                                final matches = repository.businesses().where(
+                                  (b) => b.id == business.id,
+                                );
+                                final live = matches.isEmpty
+                                    ? business
+                                    : matches.first;
+                                return Row(
+                                  children: [
+                                    Expanded(
+                                      child: _GlassButton(
+                                        label: strings.route,
+                                        icon: HugeIcons.strokeRoundedRoute01,
+                                        onTap: () =>
+                                            _openBusinessMap(context, business),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _GlassIconButton(
+                                      label: 'Нравится (${live.likeCount})',
+                                      icon: liked.contains(business.id)
+                                          ? HugeIcons.strokeRoundedFavourite
+                                          : HugeIcons.strokeRoundedFavourite,
+                                      onTap: () {
+                                        final wasLiked = liked.contains(
+                                          business.id,
+                                        );
+                                        repository.toggleLiked(business.id);
+                                        if (!wasLiked) {
+                                          DiscoveryEventTracker.instance
+                                              .trackConvert(
+                                                business.id,
+                                                'like',
+                                              );
+                                        }
+                                      },
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _GlassIconButton(
+                                      label: strings.save,
+                                      icon: saved.contains(business.id)
+                                          ? HugeIcons.strokeRoundedBookmark02
+                                          : HugeIcons.strokeRoundedBookmark01,
+                                      onTap: () {
+                                        final wasSaved = saved.contains(
+                                          business.id,
+                                        );
+                                        repository.toggleSaved(business.id);
+                                        if (!wasSaved) {
+                                          DiscoveryEventTracker.instance
+                                              .trackConvert(
+                                                business.id,
+                                                'favorite',
+                                              );
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
                       ),
-                      const SizedBox(width: 8),
-                      _GlassIconButton(
-                        label: strings.save,
-                        icon: saved.contains(business.id)
-                            ? HugeIcons.strokeRoundedBookmark02
-                            : HugeIcons.strokeRoundedBookmark01,
-                        onTap: () => repository.toggleSaved(business.id),
-                      ),
-                    ],
-                  ),
                 ),
               ),
             ),
@@ -1159,6 +1540,10 @@ class DiscoveryPlacesScreen extends StatefulWidget {
 class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
   String _query = '';
   String? _category;
+  List<Business>? _searchResults;
+  bool _searchLoading = false;
+  Timer? _searchDebounce;
+  int _searchToken = 0;
 
   @override
   void initState() {
@@ -1168,11 +1553,61 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
   }
 
   void _onDirectoryChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _onQueryChanged(String value) {
+    setState(() => _query = value);
+    _scheduleSearch();
+  }
+
+  void _onCategoryChanged(String? category) {
+    setState(() => _category = category);
+    if (_query.trim().isNotEmpty) {
+      _scheduleSearch();
+    }
+  }
+
+  void _scheduleSearch() {
+    _searchDebounce?.cancel();
+    final trimmed = _query.trim();
+    if (trimmed.isEmpty) {
+      setState(() {
+        _searchResults = null;
+        _searchLoading = false;
+      });
+      return;
+    }
+    setState(() => _searchLoading = true);
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      unawaited(_runSearch(trimmed, _category));
+    });
+  }
+
+  Future<void> _runSearch(String query, String? category) async {
+    final token = ++_searchToken;
+    final results = await DiscoveryRepositories.current.searchBusinesses(
+      query: query,
+      category: category,
+    );
+    if (!mounted ||
+        token != _searchToken ||
+        _query.trim() != query ||
+        _category != category) {
+      return;
+    }
+    setState(() {
+      _searchResults = results;
+      _searchLoading = false;
+    });
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     DiscoveryRepositories.current.revision.removeListener(_onDirectoryChanged);
     super.dispose();
   }
@@ -1180,73 +1615,99 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
-    final matches = DiscoveryRepositories.current.businesses(query: _query);
-    final businesses = _category == null
-        ? matches
-        : matches.where((item) => item.category == _category).toList();
+    final searching = _query.trim().isNotEmpty;
+    final List<Business> businesses;
+    if (searching) {
+      businesses = _searchResults ?? const <Business>[];
+    } else {
+      final matches = DiscoveryRepositories.current.businesses();
+      businesses = _category == null
+          ? matches
+          : matches.where((item) => item.category == _category).toList();
+    }
 
     return SafeArea(
       bottom: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),
-        children: [
-          Text('Места', style: theme.text.screenTitle),
-          const SizedBox(height: 6),
-          Text(
-            'Найдите заведение, услугу или место в Китае',
-            style: theme.text.caption,
-          ),
-          const SizedBox(height: 18),
-          _GlassSearchField(
-            placeholder: 'Название, категория, район или метро',
-            onChanged: (value) => setState(() => _query = value),
-          ),
-          const SizedBox(height: 11),
-          SizedBox(
-            height: 52,
-            child: Builder(
-              builder: (context) {
-                final categories = _liveCategories();
-                return ListView.separated(
-              scrollDirection: Axis.horizontal,
-              clipBehavior: Clip.none,
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              itemCount: categories.length + 1,
-              separatorBuilder: (context, index) => const SizedBox(width: 7),
-              itemBuilder: (context, index) {
-                final category = index == 0 ? null : categories[index - 1];
-                return Align(
-                  alignment: Alignment.center,
-                  child: _GlassChip(
-                    label: category ?? 'Все',
-                    icon: category == null
-                        ? HugeIcons.strokeRoundedGridView
-                        : _categoryIcon(category),
-                    selected: _category == category,
-                    onTap: () => setState(() => _category = category),
-                  ),
-                );
-              },
-            );
-              },
-            ),
-          ),
-          const SizedBox(height: 13),
-          _SectionTitle('Найдено: ${businesses.length}'),
-          const SizedBox(height: 10),
-          if (businesses.isEmpty)
-            _EmptyCard(
-              'Ничего не найдено',
-              'Измените запрос или выберите другую категорию.',
-            )
-          else
-            ...businesses.map(
-              (business) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: BusinessCard(business: business),
+      child: AnimatedBuilder(
+        animation: DiscoveryPreferences.instance,
+        builder: (context, _) {
+          final strings = AppStrings.forCode(
+            DiscoveryPreferences.instance.language.code,
+          );
+          return ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),
+            children: [
+              Text(strings.places, style: theme.text.screenTitle),
+              const SizedBox(height: 6),
+              Text(
+                strings.searchHint,
+                style: theme.text.caption,
               ),
-            ),
-        ],
+              const SizedBox(height: 18),
+              _GlassSearchField(
+                placeholder: strings.searchHint,
+                onChanged: _onQueryChanged,
+              ),
+              const SizedBox(height: 11),
+              SizedBox(
+                height: 52,
+                child: Builder(
+                  builder: (context) {
+                    final categories = _liveCategories();
+                    return ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      clipBehavior: Clip.none,
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      itemCount: categories.length + 1,
+                      separatorBuilder: (context, index) =>
+                          const SizedBox(width: 7),
+                      itemBuilder: (context, index) {
+                        final category =
+                            index == 0 ? null : categories[index - 1];
+                        return Align(
+                          alignment: Alignment.center,
+                          child: _GlassChip(
+                            label: category ?? strings.nearby,
+                            icon: category == null
+                                ? HugeIcons.strokeRoundedGridView
+                                : _categoryIcon(category),
+                            selected: _category == category,
+                            onTap: () => _onCategoryChanged(category),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 13),
+              _SectionTitle(
+                searching && _searchLoading
+                    ? strings.messagesLoading
+                    : '${strings.recommended}: ${businesses.length}',
+              ),
+              const SizedBox(height: 10),
+              if (searching && _searchLoading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: CustomLoader(size: 28)),
+                )
+              else if (businesses.isEmpty)
+                _EmptyCard(
+                  strings.messagesEmptyTitle,
+                  strings.searchHint,
+                )
+              else
+                ...businesses.map(
+                  (business) => Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: BusinessCard(business: business),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1332,7 +1793,11 @@ class _BusinessMapScreenState extends State<BusinessMapScreen> {
                   padding: const EdgeInsets.all(24),
                   child: _InfoPanel(
                     children: [
-                      HugeIcon(icon: HugeIcons.strokeRoundedKey01, color: theme.accent, size: 32),
+                      HugeIcon(
+                        icon: HugeIcons.strokeRoundedKey01,
+                        color: theme.accent,
+                        size: 32,
+                      ),
                       const SizedBox(height: 12),
                       Text('Добавьте ключ AMap', style: theme.text.title),
                       const SizedBox(height: 8),
@@ -1430,7 +1895,10 @@ class _MapTopBar extends StatelessWidget {
               child: const SizedBox(
                 width: 44,
                 height: 44,
-                child: HugeIcon(icon: HugeIcons.strokeRoundedArrowLeft01, size: 25),
+                child: HugeIcon(
+                  icon: HugeIcons.strokeRoundedArrowLeft01,
+                  size: 25,
+                ),
               ),
             ),
             const SizedBox(width: 4),
@@ -1563,8 +2031,8 @@ class _MapPlaceCard extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    HugeIcon(icon: 
-                      manualOrigin
+                    HugeIcon(
+                      icon: manualOrigin
                           ? HugeIcons.strokeRoundedGps01
                           : locationFailed
                           ? HugeIcons.strokeRoundedGpsOff01
@@ -1634,8 +2102,8 @@ class _MapPlaceCard extends StatelessWidget {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            HugeIcon(icon: 
-                              mode.icon,
+                            HugeIcon(
+                              icon: mode.icon,
                               size: 18,
                               color: selected
                                   ? const Color(0xFFFFFFFF)
@@ -1867,53 +2335,294 @@ class _TripsScreenState extends State<TripsScreen> {
     final theme = context.appTheme;
     return SafeArea(
       bottom: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Поездки', style: theme.text.screenTitle),
-                const SizedBox(height: 6),
-                Text(
-                  'Сообщения, бронирования и сохранённые места',
-                  style: theme.text.caption,
+      child: AnimatedBuilder(
+        animation: DiscoveryPreferences.instance,
+        builder: (context, _) {
+          final localized = AppStrings.forCode(
+            DiscoveryPreferences.instance.language.code,
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(localized.trips, style: theme.text.screenTitle),
+                    const SizedBox(height: 4),
+                    Text(
+                      localized.tripsSubtitle,
+                      style: theme.text.caption.copyWith(
+                        color: theme.textSecondary,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _TripsGlassSwitcher(
+                      index: _tab,
+                      labels: [localized.messages, localized.plans],
+                      onChanged: (value) => setState(() => _tab = value),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 16),
-                LiquidGlassSegmentedControl(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: LiquidGlassButton(
-                          label: 'Сообщения',
-                          selected: _tab == 0,
-                          onTap: () => setState(() => _tab = 0),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: LiquidGlassButton(
-                          label: 'Планы',
-                          selected: _tab == 1,
-                          onTap: () => setState(() => _tab = 1),
-                        ),
-                      ),
-                    ],
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: _tab == 0
+                    ? const ConversationsScreen(embedded: true)
+                    : const _TripsPlansPane(),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Two-segment control with a sliding liquid-glass pill — same idea as
+/// [CustomBottomNav]'s track + draggable indicator.
+class _TripsGlassSwitcher extends StatefulWidget {
+  final int index;
+  final List<String> labels;
+  final ValueChanged<int> onChanged;
+
+  const _TripsGlassSwitcher({
+    required this.index,
+    required this.labels,
+    required this.onChanged,
+  });
+
+  @override
+  State<_TripsGlassSwitcher> createState() => _TripsGlassSwitcherState();
+}
+
+class _TripsGlassSwitcherState extends State<_TripsGlassSwitcher> {
+  static const double _height = 52;
+  static const double _radius = 26;
+  static const double _inset = 4;
+  static const double _pillPressedGrowth = 1.06;
+
+  double? _dragLeft;
+  int? _pressedIndex;
+
+  bool get _isActive => _pressedIndex != null || _dragLeft != null;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    final selectedFg = theme.isDark ? AppColors.white : theme.textPrimary;
+    final unselectedFg = theme.isDark
+        ? AppColors.white.withValues(alpha: 0.72)
+        : theme.textSecondary;
+    final trackGlass = theme.isDark ? const Color(0xFF080A0D) : theme.card;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final barWidth = constraints.maxWidth;
+        final count = widget.labels.length;
+        final tabWidth = barWidth / count;
+        final selectedIndex = widget.index.clamp(0, count - 1).toInt();
+
+        final minLeft = _inset;
+        final maxLeft = barWidth - tabWidth + _inset;
+        final restingLeft = (selectedIndex * tabWidth + _inset).clamp(
+          minLeft,
+          maxLeft,
+        );
+        final indicatorLeft = (_dragLeft ?? restingLeft).clamp(
+          minLeft,
+          maxLeft,
+        );
+
+        final restPillWidth = tabWidth - (_inset * 2);
+        final restPillHeight = _height - (_inset * 2);
+        final currentPillWidth = _isActive
+            ? restPillWidth * _pillPressedGrowth
+            : restPillWidth;
+        final currentPillHeight = _isActive
+            ? restPillHeight * _pillPressedGrowth
+            : restPillHeight;
+
+        final pillCenterX = indicatorLeft + restPillWidth / 2;
+        final pillCenterY = _height / 2;
+        final currentPillLeft = pillCenterX - currentPillWidth / 2;
+        final currentPillTop = pillCenterY - currentPillHeight / 2;
+
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragUpdate: (details) {
+            final pointerLeft = (details.localPosition.dx - tabWidth / 2).clamp(
+              minLeft,
+              maxLeft,
+            );
+            setState(() => _dragLeft = pointerLeft);
+            final rawIndex = ((pointerLeft - _inset) / tabWidth).round().clamp(
+              0,
+              count - 1,
+            );
+            if (rawIndex != widget.index) widget.onChanged(rawIndex);
+          },
+          onHorizontalDragEnd: (_) => setState(() => _dragLeft = null),
+          onHorizontalDragCancel: () => setState(() => _dragLeft = null),
+          child: Container(
+            height: _height,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(_radius),
+              boxShadow: [
+                BoxShadow(
+                  color: theme.shadow.withValues(
+                    alpha: theme.isDark ? 0.42 : 0.14,
                   ),
+                  blurRadius: 22,
+                  offset: const Offset(0, 8),
                 ),
               ],
             ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(_radius),
+              border: Border.all(
+                color: theme.isDark
+                    ? const Color(0x52FFFFFF)
+                    : theme.glassBorder,
+                width: 1,
+              ),
+            ),
+            child: LiquidGlass.withOwnLayer(
+              settings: theme.cleanGlassSettings(
+                thickness: 14,
+                blur: 14,
+                glassColor: trackGlass.withValues(
+                  alpha: theme.isDark ? 0.42 : 0.72,
+                ),
+              ),
+              shape: const LiquidRoundedSuperellipse(borderRadius: _radius),
+              clipBehavior: Clip.none,
+              child: Stack(
+                fit: StackFit.expand,
+                clipBehavior: Clip.none,
+                children: [
+                  AnimatedPositioned(
+                    duration: Duration(
+                      milliseconds: _dragLeft != null ? 90 : 220,
+                    ),
+                    curve: Curves.easeOutCubic,
+                    left: currentPillLeft,
+                    top: currentPillTop,
+                    width: currentPillWidth,
+                    height: currentPillHeight,
+                    child: _TripsSwitcherPill(theme: theme, pressed: _isActive),
+                  ),
+                  Row(
+                    children: List.generate(count, (index) {
+                      final selected = index == selectedIndex;
+                      final pressed = _pressedIndex == index;
+                      return Expanded(
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => widget.onChanged(index),
+                          onTapDown: (_) {
+                            setState(() {
+                              _pressedIndex = index;
+                              _dragLeft = index * tabWidth + minLeft;
+                            });
+                            if (index != widget.index) {
+                              widget.onChanged(index);
+                            }
+                          },
+                          onTapCancel: () => setState(() {
+                            _pressedIndex = null;
+                            _dragLeft = null;
+                          }),
+                          onTapUp: (_) => setState(() {
+                            _pressedIndex = null;
+                            _dragLeft = null;
+                          }),
+                          child: Center(
+                            child: AnimatedScale(
+                              scale: pressed ? 1.06 : 1,
+                              duration: const Duration(milliseconds: 140),
+                              curve: pressed
+                                  ? Curves.easeOut
+                                  : Curves.easeOutBack,
+                              child: Text(
+                                widget.labels[index],
+                                maxLines: 1,
+                                style: theme.text.label.copyWith(
+                                  color: selected ? selectedFg : unselectedFg,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                ],
+              ),
+            ),
           ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: _tab == 0
-                ? const ConversationsScreen(embedded: true)
-                : const _TripsPlansPane(),
+        );
+      },
+    );
+  }
+}
+
+class _TripsSwitcherPill extends StatelessWidget {
+  final AppThemeData theme;
+  final bool pressed;
+
+  const _TripsSwitcherPill({required this.theme, required this.pressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: pressed ? 1 : 0),
+      duration: const Duration(milliseconds: 200),
+      curve: pressed ? Curves.easeOutBack : Curves.easeOut,
+      builder: (context, t, _) {
+        final settings = LiquidGlassSettings.lerp(
+          theme.cleanGlassSettings(
+            thickness: 16,
+            blur: 14,
+            glassColor: AppColors.white.withValues(
+              alpha: theme.isDark ? 0.34 : 0.92,
+            ),
           ),
-        ],
-      ),
+          theme.cleanGlassSettings(
+            thickness: 20,
+            blur: 16,
+            glassColor: AppColors.white.withValues(
+              alpha: theme.isDark ? 0.44 : 0.98,
+            ),
+          ),
+          t,
+        );
+
+        return LiquidGlass.withOwnLayer(
+          settings: settings,
+          shape: const LiquidRoundedSuperellipse(borderRadius: 22),
+          clipBehavior: Clip.none,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: AppColors.white.withValues(
+                alpha: theme.isDark ? 0.12 : 0.58,
+              ),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: theme.isDark
+                    ? AppColors.white.withValues(alpha: 0.72)
+                    : const Color(0xFFB8C2CE).withValues(alpha: 0.78),
+                width: 1,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1959,48 +2668,49 @@ class _TripsPlansPane extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-            _InfoPanel(
-              children: [
-                Row(
-                  children: [
-                    HugeIcon(
-                      icon: HugeIcons.strokeRoundedLuggage01,
-                      color: theme.accent,
-                      size: 28,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Спланировать поездку',
-                            style: theme.text.sectionTitle,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Добавьте город, даты, отель и места по дням.',
-                            style: theme.text.caption,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: _GlassButton(
-                    label: 'Создать поездку',
-                    onTap: () => _message(
-                      context,
-                      'Создание поездки будет подключено к общему backend.',
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            // Trip planning is not wired yet — keep for a later release.
+            //             const SizedBox(height: 12),
+            //             _InfoPanel(
+            //               children: [
+            //                 Row(
+            //                   children: [
+            //                     HugeIcon(
+            //                       icon: HugeIcons.strokeRoundedLuggage01,
+            //                       color: theme.accent,
+            //                       size: 28,
+            //                     ),
+            //                     const SizedBox(width: 12),
+            //                     Expanded(
+            //                       child: Column(
+            //                         crossAxisAlignment: CrossAxisAlignment.start,
+            //                         children: [
+            //                           Text(
+            //                             'Спланировать поездку',
+            //                             style: theme.text.sectionTitle,
+            //                           ),
+            //                           const SizedBox(height: 4),
+            //                           Text(
+            //                             'Добавьте город, даты, отель и места по дням.',
+            //                             style: theme.text.caption,
+            //                           ),
+            //                         ],
+            //                       ),
+            //                     ),
+            //                   ],
+            //                 ),
+            //                 const SizedBox(height: 14),
+            //                 SizedBox(
+            //                   width: double.infinity,
+            //                   child: _GlassButton(
+            //                     label: 'Создать поездку',
+            //                     onTap: () => _message(
+            //                       context,
+            //                       'Создание поездки будет подключено к общему backend.',
+            //                     ),
+            //                   ),
+            //                 ),
+            //               ],
+            //             ),
             const SizedBox(height: 28),
             Row(
               children: [
@@ -2028,705 +2738,6 @@ class _TripsPlansPane extends StatelessWidget {
       },
     );
   }
-}
-
-class DiscoveryProfileScreen extends StatefulWidget {
-  const DiscoveryProfileScreen({super.key});
-
-  @override
-  State<DiscoveryProfileScreen> createState() => _DiscoveryProfileScreenState();
-}
-
-class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen> {
-  String? _displayName;
-  String? _email;
-  bool _loadingProfile = false;
-
-  @override
-  void initState() {
-    super.initState();
-    CognitoAuthService.instance.authState.addListener(_onAuthChanged);
-    CognitoAuthService.instance.guestModeListenable.addListener(_onAuthChanged);
-    _loadProfile();
-  }
-
-  @override
-  void dispose() {
-    CognitoAuthService.instance.authState.removeListener(_onAuthChanged);
-    CognitoAuthService.instance.guestModeListenable.removeListener(
-      _onAuthChanged,
-    );
-    super.dispose();
-  }
-
-  void _onAuthChanged() {
-    _loadProfile();
-  }
-
-  Future<void> _loadProfile() async {
-    final auth = CognitoAuthService.instance;
-    if (auth.isGuestSession ||
-        auth.authState.value != StartupAuthState.authenticated) {
-      if (!mounted) return;
-      setState(() {
-        _displayName = null;
-        _email = null;
-        _loadingProfile = false;
-      });
-      return;
-    }
-
-    if (_loadingProfile) return;
-    setState(() => _loadingProfile = true);
-    try {
-      final profile = await auth.verifyCurrentUser();
-      if (!mounted) return;
-      final email = profile['email']?.toString();
-      final name = profile['name']?.toString();
-      setState(() {
-        _email = (email != null && email.isNotEmpty) ? email : null;
-        _displayName = (name != null && name.isNotEmpty)
-            ? name
-            : (_email ?? 'Путешественник');
-        _loadingProfile = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _displayName = 'Путешественник';
-        _email = null;
-        _loadingProfile = false;
-      });
-    }
-  }
-
-  Future<void> _openAccountSettings() async {
-    final auth = CognitoAuthService.instance;
-    if (auth.isGuestSession) {
-      await showAuthRequiredPrompt(
-        context,
-        title: 'Войдите, чтобы управлять аккаунтом',
-        message:
-            'Создайте аккаунт или войдите, чтобы выходить из профиля, удалять аккаунт и синхронизировать данные.',
-      );
-      return;
-    }
-
-    if (!mounted) return;
-    await Navigator.push(context, _glassPageRoute(const SettingsScreen()));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final preferences = DiscoveryPreferences.instance;
-    preferences.load();
-    final theme = context.appTheme;
-    final isGuest = CognitoAuthService.instance.isGuestSession;
-    final items = <_ProfileDestination>[
-      _ProfileDestination(
-        'Аккаунт',
-        isGuest ? 'Войти или создать аккаунт' : 'Выход и управление',
-        HugeIcons.strokeRoundedUserSettings01,
-      ),
-      _ProfileDestination(
-        'Текущий город',
-        preferences.city,
-        HugeIcons.strokeRoundedCity01,
-      ),
-      _ProfileDestination(
-        'Язык приложения',
-        preferences.language,
-        HugeIcons.strokeRoundedTranslate,
-      ),
-      _ProfileDestination(
-        'Мои отзывы',
-        'Оценки и комментарии',
-        HugeIcons.strokeRoundedComment01,
-      ),
-      _ProfileDestination(
-        'Недавно просмотренные',
-        'Вернуться к местам',
-        HugeIcons.strokeRoundedClock01,
-      ),
-      _ProfileDestination(
-        'Уведомления',
-        'Бронирования, купоны и сообщения',
-        HugeIcons.strokeRoundedNotification01,
-      ),
-      _ProfileDestination(
-        'Мой Ateno',
-        'Брони, купоны и сообщения',
-        HugeIcons.strokeRoundedDashboardSquare01,
-      ),
-      _ProfileDestination(
-        'Конфиденциальность',
-        'Данные и геопозиция',
-        HugeIcons.strokeRoundedShield01,
-      ),
-      _ProfileDestination(
-        'Поддержка',
-        'Ответы и обратная связь',
-        HugeIcons.strokeRoundedCustomerSupport,
-      ),
-      _ProfileDestination(
-        'Предложить место',
-        'Помогите дополнить каталог',
-        HugeIcons.strokeRoundedStoreAdd01,
-      ),
-    ];
-    return AnimatedBuilder(
-      animation: DiscoveryPreferences.instance,
-      builder: (context, child) => SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
-          children: [
-            Text('Профиль', style: theme.text.screenTitle),
-            const SizedBox(height: 16),
-            _GlassSurface(
-              radius: 34,
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 68,
-                        height: 68,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            colors: [theme.accent, theme.accentAlt],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: theme.accent.withValues(alpha: .25),
-                              blurRadius: 22,
-                              offset: const Offset(0, 9),
-                            ),
-                          ],
-                        ),
-                        child: HugeIcon(icon: 
-                          isGuest
-                              ? HugeIcons.strokeRoundedUser
-                              : HugeIcons.strokeRoundedUser,
-                          color: const Color(0xFFFFFFFF),
-                          size: 34,
-                        ),
-                      ),
-                      const SizedBox(width: 15),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              isGuest
-                                  ? 'Гость'
-                                  : (_displayName ?? 'Путешественник'),
-                              style: theme.text.title,
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              isGuest
-                                  ? 'Гостевой профиль · войдите, чтобы сохранить данные'
-                                  : (_email ?? 'Аккаунт Ateno China'),
-                              style: theme.text.caption,
-                            ),
-                          ],
-                        ),
-                      ),
-                      _GlassIconButton(
-                        label: 'Настройки аккаунта',
-                        icon: HugeIcons.strokeRoundedSettings01,
-                        onTap: _openAccountSettings,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  ValueListenableBuilder<Set<String>>(
-                    valueListenable: DiscoveryRepositories.current.savedIds,
-                    builder: (context, saved, child) => Row(
-                      children: [
-                        _ProfileStat('${saved.length}', 'Сохранено'),
-                        const SizedBox(width: 8),
-                        const _ProfileStat('2', 'Города'),
-                        const SizedBox(width: 8),
-                        _ProfileStat('${_guides.length}', 'Гидов'),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            _GlassSurface(
-              radius: 28,
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Оформление', style: theme.text.title),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Светлая, тёмная или как в системе',
-                    style: theme.text.caption,
-                  ),
-                  const SizedBox(height: 12),
-                  ValueListenableBuilder<AppThemeMode>(
-                    valueListenable: ThemeModeService.modeListenable,
-                    builder: (context, mode, _) => ThemeModeToggle(
-                      value: mode,
-                      onChanged: ThemeModeService.setMode,
-                      showIcons: true,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            _SectionTitle('Настройки и активность'),
-            const SizedBox(height: 10),
-            ...items.map(
-              (item) => _GlassListRow(
-                icon: item.icon,
-                label: item.title,
-                subtitle: item.subtitle,
-                onTap: () {
-                  if (item.title == 'Аккаунт') {
-                    _openAccountSettings();
-                    return;
-                  }
-                  Navigator.push(
-                    context,
-                    item.title == 'Уведомления'
-                        ? platformRoute(const NotificationCenterScreen())
-                        : item.title == 'Мой Ateno'
-                        ? platformRoute(const PlatformHubScreen())
-                        : _glassPageRoute(
-                            _ProfileDetailScreen(destination: item),
-                          ),
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ProfileDestination {
-  final String title;
-  final String subtitle;
-  final List<List<dynamic>> icon;
-  const _ProfileDestination(this.title, this.subtitle, this.icon);
-}
-
-class _ProfileStat extends StatelessWidget {
-  final String value;
-  final String label;
-  const _ProfileStat(this.value, this.label);
-
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: _GlassSurface(
-      radius: 22,
-      padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Column(
-        children: [
-          Text(value, style: context.appTheme.text.title),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: context.appTheme.text.caption.copyWith(fontSize: 10),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _ProfileDetailScreen extends StatelessWidget {
-  final _ProfileDestination destination;
-  const _ProfileDetailScreen({required this.destination});
-
-  @override
-  Widget build(BuildContext context) {
-    DiscoveryPreferences.instance.load();
-    final theme = context.appTheme;
-    return AnimatedBuilder(
-      animation: DiscoveryPreferences.instance,
-      builder: (context, child) => ColoredBox(
-        color: theme.background,
-        child: SafeArea(
-          bottom: false,
-          child: Column(
-            children: [
-              _GlassHeader(
-                title: destination.title,
-                onBack: () => Navigator.pop(context),
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 40),
-                  children: _content(context),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  List<Widget> _content(BuildContext context) {
-    final theme = context.appTheme;
-    switch (destination.title) {
-      case 'Текущий город':
-        final preferences = DiscoveryPreferences.instance;
-        return [
-          _ProfileIntro(
-            icon: destination.icon,
-            title: 'Где вы сейчас?',
-            text: 'Каталог и рекомендации будут учитывать выбранный город.',
-          ),
-          const SizedBox(height: 18),
-          ..._liveCities().map(
-            (city) => _ProfileChoiceRow(
-              label: city,
-              selected: city == preferences.city,
-              onTap: () {
-                preferences.setCity(city);
-                _message(context, 'Выбран город: $city');
-              },
-            ),
-          ),
-          if (_liveCities().isEmpty)
-            const _EmptyCard(
-              'Городов пока нет',
-              'Города появятся автоматически, когда бизнесы присоединятся к платформе.',
-            ),
-        ];
-      case 'Язык приложения':
-        final preferences = DiscoveryPreferences.instance;
-        return [
-          _ProfileIntro(
-            icon: destination.icon,
-            title: 'Язык интерфейса',
-            text: 'Китайские названия и адреса сохраняются рядом с переводом.',
-          ),
-          const SizedBox(height: 18),
-          ...['Русский', 'English', '简体中文'].map(
-            (language) => _ProfileChoiceRow(
-              label: language,
-              selected: language == preferences.language,
-              onTap: () {
-                preferences.setLanguage(language);
-                _message(context, 'Язык сохранён: $language');
-              },
-            ),
-          ),
-        ];
-      case 'Мои отзывы':
-        return [
-          _ProfileIntro(
-            icon: destination.icon,
-            title: 'Ваши впечатления',
-            text: 'Здесь будут собраны оценки мест после посещения.',
-          ),
-          const SizedBox(height: 18),
-          const _EmptyCard(
-            'Отзывов пока нет',
-            'Откройте посещённое место и поделитесь впечатлением.',
-          ),
-        ];
-      case 'Недавно просмотренные':
-        return [
-          Text('Последние места', style: theme.text.title),
-          const SizedBox(height: 12),
-          ...DiscoveryRepositories.current.businesses().map(
-            (business) => Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: BusinessCard(business: business),
-            ),
-          ),
-        ];
-      case 'Уведомления':
-        return const [
-          _ProfileIntro(
-            icon: HugeIcons.strokeRoundedNotification01,
-            title: 'Только важное',
-            text: 'Выберите, какие обновления получать во время поездки.',
-          ),
-          SizedBox(height: 18),
-          _NotificationSettings(),
-        ];
-      case 'Конфиденциальность':
-        return [
-          const _ProfileInfoCard(
-            icon: HugeIcons.strokeRoundedPinLocation01,
-            title: 'Геопозиция',
-            text:
-                'Используется только для построения маршрута и поиска мест рядом.',
-          ),
-          const SizedBox(height: 12),
-          const _ProfileInfoCard(
-            icon: HugeIcons.strokeRoundedHardDrive,
-            title: 'Локальные данные',
-            text:
-                'Сохранённые места и настройки гостя остаются на этом устройстве.',
-          ),
-          const SizedBox(height: 12),
-          const _ProfileInfoCard(
-            icon: HugeIcons.strokeRoundedDelete02,
-            title: 'Удаление данных',
-            text:
-                'После подключения аккаунта здесь появится управление историей и удалением.',
-          ),
-          const SizedBox(height: 18),
-          _GlassButton(
-            label: 'Очистить локальные данные',
-            icon: HugeIcons.strokeRoundedDelete02,
-            onTap: () async {
-              await DiscoveryPreferences.instance.clear();
-              DiscoveryRepositories.current.clearSaved();
-              if (context.mounted) {
-                _message(context, 'Локальные настройки и сохранения очищены');
-              }
-            },
-          ),
-        ];
-      case 'Поддержка':
-        return [
-          const _ProfileIntro(
-            icon: HugeIcons.strokeRoundedCustomerSupport,
-            title: 'Чем помочь?',
-            text: 'Популярные вопросы о картах, оплате и поездках.',
-          ),
-          const SizedBox(height: 18),
-          ...[
-            'Карта не определяет геопозицию',
-            'Как пользоваться адресом на китайском',
-            'Как сохранить место в поездку',
-            'Проблема с построением маршрута',
-          ].map(
-            (question) => _GlassListRow(
-              icon: HugeIcons.strokeRoundedHelpCircle,
-              label: question,
-              onTap: () => _message(context, 'Открыта справка: $question'),
-            ),
-          ),
-        ];
-      default:
-        return [
-          const _ProfileIntro(
-            icon: HugeIcons.strokeRoundedStoreAdd01,
-            title: 'Добавить место в каталог',
-            text:
-                'Подготовьте китайское название, адрес и ссылку на официальный источник.',
-          ),
-          const SizedBox(height: 18),
-          const _ProfileInfoCard(
-            icon: HugeIcons.strokeRoundedTask01,
-            title: 'Что понадобится',
-            text:
-                'Название на китайском · точный адрес · категория · способы оплаты · условия для иностранцев.',
-          ),
-          const SizedBox(height: 12),
-          _GlassButton(
-            label: 'Начать предложение',
-            icon: HugeIcons.strokeRoundedArrowRight01,
-            onTap: () => _message(
-              context,
-              'Форма предложения подготовлена к подключению',
-            ),
-          ),
-        ];
-    }
-  }
-}
-
-class _ProfileIntro extends StatelessWidget {
-  final List<List<dynamic>> icon;
-  final String title;
-  final String text;
-  const _ProfileIntro({
-    required this.icon,
-    required this.title,
-    required this.text,
-  });
-
-  @override
-  Widget build(BuildContext context) => _GlassSurface(
-    radius: _glassCardRadius,
-    padding: const EdgeInsets.all(20),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        HugeIcon(icon: icon, color: context.appTheme.accent, size: 30),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: context.appTheme.text.title),
-              const SizedBox(height: 6),
-              Text(text, style: context.appTheme.text.body),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _ProfileInfoCard extends StatelessWidget {
-  final List<List<dynamic>> icon;
-  final String title;
-  final String text;
-  const _ProfileInfoCard({
-    required this.icon,
-    required this.title,
-    required this.text,
-  });
-
-  @override
-  Widget build(BuildContext context) => _GlassSurface(
-    radius: _glassCardRadius,
-    padding: const EdgeInsets.all(18),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        HugeIcon(icon: icon, color: context.appTheme.accent, size: 24),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: context.appTheme.text.title),
-              const SizedBox(height: 5),
-              Text(text, style: context.appTheme.text.body),
-            ],
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _ProfileChoiceRow extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  const _ProfileChoiceRow({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 9),
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: _GlassSurface(
-        radius: 24,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            Expanded(child: Text(label, style: context.appTheme.text.label)),
-            HugeIcon(icon: 
-              selected ? HugeIcons.strokeRoundedCheckmarkCircle02 : HugeIcons.strokeRoundedCircle,
-              color: selected
-                  ? context.appTheme.accent
-                  : context.appTheme.textMuted,
-              size: 22,
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
-class _NotificationSettings extends StatefulWidget {
-  const _NotificationSettings();
-
-  @override
-  State<_NotificationSettings> createState() => _NotificationSettingsState();
-}
-
-class _NotificationSettingsState extends State<_NotificationSettings> {
-  @override
-  Widget build(BuildContext context) {
-    final preferences = DiscoveryPreferences.instance;
-    return AnimatedBuilder(
-      animation: preferences,
-      builder: (context, child) => Column(
-        children: preferences.notifications.entries
-            .map(
-              (entry) => Padding(
-                padding: const EdgeInsets.only(bottom: 9),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () =>
-                      preferences.setNotification(entry.key, !entry.value),
-                  child: _GlassSurface(
-                    radius: 24,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 13,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            entry.key,
-                            style: context.appTheme.text.label,
-                          ),
-                        ),
-                        _CustomToggle(value: entry.value),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            )
-            .toList(),
-      ),
-    );
-  }
-}
-
-class _CustomToggle extends StatelessWidget {
-  final bool value;
-  const _CustomToggle({required this.value});
-
-  @override
-  Widget build(BuildContext context) => AnimatedContainer(
-    duration: AppMotion.fast,
-    width: 48,
-    height: 28,
-    padding: const EdgeInsets.all(3),
-    decoration: BoxDecoration(
-      color: value ? context.appTheme.accent : context.appTheme.textMuted,
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: AnimatedAlign(
-      duration: AppMotion.fast,
-      alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-      child: const DecoratedBox(
-        decoration: BoxDecoration(
-          color: Color(0xFFFFFFFF),
-          shape: BoxShape.circle,
-        ),
-        child: SizedBox(width: 22, height: 22),
-      ),
-    ),
-  );
 }
 
 class UsefulChinaScreen extends StatelessWidget {
@@ -2796,7 +2807,11 @@ class UsefulChinaScreen extends StatelessWidget {
                         children: [
                           Row(
                             children: [
-                              HugeIcon(icon: group.icon, color: theme.accent, size: 22),
+                              HugeIcon(
+                                icon: group.icon,
+                                color: theme.accent,
+                                size: 22,
+                              ),
                               const SizedBox(width: 9),
                               Expanded(
                                 child: Text(
@@ -2865,8 +2880,8 @@ class _GuideArticleScreen extends StatelessWidget {
                         _GlassSurface(
                           radius: AppDimens.radiusFull,
                           padding: const EdgeInsets.all(14),
-                          child: HugeIcon(icon: 
-                            article.icon,
+                          child: HugeIcon(
+                            icon: article.icon,
                             size: 30,
                             color: theme.accent,
                           ),
@@ -2979,7 +2994,11 @@ class _Tag extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        HugeIcon(icon: _tagIcon(text), size: 13, color: context.appTheme.textSecondary),
+        HugeIcon(
+          icon: _tagIcon(text),
+          size: 13,
+          color: context.appTheme.textSecondary,
+        ),
         const SizedBox(width: 5),
         Text(text, style: context.appTheme.text.caption.copyWith(fontSize: 10)),
       ],
@@ -3011,8 +3030,10 @@ class _Requirement extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 5),
     child: Row(
       children: [
-        HugeIcon(icon: 
-          value ? HugeIcons.strokeRoundedCheckmarkCircle02 : HugeIcons.strokeRoundedCancel01,
+        HugeIcon(
+          icon: value
+              ? HugeIcons.strokeRoundedCheckmarkCircle02
+              : HugeIcons.strokeRoundedCancel01,
           size: 19,
           color: value ? context.appTheme.success : context.appTheme.textMuted,
         ),
@@ -3090,6 +3111,195 @@ class _PaymentIcon extends StatelessWidget {
   }
 }
 
+class _MyBusinessReviewsList extends StatefulWidget {
+  const _MyBusinessReviewsList();
+
+  @override
+  State<_MyBusinessReviewsList> createState() => _MyBusinessReviewsListState();
+}
+
+class _MyBusinessReviewsListState extends State<_MyBusinessReviewsList> {
+  final _api = PlatformApi();
+  late Future<List<Map<String, dynamic>>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = _load();
+  }
+
+  Future<List<Map<String, dynamic>>> _load() async {
+    final data = await _api.get('/me/business-reviews');
+    if (data is! List) return const [];
+    return data
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList(growable: false);
+  }
+
+  void _reload() => setState(() => _future = _load());
+
+  String _formatDate(Object? raw) {
+    if (raw == null) return '';
+    final parsed = DateTime.tryParse(raw.toString());
+    if (parsed == null) return '';
+    final local = parsed.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    return '$day.$month.${local.year}';
+  }
+
+  int _ratingValue(Object? raw) {
+    final value = int.tryParse(raw?.toString() ?? '');
+    if (value == null) return 0;
+    return value.clamp(0, 5);
+  }
+
+  Widget _ratingStars(int rating) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: List.generate(5, (index) {
+        final filled = index < rating;
+        return Padding(
+          padding: EdgeInsets.only(right: index == 4 ? 0 : 2),
+          child: HugeIcon(
+            icon: filled
+                ? HugeIcons.strokeRoundedStar
+                : HugeIcons.strokeRoundedStar,
+            size: 16,
+            color: filled
+                ? const Color(0xFFF59E0B)
+                : context.appTheme.textMuted.withValues(alpha: 0.45),
+          ),
+        );
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _future,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _EmptyCard('Не удалось загрузить', '${snapshot.error}'),
+              const SizedBox(height: 12),
+              _GlassButton(
+                label: 'Повторить',
+                icon: HugeIcons.strokeRoundedRefresh,
+                onTap: _reload,
+              ),
+            ],
+          );
+        }
+        if (!snapshot.hasData) {
+          return _GlassSurface(
+            radius: _glassCardRadius,
+            padding: const EdgeInsets.all(20),
+            child: Row(
+              children: [
+                const CustomLoader(size: 22),
+                const SizedBox(width: 12),
+                Text('Загрузка отзывов…', style: theme.text.caption),
+              ],
+            ),
+          );
+        }
+
+        final rows = snapshot.data!;
+        if (rows.isEmpty) {
+          return const _EmptyCard(
+            'Отзывов пока нет',
+            'Откройте посещённое место и поделитесь впечатлением.',
+          );
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 10),
+              child: Text(
+                rows.length == 1 ? '1 отзыв' : '${rows.length} отзыва',
+                style: theme.text.caption,
+              ),
+            ),
+            _GlassSurface(
+              radius: 26,
+              padding: EdgeInsets.zero,
+              child: Column(
+                children: [
+                  for (var i = 0; i < rows.length; i++) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  rows[i]['business_name']?.toString() ??
+                                      'Бизнес',
+                                  style: theme.text.label,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (_formatDate(
+                                rows[i]['created_at'],
+                              ).isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Text(
+                                  _formatDate(rows[i]['created_at']),
+                                  style: theme.text.caption,
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          _ratingStars(_ratingValue(rows[i]['rating'])),
+                          if ((rows[i]['body'] ?? '')
+                              .toString()
+                              .isNotEmpty) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              rows[i]['body'].toString(),
+                              style: theme.text.body,
+                              maxLines: 4,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (i < rows.length - 1)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: ColoredBox(
+                          color: theme.glassBorder.withValues(alpha: 0.55),
+                          child: const SizedBox(
+                            height: 0.5,
+                            width: double.infinity,
+                          ),
+                        ),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _EmptyCard extends StatelessWidget {
   final String title;
   final String description;
@@ -3104,23 +3314,169 @@ class _EmptyCard extends StatelessWidget {
   );
 }
 
-class _CircleIcon extends StatelessWidget {
-  final List<List<dynamic>> icon;
-  final String label;
-  const _CircleIcon({required this.icon, required this.label});
+class _LocateMeButton extends StatefulWidget {
+  final bool locating;
+  final bool hasFix;
+  final VoidCallback? onTap;
+
+  const _LocateMeButton({
+    required this.locating,
+    required this.hasFix,
+    this.onTap,
+  });
+
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: label,
-    button: true,
-    child: SizedBox(
-      width: 44,
-      height: 44,
-      child: _GlassSurface(
-        radius: AppDimens.radiusFull,
-        child: Center(child: HugeIcon(icon: icon, size: 20)),
+  State<_LocateMeButton> createState() => _LocateMeButtonState();
+}
+
+class _LocateMeButtonState extends State<_LocateMeButton>
+    with SingleTickerProviderStateMixin {
+  static const double _size = 44;
+  static const double _expandedWidth = 122;
+  static const double _radius = _size / 2; // capsule, always same height
+
+  late final AnimationController _morph;
+  late final Animation<double> _t;
+
+  @override
+  void initState() {
+    super.initState();
+    _morph = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+      reverseDuration: const Duration(milliseconds: 360),
+      value: widget.locating ? 1 : 0,
+    );
+    _t = CurvedAnimation(
+      parent: _morph,
+      curve: const Cubic(0.22, 1.0, 0.36, 1.0),
+      reverseCurve: const Cubic(0.4, 0.0, 0.2, 1.0),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _LocateMeButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.locating == oldWidget.locating) return;
+    if (widget.locating) {
+      _morph.forward();
+    } else {
+      _morph.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _morph.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    final iconColor = widget.locating || widget.hasFix
+        ? theme.accent
+        : theme.textPrimary;
+
+    return Semantics(
+      label: widget.locating
+          ? 'Определяем местоположение'
+          : 'Моё местоположение',
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedBuilder(
+          animation: _t,
+          builder: (context, child) {
+            final t = _t.value;
+            final width = _size + (_expandedWidth - _size) * t;
+            return Container(
+              width: width,
+              height: _size,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(_radius),
+                boxShadow: [
+                  BoxShadow(
+                    color: theme.shadow.withValues(
+                      alpha: theme.isDark ? 0.34 : 0.12,
+                    ),
+                    blurRadius: 18 + 6 * t,
+                    offset: Offset(0, 6 + 2 * t),
+                  ),
+                ],
+              ),
+              child: LightweightLiquidGlass(
+                settings: theme.cleanGlassSettings(
+                  thickness: 14 + 4 * t,
+                  blur: 14 + 4 * t,
+                  glassColor: theme.card.withValues(
+                    alpha: theme.isDark ? 0.52 : 0.88,
+                  ),
+                ),
+                shape: LiquidRoundedSuperellipse(borderRadius: _radius),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: theme.glassCard,
+                    borderRadius: BorderRadius.circular(_radius),
+                    border: Border.all(color: theme.glassControlBorder),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(_radius),
+                    child: child,
+                  ),
+                ),
+              ),
+            );
+          },
+          child: SizedBox(
+            height: _size,
+            child: AnimatedBuilder(
+              animation: _t,
+              builder: (context, _) {
+                final t = _t.value;
+                return Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      widget.locating
+                          ? CustomLoader(size: 20, color: theme.accent)
+                          : HugeIcon(
+                              icon: HugeIcons.strokeRoundedGps01,
+                              size: 20,
+                              color: iconColor,
+                            ),
+                      ClipRect(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: t,
+                          child: Opacity(
+                            opacity: t.clamp(0.0, 1.0),
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 8),
+                              child: Text(
+                                'Ищем…',
+                                maxLines: 1,
+                                softWrap: false,
+                                style: theme.text.label.copyWith(
+                                  color: theme.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 void _message(BuildContext context, String message) {
@@ -3155,42 +3511,8 @@ void _openBusinessMap(BuildContext context, Business business) {
   );
 }
 
-PageRouteBuilder<T> _glassPageRoute<T>(
-  Widget page, {
-  bool fullscreenDialog = false,
-}) {
-  return PageRouteBuilder<T>(
-    fullscreenDialog: fullscreenDialog,
-    transitionDuration: const Duration(milliseconds: 380),
-    reverseTransitionDuration: const Duration(milliseconds: 280),
-    pageBuilder: (context, animation, secondaryAnimation) => page,
-    transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      final curved = CurvedAnimation(
-        parent: animation,
-        curve: AppMotion.standard,
-      );
-      final fade = Tween<double>(begin: 0, end: 1).animate(
-        CurvedAnimation(
-          parent: animation,
-          curve: const Interval(0, .78, curve: Curves.easeOut),
-        ),
-      );
-      return FadeTransition(
-        opacity: fade,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: .985, end: 1).animate(curved),
-          alignment: Alignment.center,
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0.025, 0.012),
-              end: Offset.zero,
-            ).animate(curved),
-            child: RepaintBoundary(child: child),
-          ),
-        ),
-      );
-    },
-  );
+PageRoute<T> _glassPageRoute<T>(Widget page, {bool fullscreenDialog = false}) {
+  return SlideRoute<T>(page: page, fullscreenDialog: fullscreenDialog);
 }
 
 class _GlassSearchField extends StatefulWidget {
@@ -3202,52 +3524,200 @@ class _GlassSearchField extends StatefulWidget {
   State<_GlassSearchField> createState() => _GlassSearchFieldState();
 }
 
-class _GlassSearchFieldState extends State<_GlassSearchField> {
+class _GlassSearchFieldState extends State<_GlassSearchField>
+    with SingleTickerProviderStateMixin {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
+  late final AnimationController _cancelReveal;
+  late final Animation<double> _cancelFade;
+  late final Animation<Offset> _cancelSlide;
+
+  @override
+  void initState() {
+    super.initState();
+    _cancelReveal = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 150),
+      reverseDuration: const Duration(milliseconds: 110),
+    );
+    final curved = CurvedAnimation(
+      parent: _cancelReveal,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _cancelFade = curved;
+    _cancelSlide = Tween<Offset>(
+      begin: const Offset(0.28, 0),
+      end: Offset.zero,
+    ).animate(curved);
+    _focusNode.addListener(_syncCancelWithFocus);
+  }
+
+  void _syncCancelWithFocus() {
+    // Show with keyboard focus, but do NOT hide on unfocus — scroll dismisses
+    // the keyboard without dismissing «Отмена».
+    if (_focusNode.hasFocus) _showCancel();
+  }
+
+  void _showCancel() {
+    if (_cancelReveal.isAnimating &&
+        _cancelReveal.status == AnimationStatus.forward) {
+      return;
+    }
+    if (_cancelReveal.isCompleted) return;
+    _cancelReveal.forward();
+  }
+
+  void _hideCancel() {
+    if (_cancelReveal.isDismissed) return;
+    _cancelReveal.reverse();
+  }
 
   @override
   void dispose() {
+    _focusNode.removeListener(_syncCancelWithFocus);
+    _cancelReveal.dispose();
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
+  void _clear() {
+    _controller.clear();
+    widget.onChanged('');
+    setState(() {});
+  }
+
+  void _cancel() {
+    _clear();
+    _focusNode.unfocus();
+    _hideCancel();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
-    return _GlassSurface(
-      radius: _glassControlRadius,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+    final hasText = _controller.text.isNotEmpty;
+    return TapRegion(
+      groupId: 'discovery_search',
+      // Dismiss keyboard only — keep «Отмена» until the user taps it.
+      // (List scroll hits outside this region and must not hide Cancel.)
+      onTapOutside: (_) => _focusNode.unfocus(),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          HugeIcon(icon: HugeIcons.strokeRoundedSearch01, color: theme.textSecondary, size: 23),
-          const SizedBox(width: 10),
           Expanded(
-            child: Stack(
-              alignment: Alignment.centerLeft,
-              children: [
-                if (_controller.text.isEmpty)
-                  IgnorePointer(
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              // Reveal cancel + always focus on any press in the search chrome
+              // (icon, padding, empty placeholder — not only the text hit target).
+              onPointerDown: (_) {
+                _showCancel();
+                if (!_focusNode.hasFocus) {
+                  _focusNode.requestFocus();
+                }
+              },
+              child: _GlassSurface(
+                radius: _glassControlRadius,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 16,
+                ),
+                child: Row(
+                  children: [
+                    HugeIcon(
+                      icon: HugeIcons.strokeRoundedSearch01,
+                      color: theme.textSecondary,
+                      size: 23,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Stack(
+                        alignment: Alignment.centerLeft,
+                        children: [
+                          if (!hasText)
+                            IgnorePointer(
+                              child: Text(
+                                widget.placeholder,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.text.body.copyWith(
+                                  color: theme.textMuted,
+                                ),
+                              ),
+                            ),
+                          EditableText(
+                            controller: _controller,
+                            focusNode: _focusNode,
+                            style: theme.text.body,
+                            cursorColor: theme.accent,
+                            backgroundCursorColor: theme.textMuted,
+                            keyboardType: TextInputType.text,
+                            textInputAction: TextInputAction.search,
+                            maxLines: 1,
+                            onChanged: (value) {
+                              setState(() {});
+                              widget.onChanged(value);
+                            },
+                            onSubmitted: (_) => _focusNode.unfocus(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (hasText)
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: _clear,
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: HugeIcon(
+                            icon: HugeIcons.strokeRoundedCancel01,
+                            size: 18,
+                            color: theme.textMuted,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          AnimatedBuilder(
+            animation: _cancelReveal,
+            builder: (context, child) {
+              final t = _cancelReveal.value;
+              return IgnorePointer(
+                ignoring: t < 0.05,
+                child: ClipRect(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: t,
+                    child: child,
+                  ),
+                ),
+              );
+            },
+            child: FadeTransition(
+              opacity: _cancelFade,
+              child: SlideTransition(
+                position: _cancelSlide,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _cancel,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 12),
                     child: Text(
-                      widget.placeholder,
+                      'Отмена',
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.text.body.copyWith(color: theme.textMuted),
+                      softWrap: false,
+                      style: theme.text.body.copyWith(
+                        color: theme.accent,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
-                EditableText(
-                  controller: _controller,
-                  focusNode: _focusNode,
-                  style: theme.text.body,
-                  cursorColor: theme.accent,
-                  backgroundCursorColor: theme.textMuted,
-                  onChanged: (value) {
-                    setState(() {});
-                    widget.onChanged(value);
-                  },
                 ),
-              ],
+              ),
             ),
           ),
         ],
@@ -3262,6 +3732,7 @@ class _GlassSurface extends StatelessWidget {
   final double radius;
   final double? width;
   const _GlassSurface({
+    super.key,
     required this.child,
     this.padding = EdgeInsets.zero,
     this.radius = _glassControlRadius,
@@ -3284,13 +3755,10 @@ class _GlassSurface extends StatelessWidget {
         ],
       ),
       child: LightweightLiquidGlass(
-        settings: LiquidGlassSettings(
-          thickness: 14,
-          blur: 18,
-          glassColor: theme.card.withValues(alpha: theme.isDark ? .48 : .7),
-          saturation: 1.08,
-          lightIntensity: theme.isDark ? .96 : 1.32,
-          ambientStrength: theme.isDark ? .46 : .27,
+        settings: theme.cleanGlassSettings(
+          thickness: 12,
+          blur: 14,
+          glassColor: theme.card.withValues(alpha: theme.isDark ? .48 : .88),
         ),
         shape: LiquidRoundedSuperellipse(borderRadius: radius),
         child: Container(
@@ -3311,7 +3779,12 @@ class _GlassButton extends StatelessWidget {
   final String label;
   final List<List<dynamic>>? icon;
   final VoidCallback onTap;
-  const _GlassButton({required this.label, required this.onTap, this.icon});
+  const _GlassButton({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.icon,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -3366,7 +3839,11 @@ class _GlassIconButton extends StatelessWidget {
       child: _GlassSurface(
         radius: AppDimens.radiusFull,
         padding: const EdgeInsets.all(14),
-        child: HugeIcon(icon: icon, color: context.appTheme.textPrimary, size: 22),
+        child: HugeIcon(
+          icon: icon,
+          color: context.appTheme.textPrimary,
+          size: 22,
+        ),
       ),
     ),
   );
@@ -3387,28 +3864,62 @@ class _GlassChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
+    final selectedFg = theme.isDark ? const Color(0xFF0B0D10) : AppColors.white;
+    final content = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        HugeIcon(
+          icon: icon,
+          size: 18,
+          color: selected ? selectedFg : theme.textSecondary,
+        ),
+        const SizedBox(width: 7),
+        Text(
+          label,
+          style: theme.text.label.copyWith(
+            color: selected ? selectedFg : theme.textPrimary,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+
     return GestureDetector(
       onTap: onTap,
-      child: _GlassSurface(
-        radius: AppDimens.radiusFull,
-        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            HugeIcon(icon: 
-              icon,
-              size: 18,
-              color: selected ? theme.accent : theme.textSecondary,
-            ),
-            const SizedBox(width: 7),
-            Text(
-              label,
-              style: theme.text.label.copyWith(
-                color: selected ? theme.accent : theme.textPrimary,
+      child: AnimatedScale(
+        scale: selected ? 1.04 : 1,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
+        child: selected
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  color: theme.accent,
+                  borderRadius: BorderRadius.circular(AppDimens.radiusFull),
+                  border: Border.all(color: theme.accent, width: 1.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: theme.accent.withValues(alpha: 0.38),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 15,
+                    vertical: 10,
+                  ),
+                  child: content,
+                ),
+              )
+            : _GlassSurface(
+                radius: AppDimens.radiusFull,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 10,
+                ),
+                child: content,
               ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -3483,7 +3994,7 @@ class _GlassHeader extends StatelessWidget {
           onTap: onBack,
         ),
         const SizedBox(width: 12),
-        Expanded(child: Text(title, style: context.appTheme.text.sectionTitle)),
+        Expanded(child: Text(title, style: context.appTheme.text.navTitle)),
       ],
     ),
   );

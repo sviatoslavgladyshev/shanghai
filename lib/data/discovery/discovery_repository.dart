@@ -1,32 +1,240 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
+import '../../core/config/app_environment.dart';
 import '../../data/platform/platform_api.dart';
+import '../../features/discovery/discovery_interests.dart';
+import '../../features/discovery/discovery_preferences.dart';
 import 'business.dart';
+import 'business_ranking.dart';
+import 'demo_businesses.dart';
+
+double _haversineKm(double lat1, double lng1, double lat2, double lng2) {
+  const earthKm = 6371.0;
+  double rad(double d) => d * math.pi / 180;
+  final dLat = rad(lat2 - lat1);
+  final dLng = rad(lng2 - lng1);
+  final a =
+      math.sin(dLat / 2) * math.sin(dLat / 2) +
+      math.cos(rad(lat1)) *
+          math.cos(rad(lat2)) *
+          math.sin(dLng / 2) *
+          math.sin(dLng / 2);
+  return earthKm * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+}
+
+List<Business> _withDistances(
+  Iterable<Business> items, {
+  double? userLat,
+  double? userLng,
+  bool sortByDistance = false,
+}) {
+  final mapped = items.map((item) {
+    if (userLat == null || userLng == null) return item;
+    return item.copyWith(
+      distanceKm: _haversineKm(userLat, userLng, item.latitude, item.longitude),
+    );
+  }).toList();
+  if (sortByDistance && userLat != null && userLng != null) {
+    mapped.sort((a, b) => a.distanceKm.compareTo(b.distanceKm));
+  }
+  return mapped;
+}
 
 abstract interface class DiscoveryRepository {
   List<Business> businesses({String? city, String query = ''});
+
+  /// Server-backed smart search (trigram + ranked). Empty query returns [].
+  Future<List<Business>> searchBusinesses({
+    required String query,
+    String? city,
+    String? category,
+  });
+
   List<String> get cities;
   List<String> get categories;
   ValueListenable<Set<String>> get savedIds;
+  ValueListenable<Set<String>> get likedIds;
   ValueListenable<int> get revision;
   Future<void> ensureLoaded({bool force = false});
   void toggleSaved(String businessId);
+  void toggleLiked(String businessId);
   void clearSaved();
+
+  /// Recompute [Business.distanceKm] from the user GPS fix and refresh listeners.
+  void applyUserLocation({required double latitude, required double longitude});
+
+  /// Resolve a business by id from the loaded directory (and network if needed).
+  Future<Business?> findBusinessById(String id);
 }
 
 class DiscoveryRepositories {
   DiscoveryRepositories._();
 
   static final LiveDiscoveryRepository _live = LiveDiscoveryRepository();
+  static final DemoDiscoveryRepository _demo = DemoDiscoveryRepository();
 
-  /// Live API directory only — TestFlight / production never fall back to mocks.
-  static DiscoveryRepository get current => _live;
+  /// Demo fixtures only when `APP_ENV=dev_preview`. Production/TestFlight stay live.
+  static DiscoveryRepository get current =>
+      AppEnvironmentConfig.allowsMockData ? _demo : _live;
+}
+
+/// Local sample directory for UI-only preview (no network).
+class DemoDiscoveryRepository implements DiscoveryRepository {
+  DemoDiscoveryRepository();
+
+  final ValueNotifier<Set<String>> _saved = ValueNotifier(<String>{
+    kDemoTeaHouseId,
+  });
+  final ValueNotifier<Set<String>> _liked = ValueNotifier(<String>{
+    kDemoTeaHouseId,
+  });
+  final ValueNotifier<int> _revision = ValueNotifier(0);
+  late List<Business> _items = List<Business>.from(kDemoBusinesses);
+  double? _userLat;
+  double? _userLng;
+  bool _loaded = false;
+
+  @override
+  ValueListenable<Set<String>> get savedIds => _saved;
+
+  @override
+  ValueListenable<Set<String>> get likedIds => _liked;
+
+  @override
+  ValueListenable<int> get revision => _revision;
+
+  @override
+  List<String> get cities => const ['Шанхай', 'Шэньчжэнь'];
+
+  @override
+  List<String> get categories => const ['Кафе', 'Клиники'];
+
+  @override
+  Future<void> ensureLoaded({bool force = false}) async {
+    if (_loaded && !force) return;
+    _loaded = true;
+    _revision.value++;
+  }
+
+  @override
+  void applyUserLocation({
+    required double latitude,
+    required double longitude,
+  }) {
+    _userLat = latitude;
+    _userLng = longitude;
+    _items = _withDistances(_items, userLat: latitude, userLng: longitude);
+    _revision.value++;
+  }
+
+  @override
+  List<Business> businesses({String? city, String query = ''}) {
+    final needle = query.trim().toLowerCase();
+    final preferredCategories = expandInterestTokens({
+      ...DiscoveryPreferences.instance.interestedCategories,
+      for (final id in {..._saved.value, ..._liked.value})
+        ..._items.where((b) => b.id == id).map((b) => b.category),
+    });
+    final filtered = _items.where((item) {
+      final cityMatchesFilter =
+          city == null ||
+          item.city == city ||
+          item.city.toLowerCase().contains(city.toLowerCase()) ||
+          item.chineseAddress.toLowerCase().contains(city.toLowerCase()) ||
+          item.translatedAddress.toLowerCase().contains(city.toLowerCase());
+      final haystack = [
+        item.name.ru,
+        item.name.zhHans,
+        item.name.en,
+        item.category,
+        item.city,
+        item.district,
+        item.metro,
+        item.description.ru,
+        ...item.tags,
+      ].join(' ').toLowerCase();
+      return cityMatchesFilter && (needle.isEmpty || haystack.contains(needle));
+    });
+    final ranked = rankBusinesses(
+      filtered,
+      preferredCity: city ?? DiscoveryPreferences.instance.city,
+      preferredCategories: preferredCategories,
+    );
+    if (_userLat == null || _userLng == null || needle.isNotEmpty) {
+      return ranked;
+    }
+    return _withDistances(
+      ranked,
+      userLat: _userLat,
+      userLng: _userLng,
+      sortByDistance: true,
+    );
+  }
+
+  @override
+  Future<List<Business>> searchBusinesses({
+    required String query,
+    String? city,
+    String? category,
+  }) async {
+    final needle = query.trim();
+    if (needle.isEmpty) return const [];
+    var results = businesses(city: city, query: needle);
+    if (category != null && category.trim().isNotEmpty) {
+      results = results
+          .where((b) => b.category == category)
+          .toList(growable: false);
+    }
+    return results;
+  }
+
+  @override
+  void toggleSaved(String businessId) {
+    final next = Set<String>.from(_saved.value);
+    next.contains(businessId) ? next.remove(businessId) : next.add(businessId);
+    _saved.value = next;
+  }
+
+  @override
+  void toggleLiked(String businessId) {
+    final next = Set<String>.from(_liked.value);
+    final liked = next.contains(businessId);
+    if (liked) {
+      next.remove(businessId);
+    } else {
+      next.add(businessId);
+    }
+    _liked.value = next;
+    _items = _items
+        .map((b) {
+          if (b.id != businessId) return b;
+          final delta = liked ? -1 : 1;
+          return b.copyWith(likeCount: (b.likeCount + delta).clamp(0, 1 << 30));
+        })
+        .toList(growable: false);
+    _revision.value++;
+  }
+
+  @override
+  void clearSaved() => _saved.value = <String>{};
+
+  @override
+  Future<Business?> findBusinessById(String id) async {
+    await ensureLoaded();
+    for (final item in _items) {
+      if (item.id == id) return item;
+    }
+    return null;
+  }
 }
 
 class LiveDiscoveryRepository implements DiscoveryRepository {
   LiveDiscoveryRepository();
 
   final ValueNotifier<Set<String>> _saved = ValueNotifier(<String>{});
+  final ValueNotifier<Set<String>> _liked = ValueNotifier(<String>{});
   final ValueNotifier<int> _revision = ValueNotifier(0);
   final _api = PlatformApi();
   List<Business> _items = const [];
@@ -34,9 +242,15 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
   List<String> _categories = const [];
   Future<void>? _loading;
   bool _loaded = false;
+  bool _socialHydrated = false;
+  double? _userLat;
+  double? _userLng;
 
   @override
   ValueListenable<Set<String>> get savedIds => _saved;
+
+  @override
+  ValueListenable<Set<String>> get likedIds => _liked;
 
   @override
   ValueListenable<int> get revision => _revision;
@@ -49,14 +263,20 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
 
   @override
   Future<void> ensureLoaded({bool force = false}) {
-    if (_loaded && !force) return Future.value();
+    if (_loaded && !force) {
+      _hydrateSocial();
+      return Future.value();
+    }
     return _loading ??= _refresh().whenComplete(() => _loading = null);
   }
 
   Future<void> _refresh() async {
     try {
       final results = await Future.wait([
-        _api.getPublic('/directory/businesses'),
+        _api.getPublic(
+          '/directory/businesses',
+          query: {'sort': 'ranked', 'limit': '50'},
+        ),
         _api.getPublic('/directory/facets'),
       ]);
       final data = results[0];
@@ -70,17 +290,46 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       if (_cities.isEmpty || _categories.isEmpty) {
         _deriveFacetsFromItems();
       }
+      await _hydrateSocial(force: true);
     } catch (error) {
       if (kDebugMode) {
         debugPrint('Directory refresh failed: $error');
       }
-      // Keep last successful snapshot; never inject mock businesses in prod.
       if (_items.isNotEmpty) {
         _deriveFacetsFromItems();
       }
     }
+    if (_userLat != null && _userLng != null) {
+      _items = _withDistances(_items, userLat: _userLat, userLng: _userLng);
+    }
     _loaded = true;
     _revision.value++;
+  }
+
+  Future<void> _hydrateSocial({bool force = false}) async {
+    if (_socialHydrated && !force) return;
+    try {
+      final results = await Future.wait([
+        _api.get('/me/business-favorites'),
+        _api.get('/me/business-likes'),
+      ]);
+      _saved.value = _idsFromRows(results[0]);
+      _liked.value = _idsFromRows(results[1]);
+      _socialHydrated = true;
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('Social hydrate skipped: $error');
+      }
+    }
+  }
+
+  Set<String> _idsFromRows(dynamic data) {
+    if (data is! List) return <String>{};
+    return data
+        .whereType<Map>()
+        .map((row) => (row['id'] ?? row['business_id'] ?? '').toString())
+        .where((id) => id.isNotEmpty)
+        .toSet();
   }
 
   void _applyFacets(dynamic facets) {
@@ -126,9 +375,15 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
     final address = (row['address'] ?? '').toString();
     final city = (row['city'] ?? 'Шанхай').toString();
     final category = (row['category'] ?? 'Бизнес').toString();
-    final services = row['servicesCount'] is num ? (row['servicesCount'] as num).toInt() : 0;
-    final catalogs = row['catalogsCount'] is num ? (row['catalogsCount'] as num).toInt() : 0;
-    final coupons = row['couponsCount'] is num ? (row['couponsCount'] as num).toInt() : 0;
+    final services = row['servicesCount'] is num
+        ? (row['servicesCount'] as num).toInt()
+        : 0;
+    final catalogs = row['catalogsCount'] is num
+        ? (row['catalogsCount'] as num).toInt()
+        : 0;
+    final coupons = row['couponsCount'] is num
+        ? (row['couponsCount'] as num).toInt()
+        : 0;
     final tags = <String>[
       if (services > 0) 'Можно забронировать',
       if (catalogs > 0) 'Есть меню / каталог',
@@ -154,8 +409,17 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       chineseAddress: address,
       translatedAddress: address,
       metro: row['locationName']?.toString() ?? '',
-      rating: 4.8,
-      reviewCount: 0,
+      rating: (row['rating'] as num?)?.toDouble() ?? 0,
+      reviewCount: (row['reviewCount'] as num?)?.toInt() ?? 0,
+      likeCount: (row['likeCount'] as num?)?.toInt() ?? 0,
+      peerRating: (row['peerRating'] as num?)?.toDouble() ?? 0,
+      peerReviewCount: (row['peerReviewCount'] as num?)?.toInt() ?? 0,
+      peerLikeCount: (row['peerLikeCount'] as num?)?.toInt() ?? 0,
+      score: (row['score'] as num?)?.toDouble(),
+      impressions7d: (row['impressions7d'] as num?)?.toInt() ?? 0,
+      clicks7d: (row['clicks7d'] as num?)?.toInt() ?? 0,
+      converts7d: (row['converts7d'] as num?)?.toInt() ?? 0,
+      velocity7d: (row['velocity7d'] as num?)?.toDouble() ?? 0,
       priceRange: '¥¥',
       distanceKm: 0,
       latitude: (row['latitude'] as num?)?.toDouble() ?? 31.2304,
@@ -170,11 +434,27 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
     );
   }
 
+  void _patchLikeCount(String businessId, int delta) {
+    _items = _items
+        .map((b) {
+          if (b.id != businessId) return b;
+          return b.copyWith(likeCount: (b.likeCount + delta).clamp(0, 1 << 30));
+        })
+        .toList(growable: false);
+    _revision.value++;
+  }
+
   @override
   List<Business> businesses({String? city, String query = ''}) {
     final needle = query.trim().toLowerCase();
-    return _items.where((item) {
-      final cityMatches = city == null ||
+    final preferredCategories = expandInterestTokens({
+      ...DiscoveryPreferences.instance.interestedCategories,
+      for (final id in {..._saved.value, ..._liked.value})
+        ..._items.where((b) => b.id == id).map((b) => b.category),
+    });
+    final filtered = _items.where((item) {
+      final cityMatchesFilter =
+          city == null ||
           item.city == city ||
           item.city.toLowerCase().contains(city.toLowerCase()) ||
           item.chineseAddress.toLowerCase().contains(city.toLowerCase()) ||
@@ -190,17 +470,166 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
         item.description.ru,
         ...item.tags,
       ].join(' ').toLowerCase();
-      return cityMatches && (needle.isEmpty || haystack.contains(needle));
-    }).toList();
+      return cityMatchesFilter && (needle.isEmpty || haystack.contains(needle));
+    });
+    final ranked = rankBusinesses(
+      filtered,
+      preferredCity: city ?? DiscoveryPreferences.instance.city,
+      preferredCategories: preferredCategories,
+    );
+    if (_userLat == null || _userLng == null || needle.isNotEmpty) {
+      return ranked;
+    }
+    return _withDistances(
+      ranked,
+      userLat: _userLat,
+      userLng: _userLng,
+      sortByDistance: true,
+    );
+  }
+
+  @override
+  Future<List<Business>> searchBusinesses({
+    required String query,
+    String? city,
+    String? category,
+  }) async {
+    final needle = query.trim();
+    if (needle.isEmpty) return const [];
+    try {
+      final params = <String, String>{
+        'q': needle,
+        'sort': 'ranked',
+        'limit': '30',
+      };
+      final cityFilter = (city ?? DiscoveryPreferences.instance.city).trim();
+      if (cityFilter.isNotEmpty) params['city'] = cityFilter;
+      final categoryFilter = category?.trim();
+      if (categoryFilter != null && categoryFilter.isNotEmpty) {
+        params['category'] = categoryFilter;
+      }
+      final raw = await _api.getPublic('/directory/businesses', query: params);
+      final rows = raw is List ? raw : const [];
+      var items = rows
+          .whereType<Map>()
+          .map(_mapDirectoryRow)
+          .toList(growable: false);
+      if (_userLat != null && _userLng != null) {
+        items = _withDistances(items, userLat: _userLat, userLng: _userLng);
+      }
+      return items;
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('Directory search failed: $error');
+      }
+      // Offline / API error — fall back to local substring filter.
+      var results = businesses(city: city, query: needle);
+      if (category != null && category.trim().isNotEmpty) {
+        results = results
+            .where((b) => b.category == category)
+            .toList(growable: false);
+      }
+      return results;
+    }
+  }
+
+  @override
+  void applyUserLocation({
+    required double latitude,
+    required double longitude,
+  }) {
+    _userLat = latitude;
+    _userLng = longitude;
+    _items = _withDistances(_items, userLat: latitude, userLng: longitude);
+    _revision.value++;
   }
 
   @override
   void toggleSaved(String businessId) {
     final next = Set<String>.from(_saved.value);
-    next.contains(businessId) ? next.remove(businessId) : next.add(businessId);
+    final wasSaved = next.contains(businessId);
+    if (wasSaved) {
+      next.remove(businessId);
+    } else {
+      next.add(businessId);
+    }
     _saved.value = next;
+    () async {
+      try {
+        if (wasSaved) {
+          await _api.delete('/me/business-favorites/$businessId');
+        } else {
+          await _api.put('/me/business-favorites/$businessId');
+        }
+      } catch (error) {
+        if (kDebugMode) debugPrint('Favorite sync failed: $error');
+        final rollback = Set<String>.from(_saved.value);
+        if (wasSaved) {
+          rollback.add(businessId);
+        } else {
+          rollback.remove(businessId);
+        }
+        _saved.value = rollback;
+      }
+    }();
+  }
+
+  @override
+  void toggleLiked(String businessId) {
+    final next = Set<String>.from(_liked.value);
+    final wasLiked = next.contains(businessId);
+    if (wasLiked) {
+      next.remove(businessId);
+    } else {
+      next.add(businessId);
+    }
+    _liked.value = next;
+    _patchLikeCount(businessId, wasLiked ? -1 : 1);
+    () async {
+      try {
+        if (wasLiked) {
+          await _api.delete('/me/business-likes/$businessId');
+        } else {
+          await _api.put('/me/business-likes/$businessId');
+        }
+      } catch (error) {
+        if (kDebugMode) debugPrint('Like sync failed: $error');
+        final rollback = Set<String>.from(_liked.value);
+        if (wasLiked) {
+          rollback.add(businessId);
+        } else {
+          rollback.remove(businessId);
+        }
+        _liked.value = rollback;
+        _patchLikeCount(businessId, wasLiked ? 1 : -1);
+      }
+    }();
   }
 
   @override
   void clearSaved() => _saved.value = <String>{};
+
+  @override
+  Future<Business?> findBusinessById(String id) async {
+    await ensureLoaded();
+    for (final item in _items) {
+      if (item.id == id) return item;
+    }
+    try {
+      final raw = await _api.getPublic('/directory/businesses/$id');
+      final row = raw is Map && raw['data'] is Map
+          ? Map<String, dynamic>.from(raw['data'] as Map)
+          : (raw is Map ? Map<String, dynamic>.from(raw) : null);
+      if (row == null || row['id'] == null) return null;
+      final business = _mapDirectoryRow(row);
+      _items = [..._items, business];
+      _revision.value++;
+      return business;
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('findBusinessById($id) failed: $error');
+      }
+      return null;
+    }
+  }
 }

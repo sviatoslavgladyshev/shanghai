@@ -6,21 +6,28 @@ import { ru } from "date-fns/locale";
 import { Html5Qrcode } from "html5-qrcode";
 import QRCode from "qrcode";
 import { useEffect, useRef, useState } from "react";
-import { apiFetch, Booking, Coupon, PortalApiError } from "@/lib/api";
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+} from "@/components/ui";
+import { CameraViewport } from "@/components/scan/camera-viewport";
+import { ManualCodeForm } from "@/components/scan/manual-code-form";
+import {
+  ScanResultCard,
+  ScannerEmptyState,
+  type CouponLookup,
+  type ScanPreview,
+} from "@/components/scan/scan-result-card";
+import { apiFetch, type Booking, PortalApiError } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
-
-type CouponLookup = Coupon & {
-  code?: string;
-  canRedeem?: boolean;
-  claim?: { customer_id: string; status: string } | null;
-  redemptionCounts?: { total: number; customer: number };
-  customerId?: string;
-};
-
-type ScanPreview =
-  | { kind: "booking"; booking: Booking; payload: string }
-  | { kind: "coupon"; coupon: CouponLookup; payload: string; customerId?: string }
-  | { kind: "unresolved"; payload: string; detail: string };
+import {
+  cameraStatusBadge,
+  classifyCameraError,
+  type CameraFailureKind,
+} from "@/lib/camera-errors";
+import { cn } from "@/lib/utils";
 
 type ScanSession = {
   id: string;
@@ -30,6 +37,11 @@ type ScanSession = {
   last_scanned_at?: string | null;
   expires_at: string;
 };
+
+type CameraUiState =
+  | { phase: "initializing" }
+  | { phase: "active" }
+  | { phase: "error"; kind: CameraFailureKind; title: string; description: string };
 
 function parseScanPayload(raw: string) {
   const value = raw.trim();
@@ -45,13 +57,30 @@ function parseScanPayload(raw: string) {
 function friendlyLookupError(e: unknown, kind: "booking" | "coupon" | "unknown") {
   if (e instanceof PortalApiError) {
     if (e.status === 404) {
-      if (kind === "booking") return "Бронь с таким кодом не найдена в этом бизнесе";
-      if (kind === "coupon") return "Купон с таким кодом не найден в этом бизнесе";
-      return "Код не найден";
+      if (kind === "booking") {
+        return "Код не найден. Проверьте значение и попробуйте снова.";
+      }
+      if (kind === "coupon") {
+        return "Код не найден. Проверьте значение и попробуйте снова.";
+      }
+      return "Код не найден. Проверьте значение и попробуйте снова.";
+    }
+    const message = e.message.toLowerCase();
+    if (message.includes("expired") || message.includes("истёк") || message.includes("истек")) {
+      return "Срок действия этого кода истёк.";
+    }
+    if (message.includes("used") || message.includes("redeem") || message.includes("использован")) {
+      return "Этот купон уже использован.";
     }
     return e.message;
   }
-  return e instanceof Error ? e.message : "Не удалось распознать код";
+  if (e instanceof Error) {
+    if (/network|fetch|failed to fetch/i.test(e.message)) {
+      return "Не удалось выполнить поиск. Проверьте соединение и повторите попытку.";
+    }
+    return e.message;
+  }
+  return "Не удалось распознать код";
 }
 
 async function stopScanner(scanner: Html5Qrcode | null) {
@@ -82,12 +111,16 @@ export function ScanPanel({ enabled }: { enabled: boolean }) {
   const [manual, setManual] = useState("");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<ScanPreview | null>(null);
-  const [cameraState, setCameraState] = useState("Запуск камеры…");
+  const [searching, setSearching] = useState(false);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [camera, setCamera] = useState<CameraUiState>({ phase: "initializing" });
+  const [cameraRetry, setCameraRetry] = useState(0);
   const [session, setSession] = useState<ScanSession | null>(null);
   const [pairQr, setPairQr] = useState("");
   const [phoneStatus, setPhoneStatus] = useState("Ожидаем сканирование с телефона…");
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const lastScanRef = useRef("");
+  const lookupInFlightRef = useRef(false);
   const lastPhonePayloadRef = useRef("");
   const sessionTokenRef = useRef<string>("");
   const businessIdRef = useRef(businessId);
@@ -96,9 +129,13 @@ export function ScanPanel({ enabled }: { enabled: boolean }) {
   async function lookup(raw: string, source: "computer" | "phone" = "computer") {
     const activeBusinessId = businessIdRef.current;
     if (!activeBusinessId || !enabled) return;
+    if (lookupInFlightRef.current) return;
+    lookupInFlightRef.current = true;
     const parsed = parseScanPayload(raw);
     setError("");
+    setActionSuccess(null);
     setPreview(null);
+    setSearching(true);
     if (source === "phone") {
       setPhoneStatus("Код получен — ищем в системе…");
     }
@@ -116,7 +153,7 @@ export function ScanPanel({ enabled }: { enabled: boolean }) {
         setPreview({
           kind: "unresolved",
           payload: raw,
-          detail: "Формат кода не распознан",
+          detail: "Проверьте формат кода.",
         });
         if (source === "phone") setPhoneStatus("Код получен, но формат неизвестен");
         return;
@@ -138,6 +175,9 @@ export function ScanPanel({ enabled }: { enabled: boolean }) {
       setPreview({ kind: "unresolved", payload: raw, detail });
       setError(detail);
       if (source === "phone") setPhoneStatus("Код получен — запись не найдена");
+    } finally {
+      setSearching(false);
+      lookupInFlightRef.current = false;
     }
   }
 
@@ -171,7 +211,6 @@ export function ScanPanel({ enabled }: { enabled: boolean }) {
       const row = await apiFetch<ScanSession>(
         `/business/scan-sessions/${session!.id}?businessId=${businessId}`,
       );
-      // Preserve pairing token — GET always returns it, but keep a ref fallback.
       const token = row.token || sessionTokenRef.current;
       if (token) sessionTokenRef.current = token;
       setSession({ ...row, token });
@@ -189,36 +228,51 @@ export function ScanPanel({ enabled }: { enabled: boolean }) {
   useEffect(() => {
     if (!enabled || !businessId || mode !== "computer") return;
     let cancelled = false;
-    const el = document.getElementById("ateno-qr-reader");
-    if (!el) return;
-    el.innerHTML = "";
-    const scanner = new Html5Qrcode("ateno-qr-reader");
-    scannerRef.current = scanner;
-    scanner
-      .start(
-        { facingMode: "environment" },
-        { fps: 8, qrbox: { width: 240, height: 240 } },
-        (decoded) => {
+    setCamera({ phase: "initializing" });
+
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById("ateno-qr-reader");
+      if (!el || cancelled) return;
+      el.innerHTML = "";
+      const scanner = new Html5Qrcode("ateno-qr-reader");
+      scannerRef.current = scanner;
+      scanner
+        .start(
+          { facingMode: "environment" },
+          { fps: 8, qrbox: { width: 240, height: 240 } },
+          (decoded) => {
+            if (cancelled) return;
+            if (decoded === lastScanRef.current) return;
+            if (lookupInFlightRef.current) return;
+            lastScanRef.current = decoded;
+            void lookup(decoded, "computer");
+          },
+          () => undefined,
+        )
+        .then(() => {
+          if (!cancelled) setCamera({ phase: "active" });
+        })
+        .catch((e: unknown) => {
           if (cancelled) return;
-          if (decoded === lastScanRef.current) return;
-          lastScanRef.current = decoded;
-          void lookup(decoded, "computer");
-        },
-        () => undefined,
-      )
-      .then(() => {
-        if (!cancelled) setCameraState("Наведите камеру на QR клиента");
-      })
-      .catch((e: Error) => {
-        if (!cancelled) setCameraState(e.message || "Камера недоступна — введите код вручную");
-      });
+          const classified = classifyCameraError(e);
+          setCamera({
+            phase: "error",
+            kind: classified.kind,
+            title: classified.title,
+            description: classified.description,
+          });
+        });
+    }, 0);
+
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
+      const active = scannerRef.current;
       scannerRef.current = null;
-      void stopScanner(scanner);
+      void stopScanner(active);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, businessId, mode]);
+  }, [enabled, businessId, mode, cameraRetry]);
 
   const checkIn = useMutation({
     mutationFn: (confirmationCode: string) =>
@@ -229,6 +283,7 @@ export function ScanPanel({ enabled }: { enabled: boolean }) {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["business", businessId, "bookings"] });
       setPreview(null);
+      setActionSuccess("Гость отмечен как прибывший");
       lastScanRef.current = "";
     },
     onError: (e: Error) => setError(e.message),
@@ -248,193 +303,208 @@ export function ScanPanel({ enabled }: { enabled: boolean }) {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["business", businessId, "coupons"] });
       setPreview(null);
+      setActionSuccess("Купон успешно применён");
       lastScanRef.current = "";
     },
     onError: (e: Error) => setError(e.message),
   });
 
+  function resetForNextScan() {
+    setPreview(null);
+    setActionSuccess(null);
+    setError("");
+    setManual("");
+    lastScanRef.current = "";
+  }
+
   const pairToken = session?.token || sessionTokenRef.current;
+  const cameraBadge = cameraStatusBadge(
+    mode,
+    mode === "phone"
+      ? "idle"
+      : camera.phase === "error"
+        ? camera.kind
+        : camera.phase,
+  );
 
   return (
-    <div className="scan-layout">
-      <section className="panel scan-camera">
-        <h2>Сканер QR</h2>
-        <div className="segments scan-mode-switch">
-          <button
-            className={mode === "computer" ? "active" : ""}
-            onClick={() => setMode("computer")}
-            type="button"
+    <div className="grid h-full min-h-0 gap-3 lg:grid-cols-[minmax(0,1.55fr)_minmax(280px,0.9fr)]">
+      <Card className="flex min-h-0 flex-col overflow-hidden border-border bg-card p-3 shadow-sm sm:p-4">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div
+            className="grid flex-1 grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5"
+            role="tablist"
+            aria-label="Источник"
           >
-            Компьютер
-          </button>
-          <button
-            className={mode === "phone" ? "active" : ""}
-            onClick={() => setMode("phone")}
-            type="button"
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "computer"}
+              className={cn(
+                "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:text-sm",
+                mode === "computer"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              onClick={() => setMode("computer")}
+            >
+              Камера
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "phone"}
+              className={cn(
+                "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 sm:text-sm",
+                mode === "phone"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+              onClick={() => setMode("phone")}
+            >
+              Телефон
+            </button>
+          </div>
+          <Badge
+            className={cn(
+              "shrink-0 border",
+              cameraBadge.tone === "ok" &&
+                "border-emerald-500/20 bg-emerald-500/10 text-emerald-700",
+              cameraBadge.tone === "warn" &&
+                "border-amber-500/20 bg-amber-500/10 text-amber-700",
+            )}
           >
-            Телефон
-          </button>
+            {cameraBadge.label}
+          </Badge>
         </div>
 
-        <div
-          id="ateno-qr-reader"
-          className="scan-viewer"
-          hidden={mode !== "computer"}
-          style={{ display: mode === "computer" ? undefined : "none" }}
-        />
-
-        {mode === "computer" ? (
-          <>
-            <p className="scan-hint">{cameraState}</p>
-            <form
-              className="scan-manual"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void lookup(manual, "computer");
-              }}
-            >
-              <input
-                className="input"
-                value={manual}
-                onChange={(e) => setManual(e.target.value)}
-                placeholder="Или введите AT-… / код купона"
-              />
-              <button className="button" type="submit" disabled={!manual.trim()}>
-                Найти
-              </button>
-            </form>
-          </>
-        ) : (
-          <div className="phone-pair">
-            <p className="scan-hint">
-              Отсканируйте этот QR камерой телефона — откроется страница сканера.
-              Результат появится справа на компьютере.
-            </p>
-            {pairQr ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={pairQr} alt="QR для телефона" className="phone-pair-qr" />
-            ) : (
-              <div className="empty">Готовим ссылку…</div>
-            )}
-            {session && (
-              <p className="scan-hint">
-                Сессия до {format(new Date(session.expires_at), "HH:mm", { locale: ru })}
-              </p>
-            )}
-            <p className={`auth-alert ${preview ? "success" : "info"}`}>{phoneStatus}</p>
-            <div className="actions">
-              <button
-                className="button"
-                type="button"
-                disabled={startPhoneSession.isPending}
-                onClick={() => {
-                  setSession(null);
-                  setPairQr("");
-                  setPreview(null);
-                  setPhoneStatus("Создаём новую ссылку…");
-                  startPhoneSession.mutate();
-                }}
-              >
-                Новая ссылка
-              </button>
-              {pairToken && (
-                <a
-                  className="button"
-                  href={`/scan/phone?token=${encodeURIComponent(pairToken)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Открыть ссылку
-                </a>
-              )}
-            </div>
-          </div>
-        )}
-        {error && <p className="auth-alert error">{error}</p>}
-      </section>
-      <section className="panel">
-        <h2>Результат</h2>
-        {!preview && (
-          <div className="empty">
-            {mode === "phone"
-              ? "Ждём сканирование с телефона…"
-              : "Отсканируйте QR гостя или купона"}
-          </div>
-        )}
-        {preview?.kind === "booking" && (
-          <div className="scan-result">
-            <span className={`badge ${preview.booking.status.toLowerCase()}`}>
-              {preview.booking.status}
-            </span>
-            <h3>{preview.booking.customer_name}</h3>
-            <p>
-              {format(new Date(preview.booking.starts_at), "d MMM, HH:mm", { locale: ru })} ·{" "}
-              {preview.booking.party_size} гост.
-            </p>
-            <code>{preview.booking.confirmation_code}</code>
-            {preview.booking.status === "CONFIRMED" ? (
-              <button
-                className="button"
-                disabled={checkIn.isPending}
-                onClick={() => checkIn.mutate(preview.booking.confirmation_code)}
-              >
-                {checkIn.isPending ? "Отмечаем…" : "Отметить прибытие"}
-              </button>
-            ) : preview.booking.status === "CHECKED_IN" ? (
-              <p>Гость уже отмечен</p>
-            ) : (
-              <p>Для отметки бронь должна быть подтверждена</p>
-            )}
-          </div>
-        )}
-        {preview?.kind === "coupon" && (
-          <div className="scan-result">
-            <span className="badge">{preview.coupon.status}</span>
-            <h3>
-              {preview.coupon.title.ru ??
-                preview.coupon.title.en ??
-                Object.values(preview.coupon.title)[0]}
-            </h3>
-            <p>{preview.coupon.type.replaceAll("_", " ")}</p>
-            <small>
-              до {format(new Date(preview.coupon.expires_at), "d MMM yyyy", { locale: ru })}
-            </small>
-            {preview.customerId && <code>Клиент: {preview.customerId.slice(0, 8)}…</code>}
-            {preview.coupon.canRedeem && preview.customerId ? (
-              <button
-                className="button"
-                disabled={redeem.isPending}
-                onClick={() =>
-                  redeem.mutate({
-                    code: preview.payload,
-                    couponId: preview.coupon.id,
-                    customerId: preview.customerId,
-                  })
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto">
+          {mode === "computer" ? (
+            <>
+              <CameraViewport
+                mode="computer"
+                status={
+                  camera.phase === "initializing"
+                    ? "initializing"
+                    : camera.phase === "active"
+                      ? "active"
+                      : "error"
                 }
-              >
-                {redeem.isPending ? "Гасим…" : "Погасить купон"}
-              </button>
-            ) : (
-              <p>
-                {preview.customerId
-                  ? "Купон нельзя погасить сейчас"
-                  : "Нужен QR из кошелька клиента (с customer id)"}
-              </p>
-            )}
-          </div>
-        )}
-        {preview?.kind === "unresolved" && (
-          <div className="scan-result">
-            <span className="badge">Получено</span>
-            <h3>Код считан</h3>
-            <p>{preview.detail}</p>
-            <code className="phone-scan-code">{preview.payload}</code>
-            <p className="scan-hint">
-              Для полного результата нужен QR реальной брони или купона из приложения гостя.
-            </p>
-          </div>
-        )}
-      </section>
+                failure={
+                  camera.phase === "error"
+                    ? {
+                        kind: camera.kind,
+                        title: camera.title,
+                        description: camera.description,
+                      }
+                    : undefined
+                }
+                onRetry={() => {
+                  setCamera({ phase: "initializing" });
+                  setCameraRetry((value) => value + 1);
+                }}
+              />
+              <ManualCodeForm
+                value={manual}
+                onChange={setManual}
+                pending={searching}
+                autoFocus={camera.phase === "error"}
+                fieldError={error && !preview ? error : undefined}
+                onSubmit={(value) => void lookup(value, "computer")}
+              />
+            </>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/30 p-3">
+                {pairQr ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={pairQr}
+                    alt="QR для телефона"
+                    className="h-36 w-36 rounded-lg border border-border bg-card"
+                  />
+                ) : (
+                  <div className="flex h-36 w-36 items-center justify-center rounded-lg border border-border bg-card text-xs text-muted-foreground">
+                    Готовим…
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 space-y-2 text-xs text-muted-foreground sm:text-sm">
+                  <p className="m-0">
+                    Откройте QR на телефоне. Результат появится справа.
+                  </p>
+                  {session ? (
+                    <p className="m-0">
+                      До {format(new Date(session.expires_at), "HH:mm", { locale: ru })}
+                    </p>
+                  ) : null}
+                  <p className="m-0" aria-live="polite">
+                    {phoneStatus}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="w-auto"
+                      disabled={startPhoneSession.isPending}
+                      onClick={() => {
+                        setSession(null);
+                        setPairQr("");
+                        setPreview(null);
+                        setActionSuccess(null);
+                        setPhoneStatus("Создаём новую ссылку…");
+                        startPhoneSession.mutate();
+                      }}
+                    >
+                      Новая ссылка
+                    </Button>
+                    {pairToken ? (
+                      <a
+                        className="inline-flex h-9 items-center justify-center rounded-lg border border-border px-3 text-sm font-medium text-foreground no-underline hover:bg-muted"
+                        href={`/scan/phone?token=${encodeURIComponent(pairToken)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Открыть
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+              <ManualCodeForm
+                value={manual}
+                onChange={setManual}
+                pending={searching}
+                onSubmit={(value) => void lookup(value, "computer")}
+              />
+            </div>
+          )}
+
+          {error && preview?.kind !== "unresolved" ? <Alert>{error}</Alert> : null}
+        </div>
+      </Card>
+
+      <Card className="flex min-h-0 flex-col overflow-hidden border-border bg-card p-3 shadow-sm sm:p-4">
+        <p className="m-0 mb-3 text-sm font-semibold text-foreground">Результат</p>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!preview && !searching && !actionSuccess ? (
+            <div className="flex h-full min-h-[160px] flex-col items-center justify-center px-3 text-center">
+              <ScannerEmptyState phoneMode={mode === "phone"} />
+            </div>
+          ) : (
+            <ScanResultCard
+              preview={preview}
+              searching={searching}
+              actionSuccess={actionSuccess}
+              checkInPending={checkIn.isPending}
+              redeemPending={redeem.isPending}
+              onCheckIn={(code) => checkIn.mutate(code)}
+              onRedeem={(input) => redeem.mutate(input)}
+              onScanNext={resetForNextScan}
+            />
+          )}
+        </div>
+      </Card>
     </div>
   );
 }

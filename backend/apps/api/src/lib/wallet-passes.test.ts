@@ -77,15 +77,21 @@ describe("Apple Wallet pass generation", () => {
     const { appleWalletReady, buildApplePkpass } = await import("./wallet-passes.js");
     expect(appleWalletReady()).toBe(true);
 
+    const when = "пт, 31 июл. 2026 г. · 14:30";
     const bookingBytes = await buildApplePkpass({
       kind: "booking",
       id: "11111111-1111-1111-1111-111111111111",
       serialNumber: "BOOK-TEST-001",
       title: "Test Booking Venue",
-      subtitle: "2026-07-26T12:00:00.000Z",
-      detail: "2 гост.",
+      subtitle: when,
+      dateLabel: "пт, 31 июл. 2026 г.",
+      timeLabel: "14:30",
+      guestsLabel: "2 гостя",
+      locationLabel: "Main hall",
+      detail: "2 гостя · Main hall",
       qrPayload: "ateno:booking:BOOK-TEST-001",
-      relevantDate: "2026-07-26T12:00:00.000Z",
+      relevantDate: "2026-07-31T06:30:00.000Z",
+      expirationDate: "2026-08-01T06:30:00.000Z",
     });
     const couponBytes = await buildApplePkpass({
       kind: "coupon",

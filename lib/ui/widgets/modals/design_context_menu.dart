@@ -33,6 +33,7 @@ Future<DesignContextAction?> showDesignContextMenu(
     barrierLabel: 'Design actions',
     barrierColor: const Color(0x00000000),
     transitionDuration: Duration.zero,
+    transitionBuilder: (context, animation, secondaryAnimation, child) => child,
     pageBuilder: (dialogContext, _, _) {
       return _DesignContextMenu(
         title: title,

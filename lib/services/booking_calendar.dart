@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -36,11 +37,12 @@ class BookingCalendarEvent {
       title: 'Ateno · $businessName',
       description:
           'Бронирование Ateno\nКод: $code\nГостей: $party\nСтатус: ${booking['status'] ?? ''}',
-      location: (booking['location_name'] ??
-              booking['location_address'] ??
-              booking['address'] ??
-              businessName)
-          .toString(),
+      location:
+          (booking['location_name'] ??
+                  booking['location_address'] ??
+                  booking['address'] ??
+                  businessName)
+              .toString(),
       startsAt: starts,
       endsAt: ends,
       uid: 'ateno-booking-${booking['id']}@ateno.china',
@@ -48,15 +50,29 @@ class BookingCalendarEvent {
   }
 }
 
+enum BookingCalendarChoice { apple, google, outlook }
+
 class BookingCalendarService {
   BookingCalendarService._();
   static final instance = BookingCalendarService._();
 
-  String _icsDate(DateTime dt) {
+  static const _appleCalendar = MethodChannel('com.ateno/apple_calendar');
+
+  String _two(int n) => n.toString().padLeft(2, '0');
+
+  /// Google Calendar TEMPLATE dates: `YYYYMMDDTHHMMSSZ`.
+  String googleDateStamp(DateTime dt) {
     final u = dt.toUtc();
-    String two(int n) => n.toString().padLeft(2, '0');
-    return '${u.year}${two(u.month)}${two(u.day)}T${two(u.hour)}${two(u.minute)}${two(u.second)}Z';
+    return '${u.year}${_two(u.month)}${_two(u.day)}T${_two(u.hour)}${_two(u.minute)}${_two(u.second)}Z';
   }
+
+  /// Outlook compose links reject milliseconds; keep `YYYY-MM-DDTHH:mm:ssZ`.
+  String outlookDateStamp(DateTime dt) {
+    final u = dt.toUtc();
+    return '${u.year}-${_two(u.month)}-${_two(u.day)}T${_two(u.hour)}:${_two(u.minute)}:${_two(u.second)}Z';
+  }
+
+  String _icsDate(DateTime dt) => googleDateStamp(dt);
 
   String buildIcs(BookingCalendarEvent event) {
     final stamp = _icsDate(DateTime.now().toUtc());
@@ -86,62 +102,166 @@ class BookingCalendarService {
     ].join('\r\n');
   }
 
-  /// Apple Calendar / any ICS-capable app (also Outlook desktop via share).
-  Future<void> addToAppleCalendar(BookingCalendarEvent event) async {
+  /// Opens Apple's event editor on iOS. Falls back to an `.ics` file share
+  /// (file-only — no text payload) on other platforms or if the channel fails.
+  ///
+  /// When [serverIcs] is provided (from `GET /bookings/:id/calendar.ics`), that
+  /// payload is preferred for the file fallback so calendar apps match the
+  /// backend event.
+  ///
+  /// Returns `true` when the user saved / shared the event.
+  Future<bool> addToAppleCalendar(
+    BookingCalendarEvent event, {
+    Rect? sharePositionOrigin,
+    String? serverIcs,
+  }) async {
+    if (Platform.isIOS) {
+      try {
+        final outcome = await _appleCalendar.invokeMethod<String>(
+          'presentEvent',
+          {
+            'title': event.title,
+            'notes': event.description,
+            'location': event.location,
+            'startMs': event.startsAt.millisecondsSinceEpoch,
+            'endMs': event.endsAt.millisecondsSinceEpoch,
+          },
+        );
+        return outcome == 'saved';
+      } on PlatformException catch (e) {
+        if (e.code == 'denied' || e.code == 'busy') {
+          throw StateError(
+            e.message ?? 'Не удалось открыть Apple Calendar.',
+          );
+        }
+        // Missing native bridge / unexpected — fall through to ICS.
+      } on MissingPluginException {
+        // Fall through to ICS share.
+      }
+    }
+
     final dir = await getTemporaryDirectory();
     final file = File(
       '${dir.path}/ateno-booking-${event.uid.hashCode.abs()}.ics',
     );
-    await file.writeAsString(buildIcs(event), flush: true);
+    await file.writeAsString(
+      serverIcs?.trim().isNotEmpty == true ? serverIcs! : buildIcs(event),
+      flush: true,
+    );
     await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(file.path, mimeType: 'text/calendar')],
+        files: [
+          XFile(
+            file.path,
+            mimeType: 'text/calendar',
+            name: 'ateno-booking.ics',
+          ),
+        ],
         subject: event.title,
-        text: 'Добавьте бронирование Ateno в календарь',
+        sharePositionOrigin: sharePositionOrigin,
       ),
     );
+    return true;
   }
 
   Uri googleCalendarUri(BookingCalendarEvent event) {
-    String fmt(DateTime dt) {
-      final u = dt.toUtc();
-      String two(int n) => n.toString().padLeft(2, '0');
-      return '${u.year}${two(u.month)}${two(u.day)}T${two(u.hour)}${two(u.minute)}${two(u.second)}Z';
-    }
     return Uri.https('calendar.google.com', '/calendar/render', {
       'action': 'TEMPLATE',
       'text': event.title,
-      'dates': '${fmt(event.startsAt)}/${fmt(event.endsAt)}',
+      'dates':
+          '${googleDateStamp(event.startsAt)}/${googleDateStamp(event.endsAt)}',
       'details': event.description,
       'location': event.location,
-      'sf': 'true',
-      'output': 'xml',
     });
   }
 
-  Uri outlookCalendarUri(BookingCalendarEvent event) {
-    return Uri.https('outlook.live.com', '/calendar/0/deeplink/compose', {
+  /// Consumer Outlook.com compose deeplink.
+  Uri outlookLiveCalendarUri(BookingCalendarEvent event) {
+    return _outlookComposeUri(
+      host: 'outlook.live.com',
+      path: '/calendar/0/deeplink/compose',
+      event: event,
+    );
+  }
+
+  /// Microsoft 365 / work Outlook compose deeplink.
+  Uri outlookOfficeCalendarUri(BookingCalendarEvent event) {
+    return _outlookComposeUri(
+      host: 'outlook.office.com',
+      path: '/calendar/0/deeplink/compose',
+      event: event,
+    );
+  }
+
+  /// Alternate path used by some Outlook web clients.
+  Uri outlookLiveAltCalendarUri(BookingCalendarEvent event) {
+    return _outlookComposeUri(
+      host: 'outlook.live.com',
+      path: '/calendar/deeplink/compose',
+      event: event,
+    );
+  }
+
+  Uri outlookCalendarUri(BookingCalendarEvent event) =>
+      outlookLiveCalendarUri(event);
+
+  Uri _outlookComposeUri({
+    required String host,
+    required String path,
+    required BookingCalendarEvent event,
+  }) {
+    return Uri.https(host, path, {
       'path': '/calendar/action/compose',
       'rru': 'addevent',
       'subject': event.title,
       'body': event.description,
       'location': event.location,
-      'startdt': event.startsAt.toUtc().toIso8601String(),
-      'enddt': event.endsAt.toUtc().toIso8601String(),
+      'startdt': outlookDateStamp(event.startsAt),
+      'enddt': outlookDateStamp(event.endsAt),
+      'allday': 'false',
     });
   }
 
   Future<void> addToGoogleCalendar(BookingCalendarEvent event) async {
-    final uri = googleCalendarUri(event);
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      throw StateError('Не удалось открыть Google Calendar.');
-    }
+    await _openExternalUris(
+      [googleCalendarUri(event)],
+      errorLabel: 'Google Calendar',
+    );
   }
 
   Future<void> addToOutlookCalendar(BookingCalendarEvent event) async {
-    final uri = outlookCalendarUri(event);
-    if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-      throw StateError('Не удалось открыть Outlook Calendar.');
+    await _openExternalUris(
+      [
+        outlookLiveCalendarUri(event),
+        outlookLiveAltCalendarUri(event),
+        outlookOfficeCalendarUri(event),
+      ],
+      errorLabel: 'Outlook',
+    );
+  }
+
+  /// Tries each URI with external + platform launch modes until one succeeds.
+  Future<void> _openExternalUris(
+    List<Uri> uris, {
+    required String errorLabel,
+  }) async {
+    Object? lastError;
+    for (final uri in uris) {
+      for (final mode in const [
+        LaunchMode.externalApplication,
+        LaunchMode.platformDefault,
+      ]) {
+        try {
+          final launched = await launchUrl(uri, mode: mode);
+          if (launched) return;
+        } catch (e) {
+          lastError = e;
+        }
+      }
     }
+    if (lastError != null) {
+      throw StateError('Не удалось открыть $errorLabel: $lastError');
+    }
+    throw StateError('Не удалось открыть $errorLabel.');
   }
 }

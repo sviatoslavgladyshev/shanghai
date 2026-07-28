@@ -51,15 +51,29 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>https</string>
+		<string>http</string>
+		<string>googlecalendar</string>
+		<string>comgooglecalendar</string>
+		<string>ms-outlook</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Ateno China needs calendar access to save your booking as an event.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Ateno China needs calendar access to save your booking as an event.</string>
+	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+	<string>Ateno China needs calendar access to save your booking as an event.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Ateno needs camera access to scan your room and generate design suggestions.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Ateno China uses your location to build a route to the selected place.</string>
+	<string>Ateno China uses your location to show nearby places and build routes.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Ateno needs microphone access for video capture when scanning your room.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
