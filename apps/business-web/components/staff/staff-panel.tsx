@@ -21,6 +21,7 @@ import { roleLabel } from "@/components/workspace/role-labels";
 import { Button, Card, Input, Label } from "@/components/ui";
 import { PortalApiError, apiFetch } from "@/lib/api";
 import { useBusiness, type BusinessRole } from "@/lib/business-context";
+import { canManageMembers, grantableRoles } from "@/lib/permissions";
 import { statusLabel, statusTone } from "@/lib/staff-labels";
 import { dateFnsLocale, useLocale, useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -74,19 +75,6 @@ type ConfirmKind =
   | { type: "remove"; member: Member }
   | { type: "revoke"; invitation: Invitation };
 
-function canManageMembers(role?: string, permissions: string[] = []) {
-  return (
-    role === "owner" ||
-    role === "admin" ||
-    permissions.includes("*") ||
-    permissions.includes("members.manage")
-  );
-}
-
-function grantableRoles(role?: string): BusinessRole[] {
-  if (role === "owner") return ["admin", "manager", "staff", "viewer"];
-  return ["manager", "staff", "viewer"];
-}
 
 function invitationErrorMessage(error: unknown): string {
   if (

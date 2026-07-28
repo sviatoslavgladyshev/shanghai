@@ -15,6 +15,7 @@ import { ConfirmActionDialog, FormDialog } from "@/components/shared/form-dialog
 import { Button, Card, Input, Label } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
+import { canWriteOps } from "@/lib/permissions";
 import {
   COMMON_TIMEZONES,
   formatActiveStatus,
@@ -72,15 +73,6 @@ function defaultSchedule(): ScheduleRow[] {
   }));
 }
 
-function canWriteOps(permissions: string[], role?: string) {
-  return (
-    permissions.includes("*") ||
-    permissions.includes("operations.write") ||
-    role === "owner" ||
-    role === "admin" ||
-    role === "manager"
-  );
-}
 
 export function LocationsPanel({ enabled }: { enabled: boolean }) {
   const { locale } = useLocale();

@@ -15,6 +15,7 @@ import { ConfirmActionDialog, FormDialog } from "@/components/shared/form-dialog
 import { Button, Card, Input, Label } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
+import { canWriteOps } from "@/lib/permissions";
 import { useLocale, useT } from "@/lib/i18n";
 import {
   formatCatalogKind,
@@ -69,15 +70,6 @@ type Capabilities = {
 
 type Mode = "manual" | "ai_photo" | "photos_only";
 
-function canWriteOps(permissions: string[], role?: string) {
-  return (
-    permissions.includes("*") ||
-    permissions.includes("operations.write") ||
-    role === "owner" ||
-    role === "admin" ||
-    role === "manager"
-  );
-}
 
 function itemPrice(item: CatalogItem) {
   return item.price_minor ?? item.priceMinor ?? null;

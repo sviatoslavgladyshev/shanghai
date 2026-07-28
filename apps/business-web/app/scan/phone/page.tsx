@@ -22,6 +22,7 @@ import {
   classifyCameraError,
   type CameraFailureKind,
 } from "@/lib/camera-errors";
+import { stopScanner } from "@/lib/stop-scanner";
 import { mockApiFetch } from "@/lib/mock-api";
 import { loadRuntimeConfig, type RuntimeConfig } from "@/lib/runtime-config";
 
@@ -45,20 +46,6 @@ type PublicScanSession = {
   expires_at: string;
   business_name?: string;
 };
-
-async function stopScanner(scanner: Html5Qrcode | null) {
-  if (!scanner) return;
-  try {
-    await scanner.stop();
-  } catch {
-    // already stopped
-  }
-  try {
-    scanner.clear();
-  } catch {
-    // ignore
-  }
-}
 
 async function probeScanSession(token: string, config: RuntimeConfig): Promise<PublicScanSession> {
   if (config.authMode === "mock") {

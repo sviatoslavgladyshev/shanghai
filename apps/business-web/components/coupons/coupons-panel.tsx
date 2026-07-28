@@ -15,6 +15,7 @@ import { ConfirmActionDialog, FormDialog } from "@/components/shared/form-dialog
 import { Button, Card, Input, Label } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
+import { canWriteOps } from "@/lib/permissions";
 import { useLocale, useT } from "@/lib/i18n";
 import {
   couponBenefitLabel,
@@ -69,15 +70,6 @@ const emptyForm = {
   totalRedemptionLimit: "",
 };
 
-function canWriteOps(permissions: string[], role?: string) {
-  return (
-    permissions.includes("*") ||
-    permissions.includes("operations.write") ||
-    role === "owner" ||
-    role === "admin" ||
-    role === "manager"
-  );
-}
 
 function toLocalInput(iso?: string | null) {
   if (!iso) return "";
