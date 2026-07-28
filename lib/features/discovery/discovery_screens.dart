@@ -9,32 +9,16 @@ import 'package:liquid_glass_widgets/liquid_glass_renderer.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show LightweightLiquidGlass;
 
-import '../../core/auth/cognito_auth_service.dart';
-import '../../core/config/legal_config.dart';
 import '../../core/theme/theme.dart';
 import '../../l10n/app_strings.dart';
 import '../../data/discovery/business.dart';
 import '../../data/discovery/discovery_event_tracker.dart';
 import '../../data/discovery/discovery_repository.dart';
 import '../../data/platform/platform_api.dart';
-import '../../services/push_notification_service.dart';
-import '../../services/theme_mode_service.dart';
-import '../../ui/screens/auth/auth_required_prompt.dart';
-import '../../ui/screens/profile/settings_screen.dart';
-import '../../ui/screens/shared/main_tab_controller.dart';
-import '../../ui/screens/shared/privacy_policy_screen.dart';
-import '../../ui/screens/shared/terms_of_service_screen.dart';
-import '../../ui/widgets/buttons/toggle.dart';
 import '../../ui/widgets/loaders/custom_loader.dart';
-import '../../ui/widgets/misc/slide_route.dart';
-import '../../ui/widgets/modals/confirm_dialog.dart';
-import '../../ui/widgets/profile/avatar_edit_flow.dart';
-import '../../ui/widgets/profile/editable_avatar.dart';
 import 'amap_map_view.dart';
-import 'app_language.dart';
-import 'discovery_interests.dart';
+import 'discovery_chrome.dart';
 import 'discovery_preferences.dart';
-import 'profile_avatar_service.dart';
 import 'user_location.dart';
 import '../platform/booking_flow_screen.dart';
 import '../platform/coupon_screens.dart' show CouponDiscoveryScreen;
@@ -43,7 +27,8 @@ import '../platform/messaging_screens.dart' show ConversationsScreen;
 import '../platform/my_bookings_screen.dart' show MyBookingsScreen;
 import '../platform/platform_route.dart';
 
-part 'discovery_profile_screen.dart';
+export 'discovery_profile_screen.dart';
+
 part 'discovery_guide_content.dart';
 part 'discovery_home_screen.dart';
 part 'business_detail_screen.dart';
@@ -53,4 +38,3 @@ part 'saved_places_screen.dart';
 part 'trips_screen.dart';
 part 'useful_china_screen.dart';
 part 'discovery_shared_widgets.dart';
-part 'discovery_glass.dart';

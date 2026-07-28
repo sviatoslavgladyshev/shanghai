@@ -19,11 +19,7 @@ enum AppLanguage {
     AppLanguage.zh => '简体中文',
   };
 
-  static const supportedLocales = [
-    Locale('ru'),
-    Locale('en'),
-    Locale('zh'),
-  ];
+  static const supportedLocales = [Locale('ru'), Locale('en'), Locale('zh')];
 
   static AppLanguage fromCode(String? raw) {
     switch (raw?.trim().toLowerCase()) {

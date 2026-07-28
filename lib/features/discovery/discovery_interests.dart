@@ -177,7 +177,9 @@ Set<String> expandInterestTokens(Iterable<String> raw) {
     if (t.isEmpty) continue;
     out.add(t);
     for (final group in _kInterestAliasGroups) {
-      if (group.any((alias) => alias == t || t.contains(alias) || alias.contains(t))) {
+      if (group.any(
+        (alias) => alias == t || t.contains(alias) || alias.contains(t),
+      )) {
         out.addAll(group);
       }
     }

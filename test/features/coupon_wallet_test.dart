@@ -1,8 +1,12 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mvp/data/platform/platform_models.dart';
 import 'package:mvp/features/discovery/app_language.dart';
 import 'package:mvp/features/discovery/discovery_preferences.dart';
+import 'package:mvp/features/discovery/discovery_screens.dart'
+    show BusinessDetailScreen, BusinessMapScreen;
+import 'package:mvp/features/platform/business_navigation.dart';
 import 'package:mvp/features/platform/coupon_ui.dart';
 import 'package:mvp/features/platform/liquid_platform_ui.dart';
 import 'package:mvp/features/platform/messaging_ui.dart';
@@ -17,6 +21,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     dotenv.testLoad(fileInput: 'APP_ENV=dev_preview\n');
     await ThemeModeService.initialize();
+    BusinessNavigation.configure(
+      detail: (b) => BusinessDetailScreen(business: b),
+      map: (b) => BusinessMapScreen(business: b),
+    );
   });
 
   setUp(() async {
@@ -29,6 +37,27 @@ void main() {
     await tester.pumpWidget(const MyApp(home: CouponWalletScreen()));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+  }
+
+  /// Detail body is a lazy [ListView]; lower sections sit below the default
+  /// 800×600 test surface until scrolled into the cache extent.
+  Future<void> openCouponDetails(WidgetTester tester) async {
+    await tester.tap(find.byType(CouponWalletCard));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> revealDetailSection(WidgetTester tester, Finder finder) async {
+    await tester.scrollUntilVisible(
+      finder,
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(CouponDetailsScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     await tester.pumpAndSettle();
   }
 
@@ -54,9 +83,7 @@ void main() {
     tester,
   ) async {
     await pumpWallet(tester);
-
-    await tester.tap(find.byType(CouponWalletCard));
-    await tester.pumpAndSettle();
+    await openCouponDetails(tester);
 
     expect(find.text('Детали купона'), findsOneWidget);
     expect(find.text('−20%'), findsWidgets);
@@ -65,16 +92,20 @@ void main() {
     expect(find.text('Скопировать код'), findsOneWidget);
     expect(find.text('Увеличить QR'), findsOneWidget);
     expect(find.text('Показать QR-код'), findsNothing);
+
+    await revealDetailSection(tester, find.byType(CouponActionsSection));
+    expect(find.byType(CouponActionsSection), findsOneWidget);
     expect(find.text('Действия'), findsOneWidget);
     expect(find.text('Добавить напоминание'), findsOneWidget);
   });
 
   testWidgets('enlarge QR opens presentation', (tester) async {
     await pumpWallet(tester);
-    await tester.tap(find.byType(CouponWalletCard));
-    await tester.pumpAndSettle();
+    await openCouponDetails(tester);
 
-    await tester.tap(find.text('Увеличить QR'));
+    final enlarge = find.text('Увеличить QR');
+    await revealDetailSection(tester, enlarge);
+    await tester.tap(enlarge);
     await tester.pumpAndSettle();
 
     expect(find.text('Закрыть'), findsOneWidget);

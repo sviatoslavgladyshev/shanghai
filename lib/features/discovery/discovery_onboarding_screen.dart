@@ -290,7 +290,9 @@ class _DiscoveryOnboardingScreenState extends State<DiscoveryOnboardingScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(child: _StepDots(current: _step, total: _steps)),
+              Center(
+                child: _StepDots(current: _step, total: _steps),
+              ),
               const SizedBox(height: 12),
               Expanded(
                 child: AnimatedSwitcher(
@@ -317,11 +319,7 @@ class _DiscoveryOnboardingScreenState extends State<DiscoveryOnboardingScreen> {
               Row(
                 children: [
                   if (_step > 0) ...[
-                    AppBackButton(
-                      onTap: _back,
-                      size: 52,
-                      borderRadius: 14,
-                    ),
+                    AppBackButton(onTap: _back, size: 52, borderRadius: 14),
                     const SizedBox(width: 10),
                   ],
                   Expanded(
@@ -592,10 +590,26 @@ class _OnboardingPhotoCard extends StatelessWidget {
   });
 
   static const _greyscale = ColorFilter.matrix(<double>[
-    0.2126, 0.7152, 0.0722, 0, 0,
-    0.2126, 0.7152, 0.0722, 0, 0,
-    0.2126, 0.7152, 0.0722, 0, 0,
-    0, 0, 0, 1, 0,
+    0.2126,
+    0.7152,
+    0.0722,
+    0,
+    0,
+    0.2126,
+    0.7152,
+    0.0722,
+    0,
+    0,
+    0.2126,
+    0.7152,
+    0.0722,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
   ]);
 
   @override
@@ -651,10 +665,7 @@ class _OnboardingPhotoCard extends StatelessWidget {
                       ),
                     );
                     if (selected) return photo;
-                    return ColorFiltered(
-                      colorFilter: _greyscale,
-                      child: photo,
-                    );
+                    return ColorFiltered(colorFilter: _greyscale, child: photo);
                   },
                 ),
                 const DecoratedBox(
@@ -662,10 +673,7 @@ class _OnboardingPhotoCard extends StatelessWidget {
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0x00000000),
-                        Color(0x99000000),
-                      ],
+                      colors: [Color(0x00000000), Color(0x99000000)],
                     ),
                   ),
                 ),

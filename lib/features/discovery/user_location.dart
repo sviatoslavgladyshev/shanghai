@@ -61,8 +61,7 @@ class UserLocation extends ChangeNotifier {
 
       if (switchCity) {
         final nearest = _nearestCity(position.latitude, position.longitude);
-        if (nearest != null &&
-            nearest != DiscoveryPreferences.instance.city) {
+        if (nearest != null && nearest != DiscoveryPreferences.instance.city) {
           await DiscoveryPreferences.instance.setCity(nearest);
         }
       }
@@ -106,16 +105,12 @@ class UserLocation extends ChangeNotifier {
     return best;
   }
 
-  static double distanceKm(
-    double lat1,
-    double lng1,
-    double lat2,
-    double lng2,
-  ) {
+  static double distanceKm(double lat1, double lng1, double lat2, double lng2) {
     const earthKm = 6371.0;
     final dLat = _rad(lat2 - lat1);
     final dLng = _rad(lng2 - lng1);
-    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+    final a =
+        math.sin(dLat / 2) * math.sin(dLat / 2) +
         math.cos(_rad(lat1)) *
             math.cos(_rad(lat2)) *
             math.sin(dLng / 2) *

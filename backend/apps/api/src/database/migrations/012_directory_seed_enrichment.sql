@@ -1,5 +1,6 @@
--- Enrich seeded commerce businesses so Flutter directory / booking / coupons share one ID space.
--- Ensure demo businesses exist even when seed.ts was never run in this environment.
+-- Legacy local/staging commerce fixtures (same IDs as database/seed.ts).
+-- Production retires these via 022_retire_commerce_demo_seed.sql.
+-- Prefer `npm run db:seed` for local demo data going forward.
 INSERT INTO businesses(id,legal_name,public_name,verification_state,category,city,address,description,timezone)
 VALUES
   ('10000000-0000-4000-8000-000000000001','Yuyuan Cloud Hospitality Co.','Чайный дом Юйюань','APPROVED','Кафе','Шанхай','上海市黄浦区方浜中路265号','Спокойный чайный дом рядом с садом Юйюань.','Asia/Shanghai'),

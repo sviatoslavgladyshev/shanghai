@@ -7,13 +7,13 @@ import 'package:flutter/widgets.dart';
 ///   rect 1: x=70 y=70  w=60 h=25 rx=12 opacity=0.7
 ///   rect 2: x=60 y=105 w=80 h=25 rx=12
 ///
-/// Gradient: deep teal → clear sky blue.
+/// Gradient: black → near-black (matches app primary).
 class AtenoLogo extends StatelessWidget {
   /// Logical size of the widget (both width & height).
   final double size;
 
   /// When provided, the logo bars are drawn in this solid colour instead of
-  /// the default teal→sky gradient. Pass [Colors.white] for light-on-dark
+  /// the default black gradient. Pass [Colors.white] for light-on-dark
   /// surfaces such as the onboarding screen header.
   final Color? color;
 
@@ -52,7 +52,7 @@ class _AtenoLogoPainter extends CustomPainter {
       final gradient = ui.Gradient.linear(
         Offset.zero,
         Offset(size.width, size.height),
-        const [Color(0xFF0F766E), Color(0xFF0284C7)],
+        const [Color(0xFF000000), Color(0xFF1C1C1E)],
       );
       topPaint = Paint()..shader = gradient;
       bottomPaint = Paint()..shader = gradient;

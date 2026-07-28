@@ -42,6 +42,10 @@ List<Business> _withDistances(
   return mapped;
 }
 
+/// Fixed demo UUIDs from backend seed migrations — never treat as real listings.
+bool _isCommerceDemoBusinessId(String? id) =>
+    id == kDemoTeaHouseId || id == kDemoWellnessId || id == kDemoCafeId;
+
 abstract interface class DiscoveryRepository {
   List<Business> businesses({String? city, String query = ''});
 
@@ -284,6 +288,7 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       final rows = data is List ? data : const [];
       _items = rows
           .whereType<Map>()
+          .where((row) => !_isCommerceDemoBusinessId(row['id']?.toString()))
           .map(_mapDirectoryRow)
           .toList(growable: false);
       _applyFacets(facets);
@@ -512,6 +517,7 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       final rows = raw is List ? raw : const [];
       var items = rows
           .whereType<Map>()
+          .where((row) => !_isCommerceDemoBusinessId(row['id']?.toString()))
           .map(_mapDirectoryRow)
           .toList(growable: false);
       if (_userLat != null && _userLng != null) {

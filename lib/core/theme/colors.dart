@@ -9,9 +9,9 @@ class AppColors {
   static const Color primary = Color(0xFF000000); // light-mode brand black
   static const Color primaryLight = Color(0xFF1C1C1E); // pressed near-black
 
-  // ── Accent (Ateno brand gradient endpoints) ──────────────
-  static const Color accent = Color(0xFF0F766E); // deep teal
-  static const Color accentAlt = Color(0xFF0284C7); // clear sky blue
+  // ── Accent (interactive / selected chrome — matches primary) ─
+  static const Color accent = Color(0xFF000000);
+  static const Color accentAlt = Color(0xFF1C1C1E);
 
   // ── Surfaces ─────────────────────────────────────────────
   static const Color background = Color(0xFFFFFFFF);

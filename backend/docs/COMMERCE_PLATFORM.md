@@ -27,6 +27,10 @@ Run Flutter with the generated CDK outputs:
 flutter run --dart-define-from-file=.env.json
 ```
 
+`npm run db:seed` is for **local/dev only**. Production must not
+re-seed the fixed demo business UUIDs; migration
+`022_retire_commerce_demo_seed.sql` retires them from public discovery.
+
 Run the portal:
 
 ```bash

@@ -1,4 +1,36 @@
-part of 'discovery_screens.dart';
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart';
+import 'package:hugeicons/hugeicons.dart';
+
+import '../../core/auth/cognito_auth_service.dart';
+import '../../core/config/legal_config.dart';
+import '../../core/theme/theme.dart';
+import '../../data/discovery/discovery_repository.dart';
+import '../../data/platform/platform_api.dart';
+import '../../l10n/app_strings.dart';
+import '../../services/push_notification_service.dart';
+import '../../services/theme_mode_service.dart';
+import '../../ui/screens/auth/auth_required_prompt.dart';
+import '../../ui/screens/profile/settings_screen.dart';
+import '../../ui/screens/shared/main_tab_controller.dart';
+import '../../ui/screens/shared/privacy_policy_screen.dart';
+import '../../ui/screens/shared/terms_of_service_screen.dart';
+import '../../ui/widgets/buttons/toggle.dart';
+import '../../ui/widgets/loaders/custom_loader.dart';
+import '../../ui/widgets/misc/slide_route.dart';
+import '../../ui/widgets/modals/confirm_dialog.dart';
+import '../../ui/widgets/profile/avatar_edit_flow.dart';
+import '../../ui/widgets/profile/editable_avatar.dart';
+import 'app_language.dart';
+import 'discovery_chrome.dart';
+import 'discovery_interests.dart';
+import 'discovery_preferences.dart';
+import 'discovery_screens.dart' show BusinessCard;
+import 'profile_avatar_service.dart';
+
+part 'profile_reviews.dart';
 
 /// Compact app version shown on the About screen (matches pubspec).
 const String _kProfileAppVersion = '1.0.2';
@@ -152,7 +184,10 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen>
     }
 
     if (!mounted) return;
-    await Navigator.push(context, _glassPageRoute(const SettingsScreen()));
+    await Navigator.push(
+      context,
+      discoveryGlassPageRoute(const SettingsScreen()),
+    );
   }
 
   Future<void> _openSignIn() {
@@ -249,7 +284,7 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen>
                         ),
                         onTap: () => Navigator.push(
                           context,
-                          _glassPageRoute(const _SavedPlacesScreen()),
+                          discoveryGlassPageRoute(const _SavedPlacesScreen()),
                         ),
                       ),
                       _ProfileGroupedRow(
@@ -259,7 +294,7 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen>
                         subtitle: strings.profileMyReviewsSubtitle,
                         onTap: () => Navigator.push(
                           context,
-                          _glassPageRoute(
+                          discoveryGlassPageRoute(
                             const _ProfileDetailScreen(
                               kind: _ProfileDetailKind.myReviews,
                             ),
@@ -312,7 +347,7 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen>
                         ),
                         onTap: () => Navigator.push(
                           context,
-                          _glassPageRoute(
+                          discoveryGlassPageRoute(
                             const _ProfileDetailScreen(
                               kind: _ProfileDetailKind.city,
                             ),
@@ -329,7 +364,7 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen>
                         ),
                         onTap: () => Navigator.push(
                           context,
-                          _glassPageRoute(
+                          discoveryGlassPageRoute(
                             const _ProfileDetailScreen(
                               kind: _ProfileDetailKind.language,
                             ),
@@ -367,7 +402,7 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen>
                         }(),
                         onTap: () => Navigator.push(
                           context,
-                          _glassPageRoute(
+                          discoveryGlassPageRoute(
                             const _ProfileDetailScreen(
                               kind: _ProfileDetailKind.notifications,
                             ),
@@ -390,7 +425,7 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen>
                     subtitle: strings.profilePrivacySubtitle,
                     onTap: () => Navigator.push(
                       context,
-                      _glassPageRoute(
+                      discoveryGlassPageRoute(
                         const _ProfileDetailScreen(
                           kind: _ProfileDetailKind.privacy,
                         ),
@@ -403,7 +438,7 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen>
                     title: strings.profileHelp,
                     onTap: () => Navigator.push(
                       context,
-                      _glassPageRoute(
+                      discoveryGlassPageRoute(
                         const _ProfileDetailScreen(
                           kind: _ProfileDetailKind.help,
                         ),
@@ -416,7 +451,7 @@ class _DiscoveryProfileScreenState extends State<DiscoveryProfileScreen>
                     title: strings.profileAbout,
                     onTap: () => Navigator.push(
                       context,
-                      _glassPageRoute(
+                      discoveryGlassPageRoute(
                         const _ProfileDetailScreen(
                           kind: _ProfileDetailKind.about,
                         ),
@@ -480,7 +515,7 @@ class _ProfileIdentityCard extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: _GlassSurface(
+        child: DiscoveryGlassSurface(
           key: const ValueKey('profile-identity-card'),
           radius: 28,
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
@@ -525,7 +560,7 @@ class _ProfileIdentityCard extends StatelessWidget {
                 Semantics(
                   button: true,
                   label: strings.profileSignInSemantics,
-                  child: _GlassButton(
+                  child: DiscoveryGlassButton(
                     key: const ValueKey('profile-sign-in'),
                     label: strings.profileSignIn,
                     icon: HugeIcons.strokeRoundedArrowRight01,
@@ -558,7 +593,7 @@ class _ProfileTripCard extends StatelessWidget {
     return Semantics(
       label:
           '${strings.profileAboutYou}. ${strings.profileDestinationCity}: $city. ${strings.profileInterests}: $interestText',
-      child: _GlassSurface(
+      child: DiscoveryGlassSurface(
         key: const ValueKey('profile-trip-card'),
         radius: 28,
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
@@ -698,7 +733,7 @@ class _ProfileGroupedSection extends StatelessWidget {
     final theme = context.appTheme;
     if (children.isEmpty) return const SizedBox.shrink();
 
-    return _GlassSurface(
+    return DiscoveryGlassSurface(
       radius: 26,
       padding: EdgeInsets.zero,
       child: Column(
@@ -856,7 +891,7 @@ class _ProfileDetailScreen extends StatelessWidget {
             bottom: false,
             child: Column(
               children: [
-                _GlassHeader(
+                DiscoveryGlassHeader(
                   title: _title(strings),
                   onBack: () => Navigator.pop(context),
                 ),
@@ -886,21 +921,21 @@ class _ProfileDetailScreen extends StatelessWidget {
             text: 'Каталог и рекомендации будут учитывать выбранный город.',
           ),
           const SizedBox(height: 18),
-          ..._liveCities().map(
+          ...discoveryLiveCities().map(
             (city) => _ProfileChoiceRow(
               label: discoveryCityLabel(city),
               selected: city == preferences.city,
               onTap: () {
                 preferences.setCity(city);
-                _message(
+                showDiscoveryMessage(
                   context,
                   '${strings.profileDestinationCity}: ${discoveryCityLabel(city)}',
                 );
               },
             ),
           ),
-          if (_liveCities().isEmpty)
-            const _EmptyCard(
+          if (discoveryLiveCities().isEmpty)
+            const DiscoveryEmptyCard(
               'Городов пока нет',
               'Города появятся автоматически, когда бизнесы присоединятся к платформе.',
             ),
@@ -920,7 +955,7 @@ class _ProfileDetailScreen extends StatelessWidget {
               selected: language == preferences.language,
               onTap: () {
                 preferences.setLanguage(language);
-                _message(
+                showDiscoveryMessage(
                   context,
                   '${AppStrings.forCode(language.code).profileLanguageSaved}: ${language.displayName}',
                 );
@@ -962,7 +997,7 @@ class _ProfileDetailScreen extends StatelessWidget {
             text: strings.profilePrivacyLocalBody,
           ),
           const SizedBox(height: 18),
-          _GlassButton(
+          DiscoveryGlassButton(
             key: const ValueKey('profile-clear-local-data'),
             label: strings.profileClearLocalData,
             icon: HugeIcons.strokeRoundedDelete02,
@@ -978,7 +1013,10 @@ class _ProfileDetailScreen extends StatelessWidget {
               await DiscoveryPreferences.instance.clear();
               DiscoveryRepositories.current.clearSaved();
               if (context.mounted) {
-                _message(context, strings.profileClearLocalDataDone);
+                showDiscoveryMessage(
+                  context,
+                  strings.profileClearLocalDataDone,
+                );
               }
             },
           ),
@@ -995,8 +1033,8 @@ class _ProfileDetailScreen extends StatelessWidget {
         ];
       case _ProfileDetailKind.about:
         return [
-          _GlassSurface(
-            radius: _glassCardRadius,
+          DiscoveryGlassSurface(
+            radius: discoveryGlassCardRadius,
             padding: const EdgeInsets.all(20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1011,20 +1049,20 @@ class _ProfileDetailScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          _GlassListRow(
+          DiscoveryGlassListRow(
             icon: HugeIcons.strokeRoundedShield01,
             label: strings.profilePrivacyPolicy,
             onTap: () => Navigator.push(
               context,
-              _glassPageRoute(const PrivacyPolicyScreen()),
+              discoveryGlassPageRoute(const PrivacyPolicyScreen()),
             ),
           ),
-          _GlassListRow(
+          DiscoveryGlassListRow(
             icon: HugeIcons.strokeRoundedLicense,
             label: strings.profileTermsOfUse,
             onTap: () => Navigator.push(
               context,
-              _glassPageRoute(const TermsOfServiceScreen()),
+              discoveryGlassPageRoute(const TermsOfServiceScreen()),
             ),
           ),
           const SizedBox(height: 8),
@@ -1045,8 +1083,8 @@ class _ProfileIntro extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => _GlassSurface(
-    radius: _glassCardRadius,
+  Widget build(BuildContext context) => DiscoveryGlassSurface(
+    radius: discoveryGlassCardRadius,
     padding: const EdgeInsets.all(20),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1079,8 +1117,8 @@ class _ProfileInfoCard extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => _GlassSurface(
-    radius: _glassCardRadius,
+  Widget build(BuildContext context) => DiscoveryGlassSurface(
+    radius: discoveryGlassCardRadius,
     padding: const EdgeInsets.all(18),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1118,7 +1156,7 @@ class _ProfileChoiceRow extends StatelessWidget {
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
-      child: _GlassSurface(
+      child: DiscoveryGlassSurface(
         radius: 24,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
@@ -1165,8 +1203,8 @@ class _PushNotificationPreferences extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _GlassSurface(
-              radius: _glassCardRadius,
+            DiscoveryGlassSurface(
+              radius: discoveryGlassCardRadius,
               padding: const EdgeInsets.all(18),
               child: Row(
                 children: [
@@ -1209,7 +1247,7 @@ class _PushNotificationPreferences extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             if (!granted)
-              _GlassButton(
+              DiscoveryGlassButton(
                 key: const ValueKey('profile-enable-push'),
                 label: denied
                     ? strings.profileOpenNotificationSettings
@@ -1222,7 +1260,7 @@ class _PushNotificationPreferences extends StatelessWidget {
                   }
                   final allowed = await push.requestPermission();
                   if (!context.mounted) return;
-                  _message(
+                  showDiscoveryMessage(
                     context,
                     allowed
                         ? strings.profilePushPermissionUpdated
@@ -1232,14 +1270,17 @@ class _PushNotificationPreferences extends StatelessWidget {
               ),
             if (status == PushPermissionStatus.unknown) ...[
               const SizedBox(height: 8),
-              _GlassButton(
+              DiscoveryGlassButton(
                 key: const ValueKey('profile-deny-push'),
                 label: strings.profileDeclinePush,
                 icon: HugeIcons.strokeRoundedCancel01,
                 onTap: () async {
                   await push.markPermissionDenied();
                   if (context.mounted) {
-                    _message(context, strings.profilePushPermissionUpdated);
+                    showDiscoveryMessage(
+                      context,
+                      strings.profilePushPermissionUpdated,
+                    );
                   }
                 },
               ),
@@ -1299,7 +1340,7 @@ class _HelpFaqListState extends State<_HelpFaqList> {
               onTap: () => setState(() {
                 _expandedIndex = _expandedIndex == i ? null : i;
               }),
-              child: _GlassSurface(
+              child: DiscoveryGlassSurface(
                 radius: 24,
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
                 child: Column(
@@ -1353,7 +1394,7 @@ class _AppearanceSheet extends StatelessWidget {
             onTap: () {},
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-              child: _GlassSurface(
+              child: DiscoveryGlassSurface(
                 radius: 28,
                 padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
                 child: Column(
@@ -1401,7 +1442,7 @@ class _SavedPlacesScreen extends StatelessWidget {
         bottom: false,
         child: Column(
           children: [
-            _GlassHeader(
+            DiscoveryGlassHeader(
               title: strings.profileSavedPlaces,
               onBack: () => Navigator.pop(context),
             ),
@@ -1417,7 +1458,7 @@ class _SavedPlacesScreen extends StatelessWidget {
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 40),
                     children: [
                       if (savedBusinesses.isEmpty)
-                        const _EmptyCard(
+                        const DiscoveryEmptyCard(
                           'Пока ничего нет',
                           'Сохраняйте места из каталога — они появятся здесь.',
                         )

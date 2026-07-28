@@ -1,5 +1,6 @@
--- Seed bookable services, locations, schedules, and coupons for demo businesses.
--- Required because ECS only runs migrations, not seed.ts.
+-- Legacy bookable fixtures for demo businesses (see 012).
+-- Production retires these via 022_retire_commerce_demo_seed.sql.
+-- Prefer `npm run db:seed` for local demo data going forward.
 
 INSERT INTO business_locations(id,business_id,name,address,capacity,slot_interval_minutes)
 VALUES

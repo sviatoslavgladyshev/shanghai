@@ -40,12 +40,15 @@ await pool.query(
    ON CONFLICT(id) DO NOTHING`
 );
 await pool.query(`
-  INSERT INTO businesses(id,legal_name,public_name,verification_state,category,city,address,description,timezone)
+  -- Local/dev only. Production migration 022 marks these DELETED; do not run seed against prod.
+  INSERT INTO businesses(id,legal_name,public_name,status,verification_state,category,city,address,description,timezone)
   VALUES
-    ('10000000-0000-4000-8000-000000000001','Yuyuan Cloud Hospitality Co.','Чайный дом Юйюань','APPROVED','Кафе','Шанхай','上海市黄浦区方浜中路265号','Спокойный чайный дом рядом с садом Юйюань.','Asia/Shanghai'),
-    ('10000000-0000-4000-8000-000000000002','Shanghai Aurora Wellness Co.','Aurora Wellness','APPROVED','Клиники','Шанхай','上海市静安区示例路88号','Спа и wellness в Цзинъане.','Asia/Shanghai')
+    ('10000000-0000-4000-8000-000000000001','Yuyuan Cloud Hospitality Co.','Чайный дом Юйюань','ACTIVE','APPROVED','Кафе','Шанхай','上海市黄浦区方浜中路265号','Спокойный чайный дом рядом с садом Юйюань.','Asia/Shanghai'),
+    ('10000000-0000-4000-8000-000000000002','Shanghai Aurora Wellness Co.','Aurora Wellness','ACTIVE','APPROVED','Клиники','Шанхай','上海市静安区示例路88号','Спа и wellness в Цзинъане.','Asia/Shanghai')
   ON CONFLICT(id) DO UPDATE SET
     public_name=excluded.public_name,
+    status='ACTIVE',
+    verification_state=excluded.verification_state,
     category=excluded.category,
     city=excluded.city,
     address=excluded.address,
@@ -101,7 +104,12 @@ await pool.query(`
     ('50000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','{"ru":"−20% на чайную церемонию","en":"20% off tea ceremony"}','{}','PERCENTAGE_DISCOUNT','ACTIVE',20,null,'CNY',10000,1,now()-interval '1 day',now()+interval '30 days',true,true),
     ('50000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000002','{"ru":"Скидка ¥50","en":"¥50 off"}','{}','FIXED_AMOUNT_DISCOUNT','ACTIVE',null,5000,'CNY',30000,2,now()-interval '1 day',now()+interval '14 days',false,true),
     ('50000000-0000-4000-8000-000000000003','10000000-0000-4000-8000-000000000001','{"ru":"Летнее предложение","en":"Summer offer"}','{}','PERCENTAGE_DISCOUNT','EXPIRED',10,null,'CNY',0,1,now()-interval '60 days',now()-interval '30 days',false,false)
-  ON CONFLICT(id) DO NOTHING;
+  ON CONFLICT(id) DO UPDATE SET
+    status=excluded.status,
+    active=excluded.active,
+    starts_at=excluded.starts_at,
+    expires_at=excluded.expires_at,
+    title=excluded.title;
 
   INSERT INTO bookings(id,customer_id,business_id,location_id,service_id,starts_at,ends_at,timezone,
     party_size,customer_name,language_preference,status,confirmation_code,subtotal_minor,discount_minor,total_minor,currency,idempotency_key)

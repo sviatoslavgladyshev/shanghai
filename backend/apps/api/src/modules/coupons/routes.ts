@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool, inTransaction } from "../../database/pool.js";
+import { COMMERCE_DEMO_BUSINESS_ID_SQL } from "../../lib/commerce-demo.js";
 import { ApiError } from "../../lib/errors.js";
 import { requireUser } from "../../plugins/auth.js";
 import { createNotificationEvent, requireBusinessAccess, requireBusinessPermission } from "../commerce/support.js";
@@ -99,6 +100,8 @@ export async function couponRoutes(app:FastifyInstance){
          FROM coupons c
          JOIN businesses b ON b.id = c.business_id
         WHERE c.active AND c.status='ACTIVE' AND now() BETWEEN c.starts_at AND c.expires_at
+          AND b.status = 'ACTIVE'
+          AND b.id NOT IN (${COMMERCE_DEMO_BUSINESS_ID_SQL})
           AND ($2::uuid IS NULL OR c.business_id=$2) AND c.deleted_at IS NULL
         ORDER BY c.expires_at LIMIT $3`,
       [request.auth?.sub??null,query.businessId??null,query.limit]);

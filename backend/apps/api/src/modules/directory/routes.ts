@@ -6,8 +6,15 @@ import {
   scoreConsumerBusiness,
   sortByScoreDesc,
 } from "../../lib/business-ranking.js";
+import { COMMERCE_DEMO_BUSINESS_ID_SQL } from "../../lib/commerce-demo.js";
 import { expandInterestTokens } from "../../lib/discovery-interests.js";
 import { loadEngagementWindows } from "../../lib/discovery-engagement.js";
+
+/** Public directory: active businesses only, never migration/seed demo fixtures. */
+const PUBLIC_BUSINESS_FILTER = `
+  b.status = 'ACTIVE'
+  AND b.id NOT IN (${COMMERCE_DEMO_BUSINESS_ID_SQL})
+`;
 
 /**
  * Public discovery directory — commerce businesses customers can book,
@@ -27,11 +34,7 @@ export async function directoryRoutes(app: FastifyInstance) {
       .parse(request.query);
 
     const values: unknown[] = [];
-    const whereSql = `
-      (b.status IS NULL OR lower(b.status::text) NOT IN ('deleted','suspended','rejected'))
-    `;
-
-    let filter = whereSql;
+    let filter = PUBLIC_BUSINESS_FILTER;
     const rawQ = query.q?.trim() ?? "";
     const hasQuery = rawQ.length > 0;
     let textScoreExpr = "0::float8";
@@ -213,7 +216,8 @@ export async function directoryRoutes(app: FastifyInstance) {
               (SELECT count(*)::int FROM business_catalogs c WHERE c.business_id=b.id AND c.status='PUBLISHED') AS catalogs_count,
               (SELECT count(*)::int FROM coupons cp WHERE cp.business_id=b.id AND cp.active=true AND cp.status='ACTIVE' AND cp.expires_at>now()) AS coupons_count
          FROM businesses b
-        WHERE b.id=$1`,
+        WHERE b.id=$1
+          AND ${PUBLIC_BUSINESS_FILTER}`,
       [businessId],
     );
     const row = list.rows[0];
@@ -286,7 +290,7 @@ export async function directoryRoutes(app: FastifyInstance) {
       `SELECT coalesce(nullif(trim(b.city), ''), 'Другой город') AS value,
               count(*)::int AS count
          FROM businesses b
-        WHERE (b.status IS NULL OR lower(b.status::text) NOT IN ('deleted','suspended','rejected'))
+        WHERE ${PUBLIC_BUSINESS_FILTER}
         GROUP BY 1
         ORDER BY count DESC, value ASC
         LIMIT 40`,
@@ -295,7 +299,7 @@ export async function directoryRoutes(app: FastifyInstance) {
       `SELECT coalesce(nullif(trim(b.category), ''), 'Бизнес') AS value,
               count(*)::int AS count
          FROM businesses b
-        WHERE (b.status IS NULL OR lower(b.status::text) NOT IN ('deleted','suspended','rejected'))
+        WHERE ${PUBLIC_BUSINESS_FILTER}
         GROUP BY 1
         ORDER BY count DESC, value ASC
         LIMIT 40`,

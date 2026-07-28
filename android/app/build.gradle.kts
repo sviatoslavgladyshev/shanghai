@@ -28,12 +28,26 @@ android {
         compose = true
     }
 
+    // Release signing is optional for local debug builds. Require all four
+    // values from key.properties only when assembling a signed release.
+    val releaseKeyAlias = keyProperties["keyAlias"] as String?
+    val releaseKeyPassword = keyProperties["keyPassword"] as String?
+    val releaseStoreFile = keyProperties["storeFile"] as String?
+    val releaseStorePassword = keyProperties["storePassword"] as String?
+    val hasReleaseSigning =
+        !releaseKeyAlias.isNullOrBlank() &&
+            !releaseKeyPassword.isNullOrBlank() &&
+            !releaseStoreFile.isNullOrBlank() &&
+            !releaseStorePassword.isNullOrBlank()
+
     signingConfigs {
-        create("release") {
-            keyAlias = keyProperties["keyAlias"] as String
-            keyPassword = keyProperties["keyPassword"] as String
-            storeFile = file(keyProperties["storeFile"] as String)
-            storePassword = keyProperties["storePassword"] as String
+        if (hasReleaseSigning) {
+            create("release") {
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+            }
         }
     }
 
@@ -51,7 +65,13 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (keyPropertiesFile.exists()) {
+                throw GradleException(
+                    "android/key.properties is incomplete. Set keyAlias, keyPassword, storeFile, and storePassword for release builds.",
+                )
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

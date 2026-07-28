@@ -4,7 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mvp/data/platform/platform_models.dart';
 import 'package:mvp/features/discovery/app_language.dart';
 import 'package:mvp/features/discovery/discovery_preferences.dart';
+import 'package:mvp/features/discovery/discovery_screens.dart'
+    show BusinessDetailScreen, BusinessMapScreen;
 import 'package:mvp/features/platform/booking_ui.dart';
+import 'package:mvp/features/platform/business_navigation.dart';
 import 'package:mvp/features/platform/platform_screens.dart';
 import 'package:mvp/services/theme_mode_service.dart';
 import 'package:mvp/ui/my_app.dart';
@@ -16,6 +19,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     dotenv.testLoad(fileInput: 'APP_ENV=dev_preview\n');
     await ThemeModeService.initialize();
+    BusinessNavigation.configure(
+      detail: (b) => BusinessDetailScreen(business: b),
+      map: (b) => BusinessMapScreen(business: b),
+    );
   });
 
   setUp(() async {

@@ -601,9 +601,9 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
                     end: Alignment.bottomRight,
                     stops: [0.0, 0.45, 1.0],
                     colors: [
-                      Color(0xFF0D9488),
-                      Color(0xFF0F766E),
-                      Color(0xFF134E4A),
+                      Color(0xFF111111),
+                      Color(0xFF000000),
+                      Color(0xFF1C1C1E),
                     ],
                   ),
                 ),

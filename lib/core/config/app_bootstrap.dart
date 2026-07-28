@@ -4,9 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show Color, PaintingBinding;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
-import '../../services/theme_mode_service.dart';
-import '../../services/push_notification_service.dart';
 import '../../data/discovery/discovery_repository.dart';
+import '../../features/discovery/discovery_screens.dart'
+    show BusinessDetailScreen, BusinessMapScreen;
+import '../../features/platform/business_navigation.dart';
+import '../../services/push_notification_service.dart';
+import '../../services/theme_mode_service.dart';
 import 'api_config.dart';
 import 'app_environment.dart';
 
@@ -17,6 +20,11 @@ Future<void> bootstrapApp() async {
   ApiConfig.baseUrl;
   PaintingBinding.instance.imageCache.maximumSize = 300;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 120 * 1024 * 1024;
+
+  BusinessNavigation.configure(
+    detail: (b) => BusinessDetailScreen(business: b),
+    map: (b) => BusinessMapScreen(business: b),
+  );
 
   await ThemeModeService.initialize();
   await PushNotificationService.instance.initialize();

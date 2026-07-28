@@ -118,31 +118,43 @@ class HttpPlatformApi implements PlatformApi {
     String? idempotencyKey,
     bool requireAuth = true,
   }) async {
-    final token = await CognitoAuthService.instance.accessToken();
-    if (requireAuth && token == null) {
-      throw const PlatformApiException(
-        'AUTH_REQUIRED',
-        'Войдите в аккаунт Cognito.',
-        401,
-      );
+    String? token;
+    if (requireAuth) {
+      token = await CognitoAuthService.instance.accessToken();
+      if (token == null) {
+        throw const PlatformApiException(
+          'AUTH_REQUIRED',
+          'Войдите в аккаунт Cognito.',
+          401,
+        );
+      }
+    } else {
+      try {
+        token = await CognitoAuthService.instance.accessToken();
+      } catch (_) {
+        token = null;
+      }
     }
     final base = Uri.parse(ApiConfig.endpoint(path));
     final uri = query == null ? base : base.replace(queryParameters: query);
     final request = http.Request(method, uri)
-      ..headers['content-type'] = 'application/json'
+      ..headers['accept'] = 'application/json'
       ..headers['accept-language'] = _acceptLanguage;
+    // Only set JSON content-type when there is a body. Fastify rejects
+    // `Content-Type: application/json` with an empty body (GET/POST no-payload).
+    if (body != null) {
+      request.headers['content-type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
     if (token != null) {
       request.headers['authorization'] = 'Bearer $token';
     }
     if (idempotencyKey != null) {
       request.headers['idempotency-key'] = idempotencyKey;
     }
-    if (body != null) request.body = jsonEncode(body);
     final streamed = await _client.send(request);
     final response = await http.Response.fromStream(streamed);
-    final decoded = response.body.isEmpty
-        ? <String, dynamic>{}
-        : jsonDecode(response.body);
+    final decoded = decodePlatformApiBody(response);
     if (response.statusCode >= 400) {
       final error = decoded is Map ? decoded['error'] as Map? : null;
       throw PlatformApiException(
@@ -152,5 +164,26 @@ class HttpPlatformApi implements PlatformApi {
       );
     }
     return decoded is Map ? decoded['data'] : decoded;
+  }
+}
+
+/// Parses an API JSON body. Non-JSON (CloudFront/ALB HTML error pages) become
+/// [PlatformApiException] instead of [FormatException].
+dynamic decodePlatformApiBody(http.Response response) {
+  final raw = response.body;
+  if (raw.isEmpty) return <String, dynamic>{};
+  try {
+    return jsonDecode(raw);
+  } on FormatException {
+    final preview = raw.trimLeft();
+    final looksLikeHtml =
+        preview.startsWith('<!') || preview.toLowerCase().startsWith('<html');
+    throw PlatformApiException(
+      looksLikeHtml ? 'NON_JSON_HTML' : 'NON_JSON_RESPONSE',
+      looksLikeHtml
+          ? 'Сервер вернул HTML вместо JSON (часто во время деплоя).'
+          : 'Сервер вернул не-JSON ответ.',
+      response.statusCode,
+    );
   }
 }
