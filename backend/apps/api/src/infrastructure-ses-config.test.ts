@@ -37,11 +37,9 @@ describe("infrastructure SES wiring", () => {
     expect(stackSource).not.toContain("migrationEnvironment.INVITATION_FROM_EMAIL");
   });
 
-  it("limits API task SES permission to the Sydney sender identity ARN", () => {
+  it("limits API task SES permission to the configured From address", () => {
     expect(stackSource).toContain("actions: [\"ses:SendEmail\"]");
-    expect(stackSource).toContain(
-      "`arn:${this.partition}:ses:${sesRegion}:${this.account}:identity/${invitationFromEmail}`"
-    );
+    expect(stackSource).toContain("\"ses:FromAddress\": invitationFromEmail");
   });
 
   it("sets dev deployment defaults for SES mode and sender", () => {

@@ -120,6 +120,12 @@ export const en: Messages = {
     expired: "Expired",
     scheduled: "Scheduled",
   },
+  verification: {
+    badge: "Verification: {label}",
+    pending: "Pending",
+    approved: "Verified",
+    rejected: "Rejected",
+  },
   pages: {
     overview: {
       title: "Overview",
@@ -201,6 +207,18 @@ export const en: Messages = {
       themeDark: "Dark",
       themeSystem: "System",
       languageHint: "Choose the language for the business portal.",
+      securityHint: "Password, sign-out, and account deletion.",
+      changePassword: "Change password",
+      changePasswordHint: "Opens password recovery. You will need the code from your email.",
+      signOutHint: "End the session on this device.",
+      deleteAccount: "Delete account",
+      deleteAccountHint:
+        "Permanently deletes your login. This cannot be undone.",
+      deleteAccountConfirmTitle: "Delete account?",
+      deleteAccountConfirmBody:
+        "Your account will be permanently deleted. You will lose access to all businesses linked to this login.",
+      deleteAccountConfirm: "Delete forever",
+      deletingAccount: "Deleting…",
     },
     scan: {
       title: "Scanner",
@@ -222,15 +240,19 @@ export const en: Messages = {
     title: "Help",
     continueSetup: "Continue setup",
     tour: "Interface tour",
-    welcomeTitle: "Welcome to Ateno Business",
-    welcomeBody: "A short tour of overview, bookings, scanner, and settings.",
+    welcomeTitle: "Quick cabinet tour",
+    welcomeBody:
+      "Sign-up is done — this short tour shows bookings, scanner, and settings in your dashboard.",
     startTour: "Start tour",
+    later: "Later",
+    welcomeIntro:
+      "This is not registration or business setup — just a quick look at the interface.",
   },
   setup: {
     title: "Complete your profile",
     readyTitle: "Profile looks complete",
-    readyBody: "Optional setup steps are done.",
-    body: "Finish optional steps to unlock bookings and guest discovery.",
+    readyBody: "Your business is ready to welcome guests.",
+    body: "Add a few details so guests can find you, book, and come back.",
     progress: "{done} of {total} complete",
     expand: "Expand",
     collapse: "Collapse",
@@ -238,6 +260,62 @@ export const en: Messages = {
     optional: "Optional",
     trialActive: "Trial active until {date}",
     trialStarted: "Your free trial has started",
+    steps: {
+      profileDetails: {
+        title: "Business profile",
+        description:
+          "A clear name, phone, and story help guests trust you and choose your place.",
+        action: "Complete profile",
+      },
+      location: {
+        title: "Locations",
+        description:
+          "Show where you are so guests can discover you on the map and navigate with ease.",
+        action: "Add location",
+      },
+      hours: {
+        title: "Opening hours",
+        description:
+          "Publish when you are open so guests book at times you can actually serve them.",
+        action: "Set hours",
+      },
+      service: {
+        title: "Services",
+        description:
+          "List what guests can book — tables, treatments, rooms — and start taking demand.",
+        action: "Add service",
+      },
+      availability: {
+        title: "Availability",
+        description:
+          "Control capacity and slots so you fill seats without overbooking.",
+        action: "Set availability",
+      },
+      catalog: {
+        title: "Catalog",
+        description:
+          "Add photos and offerings that make guests want to visit before they arrive.",
+        action: "Add catalog",
+      },
+      booking: {
+        title: "Bookings",
+        description:
+          "See upcoming visits in one place and greet every guest prepared.",
+        action: "Open bookings",
+      },
+      team: {
+        title: "Team",
+        description:
+          "Invite staff so the whole team can manage bookings and guests together.",
+        action: "Invite teammate",
+      },
+      coupon: {
+        title: "Coupons",
+        description:
+          "Create offers that bring first-time guests in and keep regulars coming back.",
+        action: "Create coupon",
+      },
+    },
   },
   onboarding: {
     eyebrow: "Business setup",
@@ -247,6 +325,13 @@ export const en: Messages = {
     creating: "Creating…",
     startingTrial: "Finishing…",
     finish: "Finish & go to home",
+    ownerNameTitle: "What is your name?",
+    ownerNameHint: "Your first name is shown to your team. We never invent a name from your email.",
+    ownerFirstNameLabel: "First name",
+    ownerLastNameLabel: "Last name",
+    ownerNameContinue: "Continue",
+    ownerNameSaving: "Saving…",
+    ownerNameLabel: "Your name",
     nameTitle: "What is your business called?",
     nameHint: "This name appears to guests and your team.",
     nameLabel: "Business name",
@@ -268,6 +353,14 @@ export const en: Messages = {
     timezoneHint: "Booking times use this timezone.",
     timezoneLabel: "Timezone",
     footer: "© {year} Ateno. All rights reserved.",
+    import: {
+      chooseTitle: "How would you like to start?",
+      chooseMap: "Find your business on the map", chooseMapHint: "Search for an existing place and import its details.", chooseManual: "Create profile manually", chooseManualHint: "Enter your business details yourself.", chooseResume: "Continue unfinished profile", chooseResumeHint: "Pick up where you left off.", recommended: "Recommended",
+      findTitle: "Find your business", findBody: "Search by business name or address.", searchPlaceholder: "Search businesses", cityLabel: "City", searchButton: "Search", useLocation: "Use my location", searching: "Searching…", empty: "No businesses found. Try another search.", error: "Something went wrong. Please try again.", retry: "Retry", select: "Select",
+      confirmTitle: "Confirm location", confirmBody: "Drag the marker if the location needs adjusting.", moveMarker: "Map preview is unavailable. The selected coordinates will be used.", originalCoords: "Original coordinates", adjustedCoords: "Adjusted coordinates", searchAgain: "Search again", confirmLocation: "Confirm location",
+      reviewTitle: "Review business details", reviewBody: "Check imported details and complete the required fields.", importedBadge: "Imported from map", nameRu: "Business name (Russian)", nameZh: "Business name (Chinese)", nameEn: "Business name (English)", address: "Address", phone: "Phone", category: "Category", contactEmail: "Contact email", descriptionRu: "Description (Russian)", fieldRequired: "This field is required.", emailInvalid: "Enter a valid email address.",
+      claimTitle: "Claim this business", claimBody: "Ownership has not been verified. You can request a review now or later.", claimPendingNote: "Claims are reviewed before ownership is confirmed.", smsUnavailable: "SMS verification is currently unavailable.", licenceOptional: "Business licence or supporting note (optional)", submitClaim: "Submit an ownership claim", finishImport: "Finish import", importing: "Importing…",
+    },
     categories: {
       restaurant: "Restaurant",
       cafe: "Café",
@@ -398,6 +491,12 @@ export const ru: Messages = {
     expired: "Истёк",
     scheduled: "Запланирован",
   },
+  verification: {
+    badge: "Проверка: {label}",
+    pending: "Ожидает проверки",
+    approved: "Проверено",
+    rejected: "Отклонено",
+  },
   pages: {
     overview: {
       title: "Обзор",
@@ -479,6 +578,19 @@ export const ru: Messages = {
       themeDark: "Тёмная",
       themeSystem: "Системная",
       languageHint: "Выберите язык интерфейса бизнес-портала.",
+      securityHint: "Пароль, выход и удаление аккаунта.",
+      changePassword: "Сменить пароль",
+      changePasswordHint:
+        "Откроется страница восстановления пароля. Потребуется код из письма.",
+      signOutHint: "Завершить сеанс на этом устройстве.",
+      deleteAccount: "Удалить аккаунт",
+      deleteAccountHint:
+        "Безвозвратно удаляет ваш вход. Это действие нельзя отменить.",
+      deleteAccountConfirmTitle: "Удалить аккаунт?",
+      deleteAccountConfirmBody:
+        "Аккаунт будет удалён навсегда. Вы потеряете доступ ко всем бизнесам, связанным с этим входом.",
+      deleteAccountConfirm: "Удалить навсегда",
+      deletingAccount: "Удаляем…",
     },
     scan: {
       title: "Сканер",
@@ -500,15 +612,19 @@ export const ru: Messages = {
     title: "Справка",
     continueSetup: "Продолжить настройку",
     tour: "Обзор интерфейса",
-    welcomeTitle: "Добро пожаловать в Ateno Business",
-    welcomeBody: "Короткий тур по обзору, бронированиям, сканеру и настройкам.",
+    welcomeTitle: "Краткий тур по кабинету",
+    welcomeBody:
+      "Регистрация уже позади — сейчас покажем, где в кабинете бронирования, сканер и настройки.",
     startTour: "Начать обзор",
+    later: "Позже",
+    welcomeIntro:
+      "Это не регистрация и не настройка бизнеса — короткий обзор интерфейса, чтобы быстрее ориентироваться в кабинете.",
   },
   setup: {
     title: "Завершите профиль",
     readyTitle: "Профиль выглядит готовым",
-    readyBody: "Необязательные шаги выполнены.",
-    body: "Завершите необязательные шаги для бронирований и гостей.",
+    readyBody: "Бизнес готов принимать гостей.",
+    body: "Добавьте детали, чтобы гости находили вас, бронировали и возвращались.",
     progress: "{done} из {total} выполнено",
     expand: "Развернуть",
     collapse: "Свернуть",
@@ -516,6 +632,62 @@ export const ru: Messages = {
     optional: "необязательно",
     trialActive: "Пробный период до {date}",
     trialStarted: "Пробный период начат",
+    steps: {
+      profileDetails: {
+        title: "Профиль бизнеса",
+        description:
+          "Понятное название, телефон и описание помогают гостям доверять вам и выбрать именно вас.",
+        action: "Заполнить профиль",
+      },
+      location: {
+        title: "Локации",
+        description:
+          "Покажите, где вы находитесь — гости найдут вас на карте и легко доберутся.",
+        action: "Добавить локацию",
+      },
+      hours: {
+        title: "Часы работы",
+        description:
+          "Опубликуйте график, чтобы гости бронировали в удобное для вас время.",
+        action: "Указать часы",
+      },
+      service: {
+        title: "Услуги",
+        description:
+          "Расскажите, что можно забронировать — столики, процедуры, номера — и начните принимать спрос.",
+        action: "Добавить услугу",
+      },
+      availability: {
+        title: "Доступность",
+        description:
+          "Настройте вместимость и слоты, чтобы заполнять зал без перегруза.",
+        action: "Настроить слоты",
+      },
+      catalog: {
+        title: "Каталог",
+        description:
+          "Добавьте фото и предложения, которые захочется увидеть ещё до визита.",
+        action: "Добавить каталог",
+      },
+      booking: {
+        title: "Бронирования",
+        description:
+          "Держите ближайшие визиты в одном месте и встречайте каждого гостя подготовленными.",
+        action: "Открыть бронирования",
+      },
+      team: {
+        title: "Команда",
+        description:
+          "Пригласите сотрудников, чтобы вместе вести бронирования и гостей.",
+        action: "Пригласить в команду",
+      },
+      coupon: {
+        title: "Купоны",
+        description:
+          "Создайте акции, которые приводят новых гостей и возвращают постоянных.",
+        action: "Создать купон",
+      },
+    },
   },
   onboarding: {
     eyebrow: "Настройка бизнеса",
@@ -525,6 +697,13 @@ export const ru: Messages = {
     creating: "Создаём…",
     startingTrial: "Завершаем…",
     finish: "Завершить и перейти домой",
+    ownerNameTitle: "Как вас зовут?",
+    ownerNameHint: "Имя увидит команда. Мы не берём его из email.",
+    ownerFirstNameLabel: "Имя",
+    ownerLastNameLabel: "Фамилия",
+    ownerNameContinue: "Продолжить",
+    ownerNameSaving: "Сохраняем…",
+    ownerNameLabel: "Ваше имя",
     nameTitle: "Как называется ваш бизнес?",
     nameHint: "Это имя увидят гости и команда.",
     nameLabel: "Название",
@@ -546,6 +725,13 @@ export const ru: Messages = {
     timezoneHint: "Времена бронирований используют этот пояс.",
     timezoneLabel: "Часовой пояс",
     footer: "© {year} Ateno. Все права защищены.",
+    import: {
+      chooseTitle: "Как вы хотите начать?", chooseMap: "Найти бизнес на карте", chooseMapHint: "Найдите существующее место и импортируйте его данные.", chooseManual: "Создать профиль вручную", chooseManualHint: "Введите данные бизнеса самостоятельно.", chooseResume: "Продолжить незавершённый профиль", chooseResumeHint: "Продолжите с того места, где остановились.", recommended: "Рекомендуем",
+      findTitle: "Найдите свой бизнес", findBody: "Ищите по названию или адресу.", searchPlaceholder: "Поиск бизнеса", cityLabel: "Город", searchButton: "Искать", useLocation: "Использовать моё местоположение", searching: "Поиск…", empty: "Ничего не найдено. Попробуйте другой запрос.", error: "Что-то пошло не так. Попробуйте ещё раз.", retry: "Повторить", select: "Выбрать",
+      confirmTitle: "Подтвердите местоположение", confirmBody: "Перетащите маркер, если нужно скорректировать точку.", moveMarker: "Предпросмотр карты недоступен. Будут использованы выбранные координаты.", originalCoords: "Исходные координаты", adjustedCoords: "Скорректированные координаты", searchAgain: "Искать снова", confirmLocation: "Подтвердить местоположение",
+      reviewTitle: "Проверьте данные бизнеса", reviewBody: "Проверьте импортированные данные и заполните обязательные поля.", importedBadge: "Импортировано с карты", nameRu: "Название (русский)", nameZh: "Название (китайский)", nameEn: "Название (английский)", address: "Адрес", phone: "Телефон", category: "Категория", contactEmail: "Контактный email", descriptionRu: "Описание (русский)", fieldRequired: "Обязательное поле.", emailInvalid: "Введите корректный email.",
+      claimTitle: "Подтвердите право на бизнес", claimBody: "Право собственности ещё не проверено. Вы можете отправить заявку сейчас или позже.", claimPendingNote: "Заявки проверяются перед подтверждением права собственности.", smsUnavailable: "Проверка по SMS сейчас недоступна.", licenceOptional: "Лицензия бизнеса или пояснение (необязательно)", submitClaim: "Отправить заявку на подтверждение", finishImport: "Завершить импорт", importing: "Импортируем…",
+    },
     categories: {
       restaurant: "Ресторан",
       cafe: "Кафе",
@@ -676,6 +862,12 @@ export const zhHans: Messages = {
     expired: "已过期",
     scheduled: "已安排",
   },
+  verification: {
+    badge: "验证: {label}",
+    pending: "待审核",
+    approved: "已验证",
+    rejected: "已拒绝",
+  },
   pages: {
     overview: {
       title: "总览",
@@ -757,6 +949,17 @@ export const zhHans: Messages = {
       themeDark: "深色",
       themeSystem: "跟随系统",
       languageHint: "选择商家后台界面语言。",
+      securityHint: "密码、退出登录与注销账号。",
+      changePassword: "修改密码",
+      changePasswordHint: "将打开找回密码流程，需要邮箱验证码。",
+      signOutHint: "结束此设备上的登录会话。",
+      deleteAccount: "注销账号",
+      deleteAccountHint: "永久删除您的登录账号，此操作不可撤销。",
+      deleteAccountConfirmTitle: "确认注销账号？",
+      deleteAccountConfirmBody:
+        "账号将被永久删除，您将失去与此登录关联的所有商家访问权限。",
+      deleteAccountConfirm: "永久删除",
+      deletingAccount: "正在删除…",
     },
     scan: {
       title: "扫码",
@@ -778,15 +981,19 @@ export const zhHans: Messages = {
     title: "帮助",
     continueSetup: "继续设置",
     tour: "界面导览",
-    welcomeTitle: "欢迎使用 Ateno 商家端",
-    welcomeBody: "快速了解总览、预约、扫码和设置。",
+    welcomeTitle: "快速了解工作台",
+    welcomeBody:
+      "注册已完成 — 接下来带您看看预约、扫码和设置在哪里。",
     startTour: "开始导览",
+    later: "稍后",
+    welcomeIntro:
+      "这不是注册或商家资料设置，只是一次简短的界面导览，帮您更快上手工作台。",
   },
   setup: {
     title: "完善商家资料",
     readyTitle: "资料已基本完善",
-    readyBody: "可选设置已完成。",
-    body: "完成可选步骤即可更好地接受预约并触达客人。",
+    readyBody: "您的商家已准备好接待客人。",
+    body: "补充关键信息，让客人更容易找到您、完成预约并再次光临。",
     progress: "已完成 {done}/{total}",
     expand: "展开",
     collapse: "收起",
@@ -794,6 +1001,53 @@ export const zhHans: Messages = {
     optional: "可选",
     trialActive: "试用期至 {date}",
     trialStarted: "试用已开始",
+    steps: {
+      profileDetails: {
+        title: "商家资料",
+        description: "清晰的名称、电话和介绍能提升信任，帮助客人选择您。",
+        action: "完善资料",
+      },
+      location: {
+        title: "门店位置",
+        description: "展示您的位置，方便客人在地图上发现并顺利到达。",
+        action: "添加门店",
+      },
+      hours: {
+        title: "营业时间",
+        description: "公布营业时间，让客人在您可接待的时段预约。",
+        action: "设置时间",
+      },
+      service: {
+        title: "服务项目",
+        description: "列出可预约的服务——桌位、护理、客房——开始承接需求。",
+        action: "添加服务",
+      },
+      availability: {
+        title: "可预约时段",
+        description: "设置容量与时段，避免超订并提高上座率。",
+        action: "设置时段",
+      },
+      catalog: {
+        title: "图册与菜单",
+        description: "添加照片与推荐，让客人在到店前就心动。",
+        action: "添加图册",
+      },
+      booking: {
+        title: "预约管理",
+        description: "在一处查看即将到店的客人，从容接待每一位。",
+        action: "打开预约",
+      },
+      team: {
+        title: "团队",
+        description: "邀请同事一起管理预约与客人沟通。",
+        action: "邀请成员",
+      },
+      coupon: {
+        title: "优惠券",
+        description: "用优惠吸引新客，并让老客愿意再次光临。",
+        action: "创建优惠",
+      },
+    },
   },
   onboarding: {
     eyebrow: "商家设置",
@@ -803,6 +1057,13 @@ export const zhHans: Messages = {
     creating: "创建中…",
     startingTrial: "完成中…",
     finish: "完成并进入首页",
+    ownerNameTitle: "您的姓名是？",
+    ownerNameHint: "名字会显示给团队——不会从邮箱自动生成。",
+    ownerFirstNameLabel: "名",
+    ownerLastNameLabel: "姓",
+    ownerNameContinue: "继续",
+    ownerNameSaving: "保存中…",
+    ownerNameLabel: "您的姓名",
     nameTitle: "商家名称是什么？",
     nameHint: "客人和团队都会看到这个名称。",
     nameLabel: "商家名称",
@@ -824,6 +1085,13 @@ export const zhHans: Messages = {
     timezoneHint: "预约时间将使用此时区。",
     timezoneLabel: "时区",
     footer: "© {year} Ateno。保留所有权利。",
+    import: {
+      chooseTitle: "您想如何开始？", chooseMap: "在地图上查找您的商家", chooseMapHint: "搜索已有地点并导入其信息。", chooseManual: "手动创建资料", chooseManualHint: "自行填写商家信息。", chooseResume: "继续未完成的资料", chooseResumeHint: "从上次中断处继续。", recommended: "推荐",
+      findTitle: "查找您的商家", findBody: "按商家名称或地址搜索。", searchPlaceholder: "搜索商家", cityLabel: "城市", searchButton: "搜索", useLocation: "使用我的位置", searching: "搜索中…", empty: "未找到商家，请尝试其他搜索条件。", error: "出现问题，请重试。", retry: "重试", select: "选择",
+      confirmTitle: "确认位置", confirmBody: "如需调整位置，请拖动标记。", moveMarker: "地图预览不可用，将使用所选坐标。", originalCoords: "原始坐标", adjustedCoords: "调整后坐标", searchAgain: "重新搜索", confirmLocation: "确认位置",
+      reviewTitle: "核对商家信息", reviewBody: "核对导入的信息并填写必填字段。", importedBadge: "从地图导入", nameRu: "商家名称（俄语）", nameZh: "商家名称（中文）", nameEn: "商家名称（英语）", address: "地址", phone: "电话", category: "类别", contactEmail: "联系邮箱", descriptionRu: "简介（俄语）", fieldRequired: "此项为必填。", emailInvalid: "请输入有效的邮箱地址。",
+      claimTitle: "认领此商家", claimBody: "所有权尚未验证，您可以现在或稍后提交审核申请。", claimPendingNote: "认领申请会在所有权确认前接受审核。", smsUnavailable: "短信验证暂不可用。", licenceOptional: "营业执照或说明（可选）", submitClaim: "提交所有权认领", finishImport: "完成导入", importing: "导入中…",
+    },
     categories: {
       restaurant: "餐厅",
       cafe: "咖啡馆",

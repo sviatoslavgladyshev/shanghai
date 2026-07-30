@@ -55,16 +55,14 @@ function ConfiguredProviders({
   );
 
   return (
-    <ThemeProvider>
-      <CognitoAuthProvider config={config}>
-        <QueryClientProvider client={queryClient}>
-          <BusinessProvider>
-            <LocaleSync />
-            {children}
-          </BusinessProvider>
-        </QueryClientProvider>
-      </CognitoAuthProvider>
-    </ThemeProvider>
+    <CognitoAuthProvider config={config}>
+      <QueryClientProvider client={queryClient}>
+        <BusinessProvider>
+          <LocaleSync />
+          {children}
+        </BusinessProvider>
+      </QueryClientProvider>
+    </CognitoAuthProvider>
   );
 }
 
@@ -95,16 +93,18 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   return (
     <LocaleProvider>
-      {configurationError ? (
-        <BootError
-          message={configurationError}
-          onRetry={() => setReloadKey((value) => value + 1)}
-        />
-      ) : !config ? (
-        <BootLoading />
-      ) : (
-        <ConfiguredProviders config={config}>{children}</ConfiguredProviders>
-      )}
+      <ThemeProvider>
+        {configurationError ? (
+          <BootError
+            message={configurationError}
+            onRetry={() => setReloadKey((value) => value + 1)}
+          />
+        ) : !config ? (
+          <BootLoading />
+        ) : (
+          <ConfiguredProviders config={config}>{children}</ConfiguredProviders>
+        )}
+      </ThemeProvider>
     </LocaleProvider>
   );
 }

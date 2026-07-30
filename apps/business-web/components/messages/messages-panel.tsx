@@ -8,7 +8,7 @@ import {
   type ChangeEvent,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { Search, SquarePen } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import {
   ConversationList,
@@ -282,7 +282,8 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
             className="h-10 w-auto"
             onClick={() => setComposeOpen((value) => !value)}
           >
-            Новое сообщение
+            <SquarePen className="h-4 w-4" aria-hidden />
+            {t("pages.messages.new")}
           </Button>
         }
       />

@@ -4,7 +4,5 @@
   "COGNITO_HOSTED_UI_DOMAIN": "https://ateno-729545760730-dev.auth.ap-east-1.amazoncognito.com",
   "COGNITO_ISSUER": "https://cognito-idp.ap-east-1.amazonaws.com/ap-east-1_8ucf69Kkb",
   "COGNITO_MOBILE_CLIENT_ID": "replace-with-mobile-client-id",
-  "SOCIAL_PROVIDERS": "",
-  "AMAP_WEB_KEY": "replace-with-amap-key",
-  "AMAP_SECURITY_CODE": "replace-with-amap-security-code"
+  "SOCIAL_PROVIDERS": ""
 }

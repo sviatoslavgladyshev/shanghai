@@ -1,16 +1,111 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
+import '../../core/config/app_environment.dart';
 import '../../data/discovery/business.dart';
+import '../../data/platform/platform_api.dart';
 
+/// AMap JS WebView keys. Production loads them from `GET /map/config` on the
+/// API (ECS env). Debug / `dev_preview` may fall back to dart-define / `.env`.
 class AmapConfiguration {
-  static const webKey = String.fromEnvironment('AMAP_WEB_KEY');
-  static const securityCode = String.fromEnvironment('AMAP_SECURITY_CODE');
+  AmapConfiguration._();
 
+  static const _webKeyDefine = String.fromEnvironment('AMAP_WEB_KEY');
+  static const _securityCodeDefine = String.fromEnvironment(
+    'AMAP_SECURITY_CODE',
+  );
+
+  static String _webKey = '';
+  static String _securityCode = '';
+  static bool _loaded = false;
+  static bool _loading = false;
+  static Object? _error;
+  static Future<void>? _inFlight;
+
+  static String get webKey => _webKey;
+  static String get securityCode => _securityCode;
   static bool get isConfigured =>
-      webKey.trim().isNotEmpty && securityCode.trim().isNotEmpty;
+      _webKey.isNotEmpty && _securityCode.isNotEmpty;
+  static bool get isLoading => _loading;
+  static Object? get error => _error;
+  static bool get isLoaded => _loaded;
+
+  /// Fetch (or reuse) map config from the API. Safe to call repeatedly.
+  static Future<void> ensureLoaded({bool force = false}) {
+    if (!force && _loaded) return Future<void>.value();
+    if (!force && _inFlight != null) return _inFlight!;
+    return _inFlight = _load().whenComplete(() {
+      _inFlight = null;
+    });
+  }
+
+  static Future<void> _load() async {
+    _loading = true;
+    _error = null;
+    try {
+      final raw = await PlatformApi().getPublic('/map/config');
+      final map = raw is Map ? Map<String, dynamic>.from(raw) : null;
+      final enabled = map?['enabled'] == true;
+      final apiWebKey = (map?['webKey'] ?? '').toString().trim();
+      final apiSecurity = (map?['securityCode'] ?? '').toString().trim();
+
+      if (enabled && apiWebKey.isNotEmpty && apiSecurity.isNotEmpty) {
+        _webKey = apiWebKey;
+        _securityCode = apiSecurity;
+      } else if (_allowLocalFallback) {
+        _applyLocalFallback();
+      } else {
+        _webKey = '';
+        _securityCode = '';
+      }
+      _loaded = true;
+    } catch (e) {
+      _error = e;
+      if (_allowLocalFallback) {
+        _applyLocalFallback();
+        _loaded = true;
+      } else {
+        _webKey = '';
+        _securityCode = '';
+        _loaded = true;
+      }
+    } finally {
+      _loading = false;
+    }
+  }
+
+  static bool get _allowLocalFallback =>
+      !kReleaseMode || AppEnvironmentConfig.allowsMockData;
+
+  static void _applyLocalFallback() {
+    final definedKey = _webKeyDefine.trim();
+    final definedCode = _securityCodeDefine.trim();
+    final envKey = dotenv.isInitialized
+        ? (dotenv.env['AMAP_WEB_KEY'] ?? '').trim()
+        : '';
+    final envCode = dotenv.isInitialized
+        ? (dotenv.env['AMAP_SECURITY_CODE'] ?? '').trim()
+        : '';
+    _webKey = definedKey.isNotEmpty ? definedKey : envKey;
+    _securityCode = definedCode.isNotEmpty ? definedCode : envCode;
+  }
+
+  /// Test / preview helper.
+  @visibleForTesting
+  static void resetForTest() {
+    _webKey = '';
+    _securityCode = '';
+    _loaded = false;
+    _loading = false;
+    _error = null;
+    _inFlight = null;
+  }
 }
 
 class AmapMapController {
@@ -57,7 +152,7 @@ class _AmapMapViewState extends State<AmapMapView> {
   @override
   void initState() {
     super.initState();
-    _controller = WebViewController()
+    _controller = _createController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0x00000000))
       ..addJavaScriptChannel(
@@ -74,8 +169,44 @@ class _AmapMapViewState extends State<AmapMapView> {
         'AtenoMapNavigation',
         onMessageReceived: (_) => widget.onBack?.call(),
       )
-      ..loadHtmlString(_mapHtml());
+      // baseUrl gives AMap a stable origin/referrer inside WebView HTML.
+      ..loadHtmlString(
+        _mapHtml(),
+        baseUrl: 'https://webapi.amap.com/',
+      );
+    _configurePlatformGeolocation(_controller);
     widget.controller?._webViewController = _controller;
+  }
+
+  WebViewController _createController() {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      WebViewPlatform.instance ??= WebKitWebViewPlatform();
+      return WebViewController.fromPlatformCreationParams(
+        WebKitWebViewControllerCreationParams(
+          allowsInlineMediaPlayback: true,
+          mediaTypesRequiringUserAction: const <PlaybackMediaTypes>{},
+        ),
+      );
+    }
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      WebViewPlatform.instance ??= AndroidWebViewPlatform();
+      return WebViewController.fromPlatformCreationParams(
+        AndroidWebViewControllerCreationParams(),
+      );
+    }
+    return WebViewController();
+  }
+
+  Future<void> _configurePlatformGeolocation(WebViewController controller) async {
+    final platform = controller.platform;
+    if (platform is AndroidWebViewController) {
+      await platform.setGeolocationPermissionsPromptCallbacks(
+        onShowPrompt: (_) async => const GeolocationPermissionsResponse(
+          allow: true,
+          retain: true,
+        ),
+      );
+    }
   }
 
   @override

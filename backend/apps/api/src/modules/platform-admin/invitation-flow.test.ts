@@ -66,7 +66,8 @@ describe("platform admin invitation routes", () => {
 
   it("maps SES delivery errors to clear API codes", () => {
     expect(routesSource).toContain("SES_SANDBOX_RECIPIENT_NOT_VERIFIED");
-    expect(routesSource).toContain("recipient must be verified in SES");
+    expect(routesSource).toContain("cannot receive invitations");
+    expect(routesSource).not.toContain("Amazon SES");
     expect(routesSource).toContain("SES_ACCESS_DENIED");
     expect(routesSource).toContain("SES_MESSAGE_REJECTED");
     expect(routesSource).toContain("SES_DELIVERY_FAILED");

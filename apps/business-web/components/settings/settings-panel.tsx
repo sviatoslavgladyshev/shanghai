@@ -13,16 +13,22 @@ import {
   Palette,
   Shield,
   Sun,
+  Trash2,
   User,
   Users,
 } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
+import { ConfirmActionDialog } from "@/components/shared/form-dialog";
 import { ErrorState } from "@/components/shared/empty-state";
 import { roleLabel } from "@/components/workspace/role-labels";
+import { LocaleFlag } from "@/components/i18n/locale-flag";
 import { Button, Card, Input, Label } from "@/components/ui";
+import { VerificationBadge } from "@/components/shared/verification-badge";
 import { apiFetch } from "@/lib/api";
+import { authErrorMessage } from "@/lib/auth-utils";
 import { useAuth } from "@/lib/auth-context";
 import { useBusiness } from "@/lib/business-context";
+import { canManageMembers, canWriteOps } from "@/lib/permissions";
 import { COMMON_TIMEZONES } from "@/lib/format-business";
 import { useT, useLocale, LOCALE_LABELS, type AppLocale } from "@/lib/i18n";
 import { LanguageMenu } from "@/components/i18n/language-menu";
@@ -51,6 +57,7 @@ type BusinessProfile = {
   phone?: string | null;
   timezone?: string | null;
   description?: string | null;
+  verificationState?: string | null;
 };
 
 type Identity = {
@@ -114,6 +121,26 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
   const [businessForm, setBusinessForm] = useState(emptyBusinessForm);
   const [businessMessage, setBusinessMessage] = useState("");
   const [businessBaseline, setBusinessBaseline] = useState(emptyBusinessForm);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  const canEditBusiness = canWriteOps(business.permissions, business.role);
+  const canManageTeam = canManageMembers(business.role, business.permissions);
+  const visibleSections = useMemo(
+    () =>
+      SECTIONS.filter((item) => {
+        if (item.id === "business") return canEditBusiness;
+        if (item.id === "team") return canManageTeam;
+        return true;
+      }),
+    [canEditBusiness, canManageTeam],
+  );
+
+  useEffect(() => {
+    if (visibleSections.some((item) => item.id === section)) return;
+    setSection(visibleSections[0]?.id ?? "profile");
+  }, [section, visibleSections]);
 
   const identity = useQuery({
     queryKey: ["identity"],
@@ -219,6 +246,16 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
       <PageHeader
         title={t("pages.settings.title")}
         description={t("pages.settings.subtitle")}
+        actions={
+          <VerificationBadge
+            state={
+              details.data?.verificationState ??
+              business.activeBusiness?.verificationState
+            }
+            variant="text"
+            withPrefix
+          />
+        }
       />
 
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
@@ -227,7 +264,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
           aria-label="Разделы настроек"
         >
           <Card className="overflow-hidden rounded-2xl border-border p-2 shadow-sm">
-            {SECTIONS.map((item) => {
+            {visibleSections.map((item) => {
               const Icon = item.icon;
               const active = section === item.id;
               return (
@@ -262,7 +299,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
               setSection(event.target.value as SettingsSection)
             }
           >
-            {SECTIONS.map((item) => (
+            {visibleSections.map((item) => (
               <option key={item.id} value={item.id}>
                 {t(item.labelKey)}
               </option>
@@ -418,10 +455,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                       )}
                       onClick={() => setLocale(item as AppLocale)}
                     >
-                      <Languages
-                        className="h-5 w-5 text-foreground"
-                        aria-hidden
-                      />
+                      <LocaleFlag locale={item} className="h-6 w-9 rounded-[4px]" />
                       <p className="m-0 mt-3 text-sm font-semibold">
                         {LOCALE_LABELS[item]}
                       </p>
@@ -443,6 +477,15 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   Публичные данные, контакты и часовой пояс.
                 </p>
               </div>
+              <VerificationBadge
+                state={
+                  details.data?.verificationState ??
+                  business.activeBusiness?.verificationState
+                }
+                variant="text"
+                withPrefix
+                className="mt-3"
+              />
               {details.isLoading ? (
                 <p className="m-0 text-sm text-muted-foreground">Загрузка…</p>
               ) : null}
@@ -600,30 +643,33 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
           {section === "security" ? (
             <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
               <div>
-                <h2 className="m-0 text-lg font-semibold">Безопасность</h2>
+                <h2 className="m-0 text-lg font-semibold">
+                  {t("pages.settings.security")}
+                </h2>
                 <p className="m-0 mt-1 text-sm text-muted-foreground">
-                  Пароль и выход из аккаунта.
+                  {t("pages.settings.securityHint")}
                 </p>
               </div>
               <div className="rounded-xl border border-border px-4 py-3">
                 <p className="m-0 text-sm font-medium text-foreground">
-                  Сменить пароль
+                  {t("pages.settings.changePassword")}
                 </p>
                 <p className="m-0 mt-1 text-sm text-muted-foreground">
-                  Откроется страница восстановления пароля. Потребуется код из
-                  письма.
+                  {t("pages.settings.changePasswordHint")}
                 </p>
                 <Link
                   href="/forgot-password"
                   className={cn(outlineLinkClass, "mt-3")}
                 >
-                  Сменить пароль
+                  {t("pages.settings.changePassword")}
                 </Link>
               </div>
               <div className="rounded-xl border border-border px-4 py-3">
-                <p className="m-0 text-sm font-medium text-foreground">Выйти</p>
+                <p className="m-0 text-sm font-medium text-foreground">
+                  {t("common.signOut")}
+                </p>
                 <p className="m-0 mt-1 text-sm text-muted-foreground">
-                  Завершить сеанс на этом устройстве.
+                  {t("pages.settings.signOutHint")}
                 </p>
                 <Button
                   type="button"
@@ -632,13 +678,66 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   onClick={() => void auth.signOut()}
                 >
                   <LogOut className="h-4 w-4" aria-hidden />
-                  Выйти
+                  {t("common.signOut")}
+                </Button>
+              </div>
+              <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3">
+                <p className="m-0 text-sm font-medium text-foreground">
+                  {t("pages.settings.deleteAccount")}
+                </p>
+                <p className="m-0 mt-1 text-sm text-muted-foreground">
+                  {t("pages.settings.deleteAccountHint")}
+                </p>
+                {deleteError ? (
+                  <p className="m-0 mt-2 text-sm text-destructive">{deleteError}</p>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-3 h-9 w-auto gap-2 rounded-xl border-destructive/40 text-destructive hover:bg-destructive/10"
+                  onClick={() => {
+                    setDeleteError("");
+                    setDeleteOpen(true);
+                  }}
+                >
+                  <Trash2 className="h-4 w-4" aria-hidden />
+                  {t("pages.settings.deleteAccount")}
                 </Button>
               </div>
             </Card>
           ) : null}
         </div>
       </div>
+
+      <ConfirmActionDialog
+        open={deleteOpen}
+        onClose={() => {
+          if (deleting) return;
+          setDeleteOpen(false);
+        }}
+        onConfirm={() => {
+          void (async () => {
+            setDeleting(true);
+            setDeleteError("");
+            try {
+              await auth.deleteAccount();
+            } catch (error) {
+              setDeleteError(authErrorMessage(error));
+              setDeleting(false);
+              setDeleteOpen(false);
+            }
+          })();
+        }}
+        title={t("pages.settings.deleteAccountConfirmTitle")}
+        description={t("pages.settings.deleteAccountConfirmBody")}
+        confirmLabel={
+          deleting
+            ? t("pages.settings.deletingAccount")
+            : t("pages.settings.deleteAccountConfirm")
+        }
+        busy={deleting}
+        destructive
+      />
     </div>
   );
 }

@@ -44,13 +44,14 @@ function applyDocumentLocale(locale: AppLocale) {
 }
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
-  const [locale, setLocaleState] = useState<AppLocale>("en");
+  const [locale, setLocaleState] = useState<AppLocale>(() => {
+    if (typeof window === "undefined") return "en";
+    return readStoredLocale() ?? browserLocale();
+  });
 
   useEffect(() => {
-    const stored = readStoredLocale() ?? browserLocale();
-    setLocaleState(stored);
-    applyDocumentLocale(stored);
-  }, []);
+    applyDocumentLocale(locale);
+  }, [locale]);
 
   const setLocale = useCallback((next: AppLocale) => {
     setLocaleState(next);

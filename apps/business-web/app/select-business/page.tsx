@@ -5,7 +5,6 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Building2, Plus } from "lucide-react";
-import { ThemeMenu } from "@/components/auth/theme-menu";
 import { AccountMenu } from "@/components/workspace/account-menu";
 import { BusinessListItem } from "@/components/workspace/business-list-item";
 import { EmptyBusinessState } from "@/components/workspace/empty-business-state";
@@ -22,6 +21,7 @@ import {
 } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { isUnrecoverableAuthError } from "@/lib/auth-utils";
 import {
   BUSINESS_STORAGE_KEY,
   useBusiness,
@@ -108,6 +108,10 @@ export default function SelectBusinessPage() {
 
   async function handleRetry() {
     setSelectError("");
+    if (isUnrecoverableAuthError(identity.error)) {
+      await handleSignOut();
+      return;
+    }
     await Promise.all([identity.refetch(), business.refreshBusinesses()]);
   }
 
@@ -134,7 +138,6 @@ export default function SelectBusinessPage() {
         </Link>
 
         <div className="flex items-center gap-2">
-          <ThemeMenu />
           <AccountMenu
             email={identity.data?.user.email}
             displayName={identity.data?.user.displayName}

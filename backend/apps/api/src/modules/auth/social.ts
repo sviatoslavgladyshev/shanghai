@@ -127,12 +127,24 @@ export async function verifyGoogleIdToken(
       throw new ApiError(401, "INVALID_ID_TOKEN", "Google identity token is missing subject.");
     }
     const email = typeof payload.email === "string" ? payload.email.trim().toLowerCase() : undefined;
+    const given =
+      typeof payload.given_name === "string" ? payload.given_name.trim() : "";
+    const family =
+      typeof payload.family_name === "string" ? payload.family_name.trim() : "";
+    const fullFromParts = given && family ? `${given} ${family}` : "";
+    const nameClaim = typeof payload.name === "string" ? payload.name.trim() : "";
+    const fullName =
+      fullFromParts ||
+      (nameClaim.includes(" ") ? nameClaim : "") ||
+      given ||
+      nameClaim ||
+      undefined;
     return {
       provider: "google",
       subject,
       email,
       emailVerified: payload.email_verified === true || payload.email_verified === "true",
-      fullName: typeof payload.name === "string" ? payload.name.trim() : undefined
+      fullName: fullName || undefined
     };
   } catch (error) {
     if (error instanceof ApiError) throw error;
@@ -247,7 +259,7 @@ async function ensureSocialUser(
   fullName?: string
 ): Promise<string> {
   if (!config.COGNITO_USER_POOL_ID) {
-    throw new ApiError(503, "COGNITO_NOT_CONFIGURED", "Cognito user pool is unavailable.");
+    throw new ApiError(503, "COGNITO_NOT_CONFIGURED", "Sign-in is temporarily unavailable. Try again later.");
   }
 
   const names = socialUsernames(identity.provider, identity.subject);
@@ -409,10 +421,10 @@ export async function exchangeSocialSignIn(input: {
   nonce?: string;
 }): Promise<SocialTokens> {
   if (!config.COGNITO_USER_POOL_ID) {
-    throw new ApiError(503, "COGNITO_NOT_CONFIGURED", "Cognito user pool is unavailable.");
+    throw new ApiError(503, "COGNITO_NOT_CONFIGURED", "Sign-in is temporarily unavailable. Try again later.");
   }
   if (!cognitoClientIds.includes(input.clientId)) {
-    throw new ApiError(400, "INVALID_CLIENT_ID", "Cognito client id is not allowed.");
+    throw new ApiError(400, "INVALID_CLIENT_ID", "This sign-in client is not allowed.");
   }
 
   const identity = await verifySocialIdToken(input.provider, input.idToken, {
@@ -440,7 +452,7 @@ export async function exchangeSocialSignIn(input: {
       throw new ApiError(
         502,
         "AUTH_FLOW_NOT_COMPLETED",
-        "Cognito did not return tokens for social sign-in."
+        "Sign-in did not return session tokens."
       );
     }
 
@@ -455,7 +467,7 @@ export async function exchangeSocialSignIn(input: {
     throw new ApiError(
       502,
       "SOCIAL_BRIDGE_FAILED",
-      "Could not complete social sign-in with Cognito."
+      "Could not complete social sign-in. Please try again."
     );
   }
 }

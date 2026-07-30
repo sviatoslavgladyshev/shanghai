@@ -14,6 +14,100 @@ export function passwordError(password: string): string | undefined {
 const safeAccountMessage =
   "Не удалось продолжить. Проверьте введённые данные или восстановите пароль.";
 
+/** Strip infra jargon (Cognito / AWS / SES) from messages shown to end users. */
+export function authFacingMessage(raw: string): string {
+  const message = raw.trim();
+  if (!message) return "Не удалось выполнить операцию. Попробуйте ещё раз.";
+  const lower = message.toLowerCase();
+  if (
+    lower.includes("sandbox") &&
+    (lower.includes("ses") || lower.includes("recipient") || lower.includes("verified"))
+  ) {
+    return "Сейчас нельзя отправить письмо на этот адрес. Попросите получателя подтвердить email или обратитесь в поддержку.";
+  }
+  if (/\b(cognito|amazon\s+ses|aws|hosted ui)\b/i.test(message)) {
+    return "Не удалось выполнить операцию. Попробуйте ещё раз.";
+  }
+  return message;
+}
+
+/** True for connectivity failures — never treat as a dead session. */
+export function isNetworkError(error: unknown): boolean {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return true;
+  }
+  if (error instanceof TypeError) {
+    const message = error.message.toLowerCase();
+    if (
+      message.includes("failed to fetch") ||
+      message.includes("networkerror") ||
+      message.includes("load failed") ||
+      message.includes("network request failed")
+    ) {
+      return true;
+    }
+  }
+  const name =
+    error && typeof error === "object" && "name" in error
+      ? String((error as { name?: unknown }).name ?? "")
+      : "";
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const haystack = `${name} ${message}`.toLowerCase();
+  return (
+    name === "NetworkError" ||
+    name === "TimeoutError" ||
+    haystack.includes("failed to fetch") ||
+    haystack.includes("networkerror") ||
+    haystack.includes("network request failed") ||
+    haystack.includes("load failed") ||
+    haystack.includes("offline") ||
+    haystack.includes("err_internet_disconnected") ||
+    haystack.includes("err_network")
+  );
+}
+
+/** Session is dead (deleted user, expired refresh, etc.) — retrying won't help. */
+export function isUnrecoverableAuthError(error: unknown): boolean {
+  if (isNetworkError(error)) return false;
+  const name = error && typeof error === "object" && "name" in error
+    ? String((error as { name?: unknown }).name ?? "")
+    : "";
+  const code = error && typeof error === "object" && "code" in error
+    ? String((error as { code?: unknown }).code ?? "")
+    : "";
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const haystack = `${name} ${code} ${message}`.toLowerCase();
+  // Do NOT treat bare HTTP 401 or "token is unavailable" as instantly fatal —
+  // offline / refresh races can produce those while the user is still logged in.
+  return (
+    name === "UserNotFoundException" ||
+    name === "NotAuthorizedException" ||
+    name === "UserUnAuthenticatedException" ||
+    haystack.includes("user does not exist") ||
+    haystack.includes("auth_required") ||
+    haystack.includes("no current user") ||
+    haystack.includes("notauthorizedexception") ||
+    haystack.includes("usernotfoundexception") ||
+    haystack.includes("invalid_grant")
+  );
+}
+
+/** Cognito rejects confirmSignUp when the user is already CONFIRMED. */
+export function isAlreadyConfirmedSignUpError(error: unknown): boolean {
+  const name =
+    error && typeof error === "object" && "name" in error
+      ? String((error as { name?: unknown }).name ?? "")
+      : "";
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  const haystack = `${name} ${message}`.toLowerCase();
+  return (
+    haystack.includes("current status is confirmed") ||
+    haystack.includes("already been confirmed") ||
+    haystack.includes("user cannot be confirmed") ||
+    haystack.includes("already confirmed")
+  );
+}
+
 export function authErrorMessage(error: unknown): string {
   const name = error && typeof error === "object" && "name" in error
     ? String(error.name) : "";
@@ -35,6 +129,10 @@ export function authErrorMessage(error: unknown): string {
     return "Конфигурация входа устарела. Обновите страницу и попробуйте снова.";
   }
 
+  if (isAlreadyConfirmedSignUpError(error)) {
+    return "Email уже подтверждён. Войдите с паролем или восстановите его.";
+  }
+
   const messages: Record<string, string> = {
     UsernameExistsException: "Аккаунт уже зарегистрирован. Попробуйте войти или восстановить пароль.",
     UserNotFoundException: safeAccountMessage,
@@ -46,9 +144,13 @@ export function authErrorMessage(error: unknown): string {
     TooManyRequestsException: "Слишком много запросов. Подождите и попробуйте снова.",
     PasswordResetRequiredException: "Необходимо установить новый пароль.",
     InvalidPasswordException: "Пароль не соответствует требованиям безопасности.",
+    AutoSignInException:
+      "Email подтверждён. Войдите вручную с паролем, который задали при регистрации.",
   };
   if (messages[name]) return messages[name];
-  if (rawMessage && !rawMessage.startsWith("Social sign-in failed")) return rawMessage;
+  if (rawMessage && !rawMessage.startsWith("Social sign-in failed")) {
+    return authFacingMessage(rawMessage);
+  }
   return "Не удалось выполнить операцию. Попробуйте ещё раз.";
 }
 

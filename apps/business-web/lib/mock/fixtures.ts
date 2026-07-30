@@ -45,6 +45,9 @@ export type MockLocation = {
   timezone: string;
   slotIntervalMinutes: number;
   active: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  amapPlaceId?: string | null;
 };
 
 export type MockService = {

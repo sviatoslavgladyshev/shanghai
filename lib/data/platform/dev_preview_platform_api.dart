@@ -131,6 +131,13 @@ class DevPreviewPlatformApi implements PlatformApi {
     final normalized = path.startsWith('/') ? path : '/$path';
     final segments = normalized.split('/').where((s) => s.isNotEmpty).toList();
 
+    if (method == 'GET' && normalized == '/map/config') {
+      return {
+        'enabled': false,
+        'webKey': null,
+        'securityCode': null,
+      };
+    }
     if (method == 'GET' && normalized == '/bookings/me') {
       return List<Map<String, dynamic>>.from(_bookings);
     }

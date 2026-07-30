@@ -12,11 +12,11 @@ export default function SignIn() {
         <p className="muted">SECURE OPERATIONS</p>
         <h1>Ateno Platform Admin</h1>
         <p>
-          Cognito verifies your identity. The API separately verifies your active platform
-          administrator record.
+          Sign in to verify your identity. The API then checks that you have an active
+          platform administrator record.
         </p>
         <button className="button" onClick={() => void login(next)}>
-          Continue with Cognito
+          Continue to sign in
         </button>
         <div className="theme-settings">
           <small className="muted">Appearance</small>

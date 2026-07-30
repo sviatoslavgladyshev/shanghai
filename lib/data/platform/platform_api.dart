@@ -72,7 +72,7 @@ class HttpPlatformApi implements PlatformApi {
     if (token == null) {
       throw const PlatformApiException(
         'AUTH_REQUIRED',
-        'Войдите в аккаунт Cognito.',
+        'Войдите в аккаунт.',
         401,
       );
     }
@@ -124,7 +124,7 @@ class HttpPlatformApi implements PlatformApi {
       if (token == null) {
         throw const PlatformApiException(
           'AUTH_REQUIRED',
-          'Войдите в аккаунт Cognito.',
+          'Войдите в аккаунт.',
           401,
         );
       }

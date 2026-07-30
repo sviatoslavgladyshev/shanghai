@@ -8,7 +8,8 @@
   "logRetentionDays": 90,
   "deletionProtection": true,
   "corsOrigins": "https://business.example.com",
-  "workerEnabled": false
+  "workerEnabled": false,
+  "containerInsights": true
   ,"cognitoDomainPrefix": "ateno-729545760730"
   ,"mobileCallbackUrls": ["ateno://auth/callback"]
   ,"webCallbackUrls": ["https://business.example.com/auth/callback"]

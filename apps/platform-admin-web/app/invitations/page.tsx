@@ -208,7 +208,7 @@ export default function Invitations() {
 			{loading && <p className="muted">Loading administrator records…</p>}
 			{!loading && administrators.length === 0 && <p className="muted">No active platform administrators found.</p>}
 			{!loading && administrators.length > 0 && <div style={{ overflowX: "auto" }}><table><thead><tr>
-				<th>Email</th><th>Display name</th><th>Cognito sub</th><th>Role</th><th>Status</th><th>Created</th><th>Controls</th>
+				<th>Email</th><th>Display name</th><th>Account ID</th><th>Role</th><th>Status</th><th>Created</th><th>Controls</th>
 			</tr></thead><tbody>{administrators.map(row => <tr key={row.sub}>
 				<td>{row.email}</td>
 				<td>{row.displayName ?? "—"}</td>
@@ -237,7 +237,7 @@ function truncateSub(value: string): string {
 
 function invitationDeliveryMessage(error: unknown): string {
 	if (error instanceof ApiError && error.code === "SES_SANDBOX_RECIPIENT_NOT_VERIFIED") {
-		return "Amazon SES is still in sandbox mode. This recipient must be verified in SES before an invitation email can be delivered.";
+		return "This email address cannot receive invitations right now. Ask the recipient to confirm their email, or contact support.";
 	}
 	return error instanceof Error ? error.message : String(error);
 }

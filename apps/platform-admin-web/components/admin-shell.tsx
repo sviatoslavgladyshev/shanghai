@@ -6,7 +6,7 @@ import { ThemeToggle } from "@/lib/theme";
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const auth = useAdminAuth();
   if (auth.state === "authenticating")
-    return <main className="content">Restoring Cognito session…</main>;
+    return <main className="content">Restoring your session…</main>;
   if (auth.state === "checking-admin-access")
     return <main className="content">Checking administrator access…</main>;
   if (auth.state === "unauthenticated")
@@ -44,7 +44,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           <dl>
             <dt>Signed-in email</dt>
             <dd>{auth.identity.email ?? "Unavailable"}</dd>
-            <dt>Cognito sub</dt>
+            <dt>Account ID</dt>
             <dd>{truncate(auth.identity.sub)}</dd>
             <dt>API response</dt>
             <dd>{auth.responseStatus ?? "Unavailable"}</dd>

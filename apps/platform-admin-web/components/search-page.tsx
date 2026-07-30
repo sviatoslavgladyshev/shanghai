@@ -6,7 +6,7 @@ export function SearchPage({kind}:{kind:"users"|"businesses"}){
  const [query,setQuery]=useState("");const [rows,setRows]=useState<Record<string,unknown>[]>([]);const [error,setError]=useState("");
  const load=()=>adminFetch<Record<string,unknown>[]>(`/platform-admin/${kind}?query=${encodeURIComponent(query)}`).then(setRows).catch(e=>setError(String(e.message)));
  const changeClientStatus=async(row:Record<string,unknown>)=>{const sub=String(row.sub);const status=row.status==="ACTIVE"?"SUSPENDED":"ACTIVE";
-  const confirmation=prompt(`Type the Cognito sub to confirm ${status}: ${sub}`);if(confirmation!==sub)return;
+  const confirmation=prompt(`Type the account ID to confirm ${status}: ${sub}`);if(confirmation!==sub)return;
   const reason=prompt("Required audit reason");if(!reason)return;
   try{await adminFetch(`/platform-admin/users/${sub}/status`,{method:"PATCH",body:JSON.stringify({status,confirmation,reason})});await load()}catch(e){setError(e instanceof Error?e.message:String(e))}};
  useEffect(()=>{load()},[]);

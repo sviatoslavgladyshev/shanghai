@@ -35,35 +35,35 @@ function invitationDeliveryApiError(code: string, fallbackMessage: string): ApiE
   return new ApiError(
    422,
    "SES_SANDBOX_RECIPIENT_NOT_VERIFIED",
-   "Amazon SES is still in sandbox mode. This recipient must be verified in SES before an invitation email can be delivered."
+   "This email address cannot receive invitations right now. Check the address and try again."
   );
  }
  if (code === "INVITATION_EMAIL_NOT_CONFIGURED") {
   return new ApiError(
    503,
    "INVITATION_EMAIL_NOT_CONFIGURED",
-   "Invitation email sender is not configured for SES delivery."
+   "Invitation emails are not configured yet. Contact support."
   );
  }
  if (code === "SES_REGION_NOT_CONFIGURED") {
   return new ApiError(
    500,
    "SES_REGION_NOT_CONFIGURED",
-   "SES region is not configured. Set SES_REGION for invitation delivery."
+   "Invitation email delivery is misconfigured. Contact support."
   );
  }
  if (code === "SES_ACCESS_DENIED") {
   return new ApiError(
    503,
    "SES_ACCESS_DENIED",
-   "Amazon SES denied the invitation email request."
+   "Could not send the invitation email. Try again later or contact support."
   );
  }
  if (code === "SES_MESSAGE_REJECTED") {
   return new ApiError(
    503,
    "SES_MESSAGE_REJECTED",
-   "Amazon SES rejected the invitation email request."
+   "The invitation email was rejected. Check the address and try again."
   );
  }
  if (code === "SES_DELIVERY_FAILED") {
@@ -75,6 +75,17 @@ function invitationDeliveryApiError(code: string, fallbackMessage: string): ApiE
  }
  return new ApiError(503, "INVITATION_EMAIL_UNAVAILABLE", fallbackMessage);
 }
+
+/** Prefer a real person name; never invent one from the email local-part. */
+const inviterNameSql = `CASE
+  WHEN coalesce(nullif(trim(u.display_name), ''), '') <> ''
+   AND u.display_name !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+   AND u.display_name NOT ILIKE '%@%'
+   AND lower(u.display_name) <> lower(split_part(u.email, '@', 1))
+   AND NOT (u.display_name ~ '^[a-z0-9]{8,14}$' AND u.display_name ~ '[0-9]')
+  THEN u.display_name
+  ELSE 'a teammate'
+END`;
 
 async function audit(
   db: Parameters<Parameters<typeof inTransaction>[0]>[0],
@@ -95,7 +106,7 @@ async function authenticatedEmail(request: FastifyRequest) {
   if (!token) throw new ApiError(401,"AUTH_REQUIRED","Authentication is required.");
   const result = await cognito.send(new GetUserCommand({ AccessToken: token }));
   const email = result.UserAttributes?.find(attribute => attribute.Name==="email")?.Value;
-  if (!email) throw new ApiError(422,"COGNITO_EMAIL_REQUIRED","A verified Cognito email is required.");
+  if (!email) throw new ApiError(422,"COGNITO_EMAIL_REQUIRED","A verified email address is required.");
   return email.trim().toLowerCase();
 }
 
@@ -322,20 +333,25 @@ export async function businessManagementRoutes(app: FastifyInstance) {
     const auth=requireUser(request);
     const {businessId}=z.object({businessId:uuid}).parse(request.params);
     const actor=await requireBusinessPermission(pool,request,businessId,"members.manage");
-    const body=z.object({email:z.string().email(),role:invitibleRole,
+    const body=z.object({
+      email:z.string().email(),
+      role:invitibleRole,
+      firstName:z.string().trim().min(1).max(80).optional(),
       personalMessage:z.string().trim().max(1000).optional(),
-      expiresInDays:z.number().int().min(1).max(30).default(defaultInvitationDays)}).parse(request.body);
+      expiresInDays:z.number().int().min(1).max(30).default(defaultInvitationDays),
+    }).parse(request.body);
     assertGrantable(actor.businessRole,body.role);
     const rawToken=randomBytes(32).toString("base64url");
     const tokenHash=createHash("sha256").update(rawToken).digest("hex");
     const invitation=(await pool.query(
       `INSERT INTO business_invitations(
          business_id,email_normalized,role,token_hash,invited_by_sub,personal_message,
-         expires_at,last_sent_at
-       ) VALUES($1,$2,$3,$4,$5,$6,now()+make_interval(days=>$7),now())
-       RETURNING id,email_normalized AS email,role,status,expires_at AS "expiresAt"`,
+         recipient_first_name,expires_at,last_sent_at
+       ) VALUES($1,$2,$3,$4,$5,$6,$7,now()+make_interval(days=>$8),now())
+       RETURNING id,email_normalized AS email,role,status,expires_at AS "expiresAt",
+                 recipient_first_name AS "firstName"`,
       [businessId,body.email.trim().toLowerCase(),body.role,tokenHash,auth.sub,
-        body.personalMessage??null,body.expiresInDays]
+        body.personalMessage??null,body.firstName??null,body.expiresInDays]
     )).rows[0];
     await pool.query(
       `INSERT INTO platform_audit_events(
@@ -344,14 +360,15 @@ export async function businessManagementRoutes(app: FastifyInstance) {
       [auth.sub,businessId,{invitationId:invitation.id,role:body.role},request.id]
     );
     const context=(await pool.query(`SELECT b.public_name AS "businessName",
-      u.display_name AS "inviterName" FROM businesses b JOIN users u ON u.id=$2 WHERE b.id=$1`,
+      ${inviterNameSql} AS "inviterName" FROM businesses b JOIN users u ON u.id=$2 WHERE b.id=$1`,
       [businessId,auth.sub])).rows[0];
     let deliveryStatus: "sent" | "logged" | "disabled" = "logged";
     let providerMessageId: string | null = null;
     try{
       const delivery = await teamInvitationMailer.send({to:invitation.email,role:invitation.role,
         expiresAt:invitation.expiresAt,businessName:context.businessName,
-        inviterName:context.inviterName,personalMessage:body.personalMessage,
+        inviterName:context.inviterName,firstName:body.firstName,
+        personalMessage:body.personalMessage,
         acceptanceUrl:`${config.BUSINESS_PORTAL_URL}/invite/business?token=${encodeURIComponent(rawToken)}`});
       deliveryStatus = delivery.status;
       providerMessageId = delivery.providerMessageId;
@@ -381,7 +398,8 @@ export async function businessManagementRoutes(app: FastifyInstance) {
     const {token}=z.object({token:z.string().min(32).max(200)}).parse(request.query);
     const tokenHash=createHash("sha256").update(token).digest("hex");
     const invitation=(await pool.query(`SELECT bi.status,bi.role,bi.expires_at AS "expiresAt",
-      b.public_name AS "businessName",u.display_name AS "inviterName"
+      bi.recipient_first_name AS "firstName",
+      b.public_name AS "businessName",${inviterNameSql} AS "inviterName"
       FROM business_invitations bi JOIN businesses b ON b.id=bi.business_id
       JOIN users u ON u.id=bi.invited_by_sub WHERE bi.token_hash=$1`,[tokenHash])).rows[0];
     if(!invitation)throw new ApiError(404,"INVITATION_NOT_FOUND","Invitation was not found.");
@@ -406,14 +424,16 @@ export async function businessManagementRoutes(app: FastifyInstance) {
     await pool.query(`UPDATE business_invitations SET token_hash=$2,expires_at=now()+make_interval(days=>$3),
       last_sent_at=now(),delivery_status='pending',updated_at=now() WHERE id=$1`,
       [params.invitationId,tokenHash,expiresInDays]);
-    const context=(await pool.query(`SELECT b.public_name AS "businessName",u.display_name AS "inviterName"
+    const context=(await pool.query(`SELECT b.public_name AS "businessName",
+      ${inviterNameSql} AS "inviterName"
       FROM businesses b JOIN users u ON u.id=$2 WHERE b.id=$1`,[params.businessId,auth.sub])).rows[0];
     let deliveryStatus: "sent" | "logged" | "disabled" = "logged";
     let providerMessageId: string | null = null;
     try{
       const delivery = await teamInvitationMailer.send({to:current.email_normalized,role:current.role,
       expiresAt:new Date(Date.now()+expiresInDays*86400000),businessName:context.businessName,
-      inviterName:context.inviterName,personalMessage:current.personal_message,
+      inviterName:context.inviterName,firstName:current.recipient_first_name ?? undefined,
+      personalMessage:current.personal_message,
       acceptanceUrl:`${config.BUSINESS_PORTAL_URL}/invite/business?token=${encodeURIComponent(rawToken)}`});
       deliveryStatus = delivery.status;
       providerMessageId = delivery.providerMessageId;

@@ -8,6 +8,78 @@ export const handleLocations: MockHandler = ({
   body,
   businessId,
 }) => {
+  if (method === "GET" && path === "/business/amap/map-config") {
+    return {
+      enabled: true,
+      webKey: null,
+      securityCode: null,
+      searchEnabled: true,
+    };
+  }
+  if (method === "GET" && path === "/business/amap/search") {
+    const q = (params.get("q") ?? "").toLowerCase();
+    const catalog = [
+      {
+        id: "B000A83C1K",
+        name: "Shanghai Tower",
+        address: "Shanghai Pudong Lujiazui",
+        city: "上海",
+        district: "浦东新区",
+        nameZh: "上海中心大厦",
+        categoryName: "Landmark",
+        telephone: "021-2065-6999",
+        distanceMeters: 850,
+        latitude: 31.2335,
+        longitude: 121.5055,
+      },
+      {
+        id: "B000A7O1A1",
+        name: "Jing'an Temple",
+        address: "1686 Nanjing West Road, Jing'an",
+        city: "上海",
+        district: "静安区",
+        nameZh: "静安寺",
+        categoryName: "Attraction",
+        telephone: "021-6256-6366",
+        distanceMeters: 1400,
+        latitude: 31.2232,
+        longitude: 121.4455,
+      },
+      {
+        id: "B000A8UIN8",
+        name: "The Bund",
+        address: "Zhongshan East 1st Road",
+        city: "上海",
+        district: "黄浦区",
+        nameZh: "外滩",
+        categoryName: "Attraction",
+        telephone: null,
+        distanceMeters: 2100,
+        latitude: 31.2403,
+        longitude: 121.4905,
+      },
+    ];
+    return catalog.filter(
+      (item) =>
+        !q ||
+        item.name.toLowerCase().includes(q) ||
+        item.address.toLowerCase().includes(q),
+    );
+  }
+  if (method === "GET" && path.match(/^\/business\/amap\/poi\/[^/]+$/)) {
+    const id = path.split("/").pop()!;
+    const poi = {
+      B000A83C1K: { name: "Shanghai Tower", nameZh: "上海中心大厦", address: "Shanghai Pudong Lujiazui", city: "上海", district: "浦东新区", latitude: 31.2335, longitude: 121.5055 },
+      B000A7O1A1: { name: "Jing'an Temple", nameZh: "静安寺", address: "1686 Nanjing West Road, Jing'an", city: "上海", district: "静安区", latitude: 31.2232, longitude: 121.4455 },
+    }[id] ?? { name: "The Bund", nameZh: "外滩", address: "Zhongshan East 1st Road", city: "上海", district: "黄浦区", latitude: 31.2403, longitude: 121.4905 };
+    return { ...poi, id, amapPoiId: id, addressZh: poi.address, province: "上海市", telephone: null, categoryName: "Attraction", amapTypeCode: "110000" };
+  }
+  if (method === "POST" && path === "/business/amap/import") {
+    const id = `10000000-0000-4000-8000-${Date.now()}`;
+    const name = String(body.nameRu ?? "Imported business");
+    return { business: { id, name }, membership: { businessId: id, businessName: name, role: "owner", status: "active" } };
+  }
+
   if (method === "GET" && path === `/businesses/${businessId}/locations`) {
     return mockState.locations;
   }
@@ -28,6 +100,18 @@ export const handleLocations: MockHandler = ({
       capacity: body.capacity !== undefined ? Number(body.capacity) : null,
       slotIntervalMinutes: Number(body.slotIntervalMinutes ?? 30),
       active: body.active !== false,
+      latitude:
+        body.latitude !== undefined && body.latitude !== null
+          ? Number(body.latitude)
+          : null,
+      longitude:
+        body.longitude !== undefined && body.longitude !== null
+          ? Number(body.longitude)
+          : null,
+      amapPlaceId:
+        body.amapPlaceId !== undefined && body.amapPlaceId !== null
+          ? String(body.amapPlaceId)
+          : null,
     };
     mockState.locations = [created, ...mockState.locations];
     mockState.locationSchedules[created.id] = [
@@ -56,6 +140,24 @@ export const handleLocations: MockHandler = ({
             ? Number(body.slotIntervalMinutes)
             : l.slotIntervalMinutes,
         active: body.active !== undefined ? Boolean(body.active) : l.active,
+        latitude:
+          body.latitude !== undefined
+            ? body.latitude === null
+              ? null
+              : Number(body.latitude)
+            : l.latitude ?? null,
+        longitude:
+          body.longitude !== undefined
+            ? body.longitude === null
+              ? null
+              : Number(body.longitude)
+            : l.longitude ?? null,
+        amapPlaceId:
+          body.amapPlaceId !== undefined
+            ? body.amapPlaceId === null
+              ? null
+              : String(body.amapPlaceId)
+            : l.amapPlaceId ?? null,
       };
     });
     return mockState.locations.find((l) => l.id === id);

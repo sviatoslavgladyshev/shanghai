@@ -41,6 +41,10 @@ const schema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().optional(),
   S3_FORCE_PATH_STYLE: z.coerce.boolean().default(false),
   AMAP_SERVER_KEY: z.string().optional(),
+  /** Alias for AMAP_SERVER_KEY (Web服务 REST key). */
+  AMAP_WEB_SERVICE_KEY: z.string().optional(),
+  AMAP_WEB_KEY: z.string().optional(),
+  AMAP_SECURITY_CODE: z.string().optional(),
   AMAP_BASE_URL: z.string().url().default("https://restapi.amap.com"),
   /** Optional — enables menu/photo → structured catalog extraction. */
   OPENAI_API_KEY: z.string().min(1).optional(),
@@ -127,6 +131,7 @@ export type AppConfig = z.infer<typeof schema> & {
 function withResolvedAppleWallet(value: z.infer<typeof schema>): AppConfig {
   return {
     ...value,
+    AMAP_SERVER_KEY: value.AMAP_SERVER_KEY || value.AMAP_WEB_SERVICE_KEY,
     applePassTypeIdentifier:
       value.APPLE_PASS_TYPE_IDENTIFIER ?? value.APPLE_PASS_TYPE_ID,
     appleTeamIdentifier: value.APPLE_TEAM_IDENTIFIER ?? value.APPLE_TEAM_ID,

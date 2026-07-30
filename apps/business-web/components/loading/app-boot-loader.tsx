@@ -12,6 +12,7 @@ type AppBootLoaderProps = {
   longLabel?: string;
   error?: string | null;
   onRetry?: () => void;
+  retryLabel?: string;
   onSignOut?: () => void;
   className?: string;
 };
@@ -22,6 +23,7 @@ export function AppBootLoader({
   longLabel = "Загрузка занимает больше времени, чем обычно.",
   error,
   onRetry,
+  retryLabel = "Повторить",
   onSignOut,
   className,
 }: AppBootLoaderProps) {
@@ -62,7 +64,7 @@ export function AppBootLoader({
           <div className="mt-5 flex flex-col gap-2">
             {onRetry ? (
               <Button type="button" onClick={onRetry}>
-                Повторить
+                {retryLabel}
               </Button>
             ) : null}
             {onSignOut ? (
@@ -119,7 +121,7 @@ export function AppBootLoader({
             <p className="text-xs text-muted-foreground">{longLabel}</p>
             {onRetry ? (
               <Button type="button" variant="outline" size="sm" className="w-auto px-3" onClick={onRetry}>
-                Повторить
+                {retryLabel}
               </Button>
             ) : null}
           </div>

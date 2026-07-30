@@ -29,6 +29,9 @@ if (process.env.APPLE_IDP_SECRET_ARN) {
 if (process.env.APPLE_WALLET_SECRET_ARN) {
   configuration.appleWalletSecretArn = process.env.APPLE_WALLET_SECRET_ARN;
 }
+if (process.env.AMAP_SECRET_ARN) {
+  configuration.amapSecretArn = process.env.AMAP_SECRET_ARN;
+}
 if (process.env.GOOGLE_OAUTH_CLIENT_IDS) {
   configuration.googleOauthClientIds = process.env.GOOGLE_OAUTH_CLIENT_IDS;
 }

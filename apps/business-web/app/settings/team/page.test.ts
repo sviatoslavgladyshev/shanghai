@@ -18,9 +18,10 @@ describe("business invitation team settings UI", () => {
     expect(teamSource).toContain("DashboardShell");
   });
 
-  it("maps SES sandbox recipient failures to a clear user-facing message", () => {
+  it("maps SES delivery failures to a clear user-facing message", () => {
     expect(staffSource).toContain("SES_SANDBOX_RECIPIENT_NOT_VERIFIED");
-    expect(staffSource).toMatch(/SES|песочниц|verified|провер/i);
+    expect(staffSource).toMatch(/Не удалось отправить письмо|Проверьте email/i);
+    expect(staffSource).not.toMatch(/Amazon SES|песочниц/i);
   });
 
   it("keeps resend and revoke invitation actions", () => {

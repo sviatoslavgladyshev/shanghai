@@ -1,8 +1,8 @@
 "use client";
 
-import { FormEvent, Suspense, useEffect, useMemo, useState } from "react";
+import { FormEvent, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, ArrowRight, Building2, Loader2, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, ChevronDown, FilePenLine, Loader2, MapPin, Sparkles } from "lucide-react";
 import { AppBootLoader } from "@/components/loading/app-boot-loader";
 import { Button, Card, Input, Label } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
@@ -20,6 +20,9 @@ import {
   type ChinaCityId,
 } from "@/lib/china-business-options";
 import { useT } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+import { AmapBusinessImport } from "@/components/onboarding/amap-import/amap-business-import";
+import { needsOwnerPersonName } from "@/lib/display-name";
 
 type RequiredStepId = "name" | "category" | "city" | "contactEmail";
 
@@ -50,7 +53,41 @@ const LEGACY_DRAFT_KEYS = [
   "ateno.businessOnboarding.draft",
 ] as const;
 const selectClassName =
-  "auth-input flex h-12 w-full rounded-xl border border-border bg-background px-3 text-sm";
+  "auth-input flex h-12 w-full appearance-none rounded-xl border border-border bg-background px-3 pr-11 text-sm";
+
+function SelectField({
+  id,
+  value,
+  onChange,
+  disabled,
+  children,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="relative">
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        required
+        className={selectClassName}
+        disabled={disabled}
+      >
+        {children}
+      </select>
+      <ChevronDown
+        className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+        strokeWidth={2}
+        aria-hidden
+      />
+    </div>
+  );
+}
 
 function isStepId(value: string | null): value is RequiredStepId {
   return value != null && (STEPS as string[]).includes(value);
@@ -146,7 +183,7 @@ function clearStoredDraft() {
   }
 }
 
-function BusinessOnboardingInner() {
+function ManualBusinessOnboarding() {
   const t = useT();
   const auth = useAuth();
   const router = useRouter();
@@ -157,19 +194,45 @@ function BusinessOnboardingInner() {
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [stepDirection, setStepDirection] = useState<"forward" | "back">(
+    "forward",
+  );
+  const [stepIndex, setStepIndex] = useState(() =>
+    stepIndexFromParam(searchParams.get("step")),
+  );
+  const stepIndexRef = useRef(stepIndex);
 
-  const stepIndex = stepIndexFromParam(searchParams.get("step"));
   const stepId = STEPS[stepIndex]!;
   const total = STEPS.length;
   const isLast = stepIndex === total - 1;
+
+  useEffect(() => {
+    stepIndexRef.current = stepIndex;
+  }, [stepIndex]);
+
+  // Browser back/forward — URL is updated via history API in goToStep.
+  useEffect(() => {
+    function onPopState() {
+      const params = new URLSearchParams(window.location.search);
+      const next = stepIndexFromParam(params.get("step"));
+      const current = stepIndexRef.current;
+      if (next === current) return;
+      setStepDirection(next > current ? "forward" : "back");
+      setStepIndex(next);
+      setError("");
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   const selectedCategoryId = categoryIdFromValue(draft.category);
   const selectedCityId = cityIdFromValue(draft.city);
 
   const returnTo = useMemo(() => {
-    const params = searchParams.toString();
-    return params ? `${pathname}?${params}` : pathname;
-  }, [pathname, searchParams]);
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("step", STEPS[stepIndex]!);
+    return `${pathname}?${params.toString()}`;
+  }, [pathname, searchParams, stepIndex]);
 
   function redirectToSignIn() {
     router.replace(`/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
@@ -192,24 +255,30 @@ function BusinessOnboardingInner() {
     writeStoredDraft(draft);
   }, [draft, hydrated]);
 
-  // Keep the step in the URL so refresh / share / back-forward restore it.
+  // Normalize invalid / legacy step query once; step UI is driven by local state.
   useEffect(() => {
     const current = searchParams.get("step");
     if (isStepId(current)) return;
     const params = new URLSearchParams(searchParams.toString());
-    if (current === "countryRegion") params.set("step", "city");
-    else if (current === "timezone") params.set("step", "contactEmail");
-    else params.set("step", STEPS[0]!);
-    router.replace(`${pathname}?${params.toString()}`);
-  }, [pathname, router, searchParams]);
+    let next: RequiredStepId = STEPS[0]!;
+    if (current === "countryRegion") next = "city";
+    else if (current === "timezone") next = "contactEmail";
+    params.set("step", next);
+    setStepIndex(STEPS.indexOf(next));
+    window.history.replaceState(null, "", `${pathname}?${params.toString()}`);
+  }, [pathname, searchParams]);
 
   function goToStep(index: number) {
     const clamped = Math.max(0, Math.min(total - 1, index));
+    if (clamped === stepIndex) return;
     const nextStep = STEPS[clamped]!;
-    const params = new URLSearchParams(searchParams.toString());
+    const params = new URLSearchParams(window.location.search);
     params.set("step", nextStep);
+    setStepDirection(clamped > stepIndex ? "forward" : "back");
+    setStepIndex(clamped);
     setError("");
-    router.push(`${pathname}?${params.toString()}`);
+    // Instant URL update — avoid Next soft-nav delay that lags the animation.
+    window.history.pushState(null, "", `${pathname}?${params.toString()}`);
   }
 
   const copy = useMemo(() => {
@@ -305,10 +374,6 @@ function BusinessOnboardingInner() {
         status: "active" as const,
       };
       await business.selectBusiness(businessId, seed);
-      await apiFetch(`/businesses/${businessId}/trial/start`, {
-        method: "POST",
-        body: JSON.stringify({}),
-      });
       clearStoredDraft();
       router.replace("/overview");
     } catch (e) {
@@ -400,7 +465,7 @@ function BusinessOnboardingInner() {
               </p>
               <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full rounded-full bg-primary transition-all"
+                  className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
                   style={{ width: `${progress}%` }}
                 />
               </div>
@@ -408,73 +473,81 @@ function BusinessOnboardingInner() {
           </div>
 
           <form className="grid gap-5" onSubmit={(event) => void submit(event)}>
-            <div>
-              <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
-                {copy.title}
-              </h1>
-              <p className="mt-2 text-sm text-muted-foreground">{copy.hint}</p>
-            </div>
-
-            <div className="grid gap-2">
-              <Label htmlFor={stepId}>{copy.label}</Label>
-              {stepId === "category" ? (
-                <select
-                  id={stepId}
-                  value={selectedCategoryId ?? ""}
-                  onChange={(event) =>
-                    updateCategory((event.target.value || "") as BusinessCategoryId | "")
-                  }
-                  required
-                  className={selectClassName}
-                  disabled={saving}
-                >
-                  <option value="">{copy.placeholder}</option>
-                  {BUSINESS_CATEGORY_IDS.map((id) => (
-                    <option key={id} value={id}>
-                      {t(`onboarding.categories.${id}`)}
-                    </option>
-                  ))}
-                </select>
-              ) : stepId === "city" ? (
-                <select
-                  id={stepId}
-                  value={selectedCityId ?? ""}
-                  onChange={(event) =>
-                    updateCity((event.target.value || "") as ChinaCityId | "")
-                  }
-                  required
-                  className={selectClassName}
-                  disabled={saving}
-                >
-                  <option value="">{copy.placeholder}</option>
-                  {CHINA_CITY_IDS.map((id) => (
-                    <option key={id} value={id}>
-                      {t(`onboarding.cities.${id}`)}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <Input
-                  id={stepId}
-                  type={stepId === "contactEmail" ? "email" : "text"}
-                  value={draft[stepId]}
-                  onChange={(event) => updateField(event.target.value)}
-                  required
-                  minLength={stepId === "name" ? 2 : undefined}
-                  className="h-12 rounded-xl"
-                  autoFocus
-                  disabled={saving}
-                />
+            <div
+              key={stepId}
+              className={cn(
+                "grid gap-5",
+                stepDirection === "forward"
+                  ? "onboarding-step-enter-forward"
+                  : "onboarding-step-enter-back",
               )}
-            </div>
+            >
+              <div>
+                <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground">
+                  {copy.title}
+                </h1>
+                <p className="mt-2 text-sm text-muted-foreground">{copy.hint}</p>
+              </div>
 
-            {error ? <p className="m-0 text-sm text-destructive">{error}</p> : null}
+              <div className="grid gap-2">
+                <Label htmlFor={stepId}>{copy.label}</Label>
+                {stepId === "category" ? (
+                  <SelectField
+                    id={stepId}
+                    value={selectedCategoryId ?? ""}
+                    onChange={(value) =>
+                      updateCategory((value || "") as BusinessCategoryId | "")
+                    }
+                    disabled={saving}
+                  >
+                    <option value="">{copy.placeholder}</option>
+                    {BUSINESS_CATEGORY_IDS.map((id) => (
+                      <option key={id} value={id}>
+                        {t(`onboarding.categories.${id}`)}
+                      </option>
+                    ))}
+                  </SelectField>
+                ) : stepId === "city" ? (
+                  <SelectField
+                    id={stepId}
+                    value={selectedCityId ?? ""}
+                    onChange={(value) =>
+                      updateCity((value || "") as ChinaCityId | "")
+                    }
+                    disabled={saving}
+                  >
+                    <option value="">{copy.placeholder}</option>
+                    {CHINA_CITY_IDS.map((id) => (
+                      <option key={id} value={id}>
+                        {t(`onboarding.cities.${id}`)}
+                      </option>
+                    ))}
+                  </SelectField>
+                ) : (
+                  <Input
+                    id={stepId}
+                    type={stepId === "contactEmail" ? "email" : "text"}
+                    value={draft[stepId]}
+                    onChange={(event) => updateField(event.target.value)}
+                    required
+                    minLength={stepId === "name" ? 2 : undefined}
+                    className="h-12 rounded-xl"
+                    autoFocus
+                    disabled={saving}
+                  />
+                )}
+              </div>
+
+              {error ? (
+                <p className="m-0 text-sm text-destructive">{error}</p>
+              ) : null}
+            </div>
 
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
               <Button
                 type="button"
                 variant="outline"
-                className="h-11 w-full gap-2 sm:w-auto"
+                className="h-11 w-full gap-2 px-5 sm:w-auto"
                 disabled={saving || stepIndex === 0}
                 onClick={() => goToStep(stepIndex - 1)}
               >
@@ -483,7 +556,7 @@ function BusinessOnboardingInner() {
               </Button>
               <Button
                 type="submit"
-                className="h-11 w-full gap-2 sm:w-auto"
+                className="h-11 w-full gap-2 px-5 sm:w-auto"
                 disabled={saving}
               >
                 {saving ? (
@@ -517,6 +590,110 @@ function BusinessOnboardingInner() {
       </footer>
     </main>
   );
+}
+
+function BusinessOnboardingInner() {
+  const t = useT();
+  const auth = useAuth();
+  const business = useBusiness();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const modeParam = searchParams.get("mode");
+  const initialMode =
+    modeParam === "manual" || modeParam === "import" || modeParam === "resume"
+      ? modeParam
+      : "chooser";
+  const [mode, setMode] = useState<"chooser" | "manual" | "import" | "resume">(initialMode);
+  const [hasDraft, setHasDraft] = useState(false);
+  const [ownerNameState, setOwnerNameState] = useState<
+    "loading" | "needed" | "ready"
+  >("loading");
+
+  useEffect(() => {
+    setHasDraft(Boolean(readStorageItem(DRAFT_STORAGE_KEY)));
+  }, []);
+
+  useEffect(() => {
+    if (!auth.isLoading && !auth.isAuthenticated) router.replace("/sign-in?returnTo=/onboarding/business");
+  }, [auth.isLoading, auth.isAuthenticated, router]);
+
+  useEffect(() => {
+    if (auth.isLoading || !auth.isAuthenticated) return;
+    let cancelled = false;
+    setOwnerNameState("loading");
+    void apiFetch<{
+      user: { email: string; displayName: string; lastName?: string | null };
+    }>("/me")
+      .then((res) => {
+        if (cancelled) return;
+        if (
+          needsOwnerPersonName({
+            displayName: res.user?.displayName,
+            lastName: res.user?.lastName,
+            email: res.user?.email,
+          })
+        ) {
+          setOwnerNameState("needed");
+          const params = new URLSearchParams(window.location.search);
+          const returnTo = `/onboarding/business${params.toString() ? `?${params.toString()}` : ""}`;
+          router.replace(`/onboarding/name?returnTo=${encodeURIComponent(returnTo)}`);
+          return;
+        }
+        setOwnerNameState("ready");
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOwnerNameState("needed");
+          router.replace(
+            `/onboarding/name?returnTo=${encodeURIComponent("/onboarding/business")}`,
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.isLoading, auth.isAuthenticated, router]);
+
+  if (auth.isLoading || !auth.isAuthenticated) {
+    return <AppBootLoader active label={auth.isLoading ? t("shell.checkingSession") : t("shell.redirectingSignIn")} />;
+  }
+  if (ownerNameState !== "ready") {
+    return <AppBootLoader active label={t("shell.checkingSession")} />;
+  }
+  if (mode === "manual" || mode === "resume") return <ManualBusinessOnboarding />;
+  if (mode === "import") {
+    return <main className="flex min-h-svh items-start justify-center bg-background px-4 py-10 sm:px-6"><Card className="w-full max-w-xl p-5 sm:p-7"><AmapBusinessImport onComplete={(id, membership) => {
+      void business.selectBusiness(id, membership).then(() => {
+        clearStoredDraft();
+        router.replace("/overview");
+      });
+    }} /></Card></main>;
+  }
+  return <main className="flex min-h-svh items-start justify-center bg-background px-4 py-10 sm:px-6">
+    <Card className="w-full max-w-xl p-5 sm:p-7">
+      <div className="mb-6"><p className="m-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("onboarding.eyebrow")}</p><h1 className="mt-2 text-2xl font-semibold">{t("onboarding.import.chooseTitle")}</h1></div>
+      <div className="grid gap-3">
+        <button type="button" className="relative rounded-xl border border-primary/40 bg-primary/5 p-4 text-left hover:bg-primary/10" onClick={() => {
+          const params = new URLSearchParams(window.location.search);
+          params.set("mode", "import");
+          router.replace(`/onboarding/business?${params.toString()}`);
+          setMode("import");
+        }}><span className="absolute right-3 top-3 rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground">{t("onboarding.import.recommended")}</span><MapPin className="mb-2 h-5 w-5" /><span className="block font-medium">{t("onboarding.import.chooseMap")}</span><span className="mt-1 block text-sm text-muted-foreground">{t("onboarding.import.chooseMapHint")}</span></button>
+        <button type="button" className="rounded-xl border border-border p-4 text-left hover:bg-muted" onClick={() => {
+          const params = new URLSearchParams(window.location.search);
+          params.set("mode", "manual");
+          router.replace(`/onboarding/business?${params.toString()}`);
+          setMode("manual");
+        }}><FilePenLine className="mb-2 h-5 w-5" /><span className="block font-medium">{t("onboarding.import.chooseManual")}</span><span className="mt-1 block text-sm text-muted-foreground">{t("onboarding.import.chooseManualHint")}</span></button>
+        {hasDraft ? <button type="button" className="rounded-xl border border-border p-4 text-left hover:bg-muted" onClick={() => {
+          const params = new URLSearchParams(window.location.search);
+          params.set("mode", "resume");
+          router.replace(`/onboarding/business?${params.toString()}`);
+          setMode("resume");
+        }}><span className="block font-medium">{t("onboarding.import.chooseResume")}</span><span className="mt-1 block text-sm text-muted-foreground">{t("onboarding.import.chooseResumeHint")}</span></button> : null}
+      </div>
+    </Card>
+  </main>;
 }
 
 export default function BusinessOnboarding() {

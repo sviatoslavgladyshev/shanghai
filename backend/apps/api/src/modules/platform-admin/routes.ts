@@ -62,35 +62,35 @@ function invitationDeliveryApiError(code: string, fallbackMessage: string): ApiE
     return new ApiError(
       422,
       "SES_SANDBOX_RECIPIENT_NOT_VERIFIED",
-      "Amazon SES is still in sandbox mode. This recipient must be verified in SES before an invitation email can be delivered."
+      "This email address cannot receive invitations right now. Ask the recipient to confirm their email, or contact support."
     );
   }
   if (code === "INVITATION_EMAIL_NOT_CONFIGURED") {
     return new ApiError(
       503,
       "INVITATION_EMAIL_NOT_CONFIGURED",
-      "Invitation email sender is not configured for SES delivery."
+      "Invitation emails are not configured yet. Contact support."
     );
   }
   if (code === "SES_REGION_NOT_CONFIGURED") {
     return new ApiError(
       500,
       "SES_REGION_NOT_CONFIGURED",
-      "SES region is not configured. Set SES_REGION for invitation delivery."
+      "Invitation email delivery is misconfigured. Contact support."
     );
   }
   if (code === "SES_ACCESS_DENIED") {
     return new ApiError(
       503,
       "SES_ACCESS_DENIED",
-      "Amazon SES denied the invitation email request."
+      "Could not send the invitation email. Try again later or contact support."
     );
   }
   if (code === "SES_MESSAGE_REJECTED") {
     return new ApiError(
       503,
       "SES_MESSAGE_REJECTED",
-      "Amazon SES rejected the invitation email request."
+      "The invitation email was rejected. Check the address and try again."
     );
   }
   if (code === "SES_DELIVERY_FAILED") {
@@ -111,7 +111,7 @@ async function authenticatedEmail(request: FastifyRequest): Promise<string> {
   const response = await cognito.send(new GetUserCommand({ AccessToken: header.slice(7) }));
   const email = response.UserAttributes?.find(attribute => attribute.Name === "email")?.Value;
   if (!email) {
-    throw new ApiError(422, "COGNITO_EMAIL_REQUIRED", "A verified Cognito email is required.");
+    throw new ApiError(422, "COGNITO_EMAIL_REQUIRED", "A verified email address is required.");
   }
   return normalizeEmail(email);
 }
@@ -222,7 +222,9 @@ export async function platformAdminRoutes(app: FastifyInstance) {
     const {businessId}=z.object({businessId:uuid}).parse(request.params);
     const business=(await pool.query(
       `SELECT id,legal_name AS "legalName",public_name AS name,status,
-              verification_state AS "verificationState",category,country_region AS "countryRegion",
+              verification_state AS "verificationState",
+              claim_status AS "claimStatus",
+              category,country_region AS "countryRegion",
               city,address,contact_email AS "contactEmail",phone,timezone,description,
               created_at AS "createdAt" FROM businesses WHERE id=$1`,[businessId]
     )).rows[0];
@@ -248,6 +250,58 @@ export async function platformAdminRoutes(app: FastifyInstance) {
     ]);
     return {data:{business,members:members.rows,invitations:invitations.rows,audit:audit.rows,activity:activity.rows[0]}};
   });
+
+  app.patch(
+    "/platform-admin/businesses/:businessId/verification",
+    async request => {
+      const admin = await requirePlatformAdmin(
+        request,
+        "business.verification.write",
+      );
+      const { businessId } = z
+        .object({ businessId: uuid })
+        .parse(request.params);
+      const body = z
+        .object({
+          decision: z.enum(["approved", "rejected"]),
+          reason: z.string().trim().min(0).max(500).optional(),
+        })
+        .strict()
+        .parse(request.body);
+
+      const verificationState =
+        body.decision === "approved" ? "APPROVED" : "REJECTED";
+      const claimStatus = body.decision === "approved" ? "verified" : "rejected";
+
+      const updated = await pool.query(
+        `UPDATE businesses SET
+            verification_state=$2,
+            claim_status=$3,
+            updated_at=now()
+          WHERE id=$1
+          RETURNING
+            id,
+            verification_state AS "verificationState",
+            claim_status AS "claimStatus"`,
+        [businessId, verificationState, claimStatus],
+      );
+
+      if (!updated.rows[0]) {
+        throw new ApiError(404, "BUSINESS_NOT_FOUND", "Business was not found.");
+      }
+
+      await adminAudit({
+        actor: admin.sub,
+        action: "business.verification_updated",
+        businessId,
+        requestId: request.id,
+        reason: body.reason,
+        metadata: { decision: body.decision },
+      });
+
+      return { data: updated.rows[0] };
+    },
+  );
 
   app.get("/platform-admin/audit", async request => {
     await requirePlatformAdmin(request);
@@ -567,6 +621,7 @@ export async function platformAdminRoutes(app: FastifyInstance) {
     const admin=await requirePlatformAdmin(request,"membership.write");
     const {businessId}=z.object({businessId:uuid}).parse(request.params);
     const body=z.object({email:z.string().email(),role:z.enum(["admin","manager","staff","viewer"]),
+      firstName:z.string().trim().min(1).max(80).optional(),
       personalMessage:z.string().trim().max(1000).optional(),expiresInDays:z.number().int().min(1).max(30).default(7),
       reason:z.string().trim().min(5).max(500),confirmation:z.string()}).parse(request.body);
     if(body.confirmation!==businessId)throw new ApiError(400,"CONFIRMATION_MISMATCH","Type the business ID to confirm.");
@@ -574,15 +629,15 @@ export async function platformAdminRoutes(app: FastifyInstance) {
     if(!business)throw new ApiError(404,"BUSINESS_NOT_FOUND","Business was not found.");
     const token=randomBytes(32).toString("base64url"),hash=createHash("sha256").update(token).digest("hex");
     const invitation=(await pool.query(`INSERT INTO business_invitations(
-      business_id,email_normalized,role,token_hash,invited_by_sub,personal_message,expires_at,last_sent_at)
-      VALUES($1,$2,$3,$4,$5,$6,now()+make_interval(days=>$7),now())
+      business_id,email_normalized,role,token_hash,invited_by_sub,personal_message,recipient_first_name,expires_at,last_sent_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,now()+make_interval(days=>$8),now())
       RETURNING id,email_normalized AS email,role,expires_at AS "expiresAt"`,
       [businessId,body.email.trim().toLowerCase(),body.role,hash,admin.sub,
-        body.personalMessage??null,body.expiresInDays])).rows[0];
+        body.personalMessage??null,body.firstName??null,body.expiresInDays])).rows[0];
     try{
       const delivery = await teamInvitationMailer.send({to:invitation.email,role:invitation.role,
       expiresAt:invitation.expiresAt,businessName:business.name,inviterName:"Ateno Support",
-      personalMessage:body.personalMessage,
+      firstName:body.firstName,personalMessage:body.personalMessage,
       acceptanceUrl:`${config.BUSINESS_PORTAL_URL}/invite/business?token=${encodeURIComponent(token)}`});
       await pool.query(`UPDATE business_invitations
         SET delivery_status='sent',delivery_error_code=NULL,delivery_error_category=NULL,
@@ -638,13 +693,13 @@ export async function platformAdminRoutes(app: FastifyInstance) {
       reason:z.string().trim().min(5).max(500),confirmation:z.string()}).parse(request.body);
     if(body.confirmation!==businessId)throw new ApiError(400,"CONFIRMATION_MISMATCH","Type the business ID to confirm.");
     if(body.role==="owner"&&admin.role!=="super_admin")throw new ApiError(403,"PLATFORM_ADMIN_REQUIRED","Only a super admin can assign an owner.");
-    if(!config.COGNITO_USER_POOL_ID)throw new ApiError(503,"COGNITO_NOT_CONFIGURED","Cognito user pool is unavailable.");
+    if(!config.COGNITO_USER_POOL_ID)throw new ApiError(503,"COGNITO_NOT_CONFIGURED","Sign-in is temporarily unavailable. Try again later.");
     const normalized=body.email.trim().toLowerCase();
     const found=await cognito.send(new ListUsersCommand({UserPoolId:config.COGNITO_USER_POOL_ID,
       Filter:`email = "${normalized.replaceAll('"','\\"')}"`,Limit:2}));
     if(found.Users?.length!==1)throw new ApiError(404,"COGNITO_USER_NOT_FOUND","Exactly one existing account is required.");
     const attributes=Object.fromEntries((found.Users[0]!.Attributes??[]).map(x=>[x.Name,x.Value]));
-    if(!attributes.sub||attributes.email_verified!=="true")throw new ApiError(422,"VERIFIED_USER_REQUIRED","A verified Cognito account is required.");
+    if(!attributes.sub||attributes.email_verified!=="true")throw new ApiError(422,"VERIFIED_USER_REQUIRED","A verified account is required.");
     const legacy=body.role==="owner"?"BUSINESS_OWNER":body.role==="admin"||body.role==="manager"?"BUSINESS_MANAGER":"BUSINESS_MEMBER";
     const membership=await inTransaction(async client=>{
       const business=await client.query("SELECT 1 FROM businesses WHERE id=$1 FOR UPDATE",[businessId]);

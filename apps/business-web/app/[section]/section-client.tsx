@@ -3,12 +3,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { ru } from "date-fns/locale";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   Bell,
   CalendarRange,
   MessageCircle,
 } from "lucide-react";
+import { useEffect, useMemo } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { AttentionPanel } from "@/components/dashboard/attention-panel";
 import { MetricCard } from "@/components/dashboard/metric-card";
@@ -19,8 +20,8 @@ import {
   Conversation,
 } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
-import { PAGE_TITLES } from "@/lib/nav-config";
-import { useMemo } from "react";
+import { PAGE_TITLES, canAccessSection } from "@/lib/nav-config";
+import { VerificationBadge } from "@/components/shared/verification-badge";
 import { ScanPanel } from "@/components/scan/scan-panel";
 import { CatalogPanel } from "@/components/catalog/catalog-panel";
 import { AnalyticsPanel } from "@/components/analytics/analytics-panel";
@@ -35,6 +36,8 @@ import { CouponsPanel } from "@/components/coupons/coupons-panel";
 import { StaffPanel } from "@/components/staff/staff-panel";
 import { SettingsPanel } from "@/components/settings/settings-panel";
 import { SetupChecklistCard } from "@/components/onboarding/setup-checklist";
+import { RouteContentSkeleton } from "@/components/loading/app-shell-skeleton";
+import { ErrorState } from "@/components/shared/empty-state";
 
 const REDESIGNED = new Set([
   "overview",
@@ -56,9 +59,28 @@ const REDESIGNED = new Set([
 
 export function SectionClient({ section: sectionProp }: { section?: string }) {
   const params = useParams();
+  const router = useRouter();
   const section = sectionProp ?? String(params.section);
   const auth = useAuth();
+  const business = useBusiness();
   const authenticated = auth.isAuthenticated && !auth.isLoading;
+  const allowed =
+    business.isLoading || canAccessSection(section, business.permissions);
+
+  useEffect(() => {
+    if (business.isLoading || allowed) return;
+    router.replace("/overview");
+  }, [allowed, business.isLoading, router]);
+
+  if (!business.isLoading && !allowed) {
+    return (
+      <ErrorState
+        message="У вашей роли нет доступа к этому разделу."
+        onRetry={() => router.replace("/overview")}
+      />
+    );
+  }
+
   return (
     <>
       {!REDESIGNED.has(section) ? (
@@ -96,7 +118,8 @@ export function SectionClient({ section: sectionProp }: { section?: string }) {
 }
 
 function Overview({ enabled }: { enabled: boolean }) {
-  const id = useBusiness().activeBusinessId;
+  const business = useBusiness();
+  const id = business.activeBusinessId;
   const bookings = useQuery({
     queryKey: ["business", id, "bookings"],
     queryFn: () => apiFetch<Booking[]>(`/business/bookings?businessId=${id}`),
@@ -176,14 +199,47 @@ function Overview({ enabled }: { enabled: boolean }) {
 
   const todayLabel = format(new Date(), "d MMMM yyyy", { locale: ru });
 
+  const overviewLoading =
+    bookings.isLoading || conversations.isLoading || notifications.isLoading;
+  const overviewFailed =
+    bookings.isError || conversations.isError || notifications.isError;
+
+  if (overviewLoading) {
+    return <RouteContentSkeleton variant="overview" />;
+  }
+
+  if (overviewFailed && !bookings.data && !conversations.data) {
+    return (
+      <ErrorState
+        message={
+          bookings.error instanceof Error
+            ? bookings.error.message
+            : conversations.error instanceof Error
+              ? conversations.error.message
+              : "Не удалось загрузить данные."
+        }
+        onRetry={() => {
+          void bookings.refetch();
+          void conversations.refetch();
+          void notifications.refetch();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="space-y-5">
       <SetupChecklistCard enabled={enabled} />
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <p className="m-0 text-sm text-muted-foreground sm:text-base">
             Сводка по вашему бизнесу на сегодня.
           </p>
+          <VerificationBadge
+            state={business.activeBusiness?.verificationState}
+            variant="text"
+            withPrefix
+          />
         </div>
         <p className="text-sm text-muted-foreground">{todayLabel}</p>
       </div>

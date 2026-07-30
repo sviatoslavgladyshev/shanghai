@@ -1,10 +1,10 @@
 "use client";
 
 import { Menu } from "lucide-react";
-import { ThemeMenu } from "@/components/auth/theme-menu";
+import { AppearanceMenu } from "@/components/appearance-menu";
 import { NotificationBell } from "@/components/dashboard/notification-bell";
-import { LanguageMenu } from "@/components/i18n/language-menu";
 import { ProductTourHost } from "@/components/onboarding/product-tour";
+import { VerificationBadge } from "@/components/shared/verification-badge";
 import { Button } from "@/components/ui";
 import { pageTitleKey } from "@/lib/nav-config";
 import { useT } from "@/lib/i18n";
@@ -12,11 +12,13 @@ import { useT } from "@/lib/i18n";
 export function DashboardHeader({
   pathname,
   businessName,
+  verificationState,
   unreadCount,
   onOpenMobileNav,
 }: {
   pathname: string;
   businessName?: string;
+  verificationState?: string | null;
   unreadCount: number;
   onOpenMobileNav: () => void;
 }) {
@@ -45,6 +47,7 @@ export function DashboardHeader({
           <span className="truncate text-muted-foreground">
             {businessName || "Ateno"}
           </span>
+          <VerificationBadge state={verificationState} />
           <span className="text-muted-foreground" aria-hidden>
             /
           </span>
@@ -54,8 +57,7 @@ export function DashboardHeader({
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <ProductTourHost />
-        <LanguageMenu />
-        <ThemeMenu />
+        <AppearanceMenu />
         <NotificationBell unreadCount={unreadCount} />
       </div>
     </header>

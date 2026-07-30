@@ -15,6 +15,7 @@ import {
   Utensils,
 } from "lucide-react";
 import { PAGE_TITLES } from "@/lib/page-titles";
+import { hasPermission } from "@/lib/permissions";
 
 export { PAGE_TITLES };
 
@@ -27,7 +28,8 @@ export type NavItemConfig = {
   labelKey: string;
   icon: LucideIcon;
   badge?: NavBadgeKind;
-  permission?: string;
+  /** Required business permission (any match). Omit = visible to all members. */
+  permission?: string | string[];
 };
 
 export type NavGroupConfig = {
@@ -49,6 +51,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         href: "/overview",
         labelKey: "nav.overview",
         icon: LayoutDashboard,
+        permission: "business.read",
       },
     ],
   },
@@ -62,18 +65,21 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         href: "/bookings",
         labelKey: "nav.bookings",
         icon: CalendarRange,
+        permission: "bookings.manage",
       },
       {
         id: "calendar",
         href: "/calendar",
         labelKey: "nav.calendar",
         icon: CalendarDays,
+        permission: "bookings.manage",
       },
       {
         id: "availability",
         href: "/availability",
         labelKey: "nav.availability",
         icon: Clock3,
+        permission: "bookings.manage",
       },
     ],
   },
@@ -88,12 +94,14 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         labelKey: "nav.messages",
         icon: MessageCircle,
         badge: "messages",
+        permission: "conversations.manage",
       },
       {
         id: "customers",
         href: "/customers",
         labelKey: "nav.customers",
         icon: Users,
+        permission: "bookings.manage",
       },
       {
         id: "notifications",
@@ -101,6 +109,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         labelKey: "nav.notifications",
         icon: Bell,
         badge: "notifications",
+        permission: "business.read",
       },
     ],
   },
@@ -114,24 +123,28 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         href: "/services",
         labelKey: "nav.services",
         icon: Utensils,
+        permission: "business.update",
       },
       {
         id: "catalog",
         href: "/catalog",
         labelKey: "nav.catalog",
         icon: BookOpen,
+        permission: "business.update",
       },
       {
         id: "coupons",
         href: "/coupons",
         labelKey: "nav.coupons",
         icon: Tags,
+        permission: "coupons.manage",
       },
       {
         id: "locations",
         href: "/locations",
         labelKey: "nav.locations",
         icon: MapPin,
+        permission: "business.update",
       },
     ],
   },
@@ -145,6 +158,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         href: "/staff",
         labelKey: "nav.staff",
         icon: Users,
+        permission: "members.manage",
       },
     ],
   },
@@ -158,6 +172,7 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         href: "/analytics",
         labelKey: "nav.analytics",
         icon: ChartNoAxesCombined,
+        permission: "business.read",
       },
     ],
   },
@@ -171,10 +186,30 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         href: "/settings",
         labelKey: "nav.settings",
         icon: Settings,
+        // Personal settings stay available to every member.
+        permission: "business.read",
       },
     ],
   },
 ];
+
+const SECTION_PERMISSIONS: Record<string, string | string[] | undefined> = {
+  overview: "business.read",
+  bookings: "bookings.manage",
+  calendar: "bookings.manage",
+  availability: "bookings.manage",
+  scan: "bookings.manage",
+  messages: "conversations.manage",
+  customers: "bookings.manage",
+  notifications: "business.read",
+  services: "business.update",
+  catalog: "business.update",
+  coupons: "coupons.manage",
+  locations: "business.update",
+  staff: "members.manage",
+  analytics: "business.read",
+  settings: "business.read",
+};
 
 export function findActiveGroupId(pathname: string): string | undefined {
   const normalized = pathname.replace(/\/$/, "") || "/";
@@ -196,9 +231,14 @@ export function canAccessNavItem(
   item: NavItemConfig,
   permissions: string[],
 ): boolean {
-  if (!item.permission) return true;
-  if (permissions.includes("*")) return true;
-  return permissions.includes(item.permission);
+  return hasPermission(permissions, item.permission);
+}
+
+export function canAccessSection(
+  section: string,
+  permissions: string[],
+): boolean {
+  return hasPermission(permissions, SECTION_PERMISSIONS[section]);
 }
 
 export function formatBadgeCount(count: number): string {

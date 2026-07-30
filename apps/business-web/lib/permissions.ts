@@ -1,10 +1,68 @@
-import type { BusinessRole } from "@/lib/business-context";
+export type BusinessRole = "owner" | "admin" | "manager" | "staff" | "viewer";
+
+/** Mirrors backend `commerce/permissions.ts` for portal UI gating. */
+export type BusinessPermission =
+  | "business.read"
+  | "business.update"
+  | "bookings.manage"
+  | "conversations.manage"
+  | "coupons.manage"
+  | "members.manage"
+  | "ownership.transfer"
+  | "business.delete"
+  | "billing.manage";
+
+export const ROLE_PERMISSIONS: Record<BusinessRole, readonly BusinessPermission[]> =
+  {
+    owner: [
+      "business.read",
+      "business.update",
+      "bookings.manage",
+      "conversations.manage",
+      "coupons.manage",
+      "members.manage",
+      "ownership.transfer",
+      "business.delete",
+      "billing.manage",
+    ],
+    admin: [
+      "business.read",
+      "business.update",
+      "bookings.manage",
+      "conversations.manage",
+      "coupons.manage",
+      "members.manage",
+    ],
+    manager: [
+      "business.read",
+      "business.update",
+      "bookings.manage",
+      "conversations.manage",
+      "coupons.manage",
+    ],
+    staff: ["business.read", "bookings.manage", "conversations.manage"],
+    viewer: ["business.read"],
+  };
+
+export function permissionsForRole(role?: BusinessRole): string[] {
+  if (!role) return [];
+  return [...ROLE_PERMISSIONS[role]];
+}
+
+export function hasPermission(
+  permissions: string[],
+  required?: string | string[],
+): boolean {
+  if (!required) return true;
+  if (permissions.includes("*")) return true;
+  const needed = Array.isArray(required) ? required : [required];
+  return needed.some((permission) => permissions.includes(permission));
+}
 
 /** True when the user can create/edit/archive operational entities. */
 export function canWriteOps(permissions: string[], role?: string) {
   return (
-    permissions.includes("*") ||
-    permissions.includes("operations.write") ||
+    hasPermission(permissions, ["*", "operations.write", "business.update"]) ||
     role === "owner" ||
     role === "admin" ||
     role === "manager"
@@ -16,8 +74,7 @@ export function canManageMembers(role?: string, permissions: string[] = []) {
   return (
     role === "owner" ||
     role === "admin" ||
-    permissions.includes("*") ||
-    permissions.includes("members.manage")
+    hasPermission(permissions, ["*", "members.manage"])
   );
 }
 

@@ -6,6 +6,7 @@ import {
   AvatarFallback,
   Badge,
 } from "@/components/ui";
+import { VerificationBadge } from "@/components/shared/verification-badge";
 import type { Membership } from "@/lib/business-context";
 import { useLocale } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -56,6 +57,7 @@ export function BusinessListItem({
           <span className="truncate text-sm font-semibold tracking-tight text-foreground sm:text-[15px]">
             {business.businessName}
           </span>
+          <VerificationBadge state={business.verificationState} />
           {isLastUsed ? <Badge className="shrink-0">Last used</Badge> : null}
         </span>
         <span className="mt-1 block truncate text-sm text-muted-foreground">

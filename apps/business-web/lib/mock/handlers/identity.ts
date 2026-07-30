@@ -20,10 +20,14 @@ export const handleIdentity: MockHandler = ({ method, path, body, businessId }) 
           : member,
       );
     }
+    if (typeof body.lastName === "string" && body.lastName.trim()) {
+      mockState.identity.user.lastName = body.lastName.trim();
+    }
     return {
       id: mockState.identity.user.sub,
       email: mockState.identity.user.email,
       displayName: mockState.identity.user.displayName,
+      lastName: mockState.identity.user.lastName ?? null,
     };
   }
 

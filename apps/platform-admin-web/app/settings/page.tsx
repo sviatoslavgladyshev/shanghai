@@ -27,7 +27,7 @@ export default function Settings() {
         <section className="card stack">
           <h2>Server-authorized identity</h2>
           <div>
-            <small className="muted">Cognito sub</small>
+            <small className="muted">Account ID</small>
             <p>{admin?.sub ?? "Loading…"}</p>
           </div>
           <div>

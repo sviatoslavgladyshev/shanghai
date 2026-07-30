@@ -8,6 +8,7 @@ export type PlatformAdminInvitationMessage = {
   role: "super_admin" | "support" | "reviewer";
   expiresAt: Date;
   acceptanceUrl: string;
+  firstName?: string;
 };
 
 export interface PlatformAdminInvitationMailer {

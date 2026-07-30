@@ -31,7 +31,8 @@ describe("platform-admin invitation UI", () => {
 
   it("shows clear SES sandbox guidance and invitation delivery metadata", () => {
     expect(source).toContain("SES_SANDBOX_RECIPIENT_NOT_VERIFIED");
-    expect(source).toContain("recipient must be verified in SES");
+    expect(source).toContain("cannot receive invitations");
+    expect(source).not.toContain("Amazon SES");
     expect(source).toContain("Delivery");
     expect(source).toContain("deliveryStatus");
     expect(source).toContain("providerMessageId");

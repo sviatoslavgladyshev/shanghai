@@ -38,6 +38,8 @@ function NavLink({
     <Link
       href={item.href}
       aria-current={active ? "page" : undefined}
+      aria-label={collapsed ? item.label : undefined}
+      title={collapsed ? item.label : undefined}
       data-tour={item.id}
       className={cn(
         "relative flex items-center gap-2.5 rounded-lg text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
@@ -62,7 +64,11 @@ function NavLink({
   );
 
   if (collapsed) {
-    return <Tooltip label={item.label}>{content}</Tooltip>;
+    return (
+      <Tooltip label={item.label} className="flex w-full justify-center">
+        {content}
+      </Tooltip>
+    );
   }
   return content;
 }
@@ -93,7 +99,7 @@ export function SidebarNavGroup({
 
   if (!group.collapsible || collapsed) {
     return (
-      <div className="space-y-0.5">
+      <div className={cn("space-y-0.5", collapsed && "flex flex-col items-center")}>
         {!collapsed && group.collapsible ? (
           <p className="px-2.5 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">
             {group.label}

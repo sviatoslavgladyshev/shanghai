@@ -2,9 +2,11 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool, inTransaction } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
+import { config } from "../../config.js";
 import {
   requireBusinessPermission,
 } from "../commerce/support.js";
+import { requireUser } from "../../plugins/auth.js";
 
 const uuid = z.string().uuid();
 const localized = z.record(z.string(), z.string());
@@ -34,6 +36,9 @@ const locationBody = z.object({
   advanceBookingMinutes: z.number().int().min(0).max(10080).default(60),
   maxAdvanceDays: z.number().int().min(1).max(730).default(90),
   active: z.boolean().default(true),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  amapPlaceId: z.string().min(1).max(64).optional().nullable(),
 });
 
 const scheduleDay = z.object({
@@ -86,6 +91,9 @@ function mapLocation(row: Record<string, unknown>) {
     advanceBookingMinutes: row.advance_booking_minutes,
     maxAdvanceDays: row.max_advance_days,
     active: row.active,
+    latitude: row.latitude == null ? null : Number(row.latitude),
+    longitude: row.longitude == null ? null : Number(row.longitude),
+    amapPlaceId: row.amap_place_id ?? null,
     deletedAt: row.deleted_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -301,6 +309,21 @@ export async function businessInventoryRoutes(app: FastifyInstance) {
     return { data: mapService(result.rows[0], await loadServiceLocationIds(serviceId)) };
   });
 
+  // ─── AMap place search / map config ──────────────────────────────────────
+  app.get("/business/amap/map-config", async (request) => {
+    requireUser(request);
+    return {
+      data: {
+        enabled: Boolean(config.AMAP_WEB_KEY),
+        webKey: config.AMAP_WEB_KEY ?? null,
+        securityCode: config.AMAP_SECURITY_CODE ?? null,
+        searchEnabled: Boolean(config.AMAP_SERVER_KEY),
+      },
+    };
+  });
+
+  // Search / POI / import: business-amap-import routes.
+
   // ─── Locations ───────────────────────────────────────────────────────────
   app.get("/business/locations", async (request) => {
     const query = z
@@ -342,8 +365,9 @@ export async function businessInventoryRoutes(app: FastifyInstance) {
       await pool.query(
         `INSERT INTO business_locations(
            business_id,name,timezone,address,capacity,slot_interval_minutes,
-           advance_booking_minutes,max_advance_days,active
-         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+           advance_booking_minutes,max_advance_days,active,
+           latitude,longitude,amap_place_id
+         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
          RETURNING *`,
         [
           body.businessId,
@@ -355,6 +379,9 @@ export async function businessInventoryRoutes(app: FastifyInstance) {
           body.advanceBookingMinutes,
           body.maxAdvanceDays,
           body.active,
+          body.latitude ?? null,
+          body.longitude ?? null,
+          body.amapPlaceId ?? null,
         ],
       )
     ).rows[0];
@@ -381,6 +408,9 @@ export async function businessInventoryRoutes(app: FastifyInstance) {
            advance_booking_minutes=COALESCE($8,advance_booking_minutes),
            max_advance_days=COALESCE($9,max_advance_days),
            active=COALESCE($10,active),
+           latitude=COALESCE($11,latitude),
+           longitude=COALESCE($12,longitude),
+           amap_place_id=COALESCE($13,amap_place_id),
            updated_at=now()
          WHERE id=$1 AND business_id=$2 AND deleted_at IS NULL
          RETURNING *`,
@@ -395,6 +425,9 @@ export async function businessInventoryRoutes(app: FastifyInstance) {
           body.advanceBookingMinutes ?? null,
           body.maxAdvanceDays ?? null,
           body.active ?? null,
+          body.latitude ?? null,
+          body.longitude ?? null,
+          body.amapPlaceId ?? null,
         ],
       )
     ).rows[0];

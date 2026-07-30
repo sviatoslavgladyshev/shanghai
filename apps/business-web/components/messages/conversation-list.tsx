@@ -6,7 +6,6 @@ import {
   ErrorState,
   InitialsAvatar,
   ListSkeleton,
-  SegmentedControl,
 } from "@/components/shared/empty-state";
 import { Input } from "@/components/ui";
 import type { Conversation } from "@/lib/api";
@@ -49,11 +48,11 @@ export function ConversationList({
   return (
     <div
       className={cn(
-        "flex w-full flex-col border-border lg:w-[320px] lg:shrink-0 lg:border-r xl:w-[360px]",
+        "flex w-full min-h-0 flex-col overflow-hidden border-border lg:w-[320px] lg:shrink-0 lg:border-r xl:w-[360px]",
         mobileShowThread ? "hidden lg:flex" : "flex",
       )}
     >
-      <div className="space-y-3 border-b border-border p-3">
+      <div className="shrink-0 space-y-3 border-b border-border p-3">
         <div className="relative">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -67,17 +66,39 @@ export function ConversationList({
             aria-label="Поиск по сообщениям"
           />
         </div>
-        <SegmentedControl
-          value={kind}
-          onChange={onKindChange}
-          className="w-full overflow-x-auto"
-          options={[
-            { id: "ALL", label: "Все" },
-            { id: "CUSTOMER", label: "Клиенты" },
-            { id: "B2B", label: "Бизнесы" },
-            { id: "UNREAD", label: "Непрочит." },
-          ]}
-        />
+        <div
+          className="grid w-full grid-cols-4 gap-1 rounded-xl bg-muted/50 p-1"
+          role="tablist"
+          aria-label="Фильтр диалогов"
+        >
+          {(
+            [
+              { id: "ALL", label: "Все" },
+              { id: "CUSTOMER", label: "Клиенты" },
+              { id: "B2B", label: "Бизнесы" },
+              { id: "UNREAD", label: "Непроч." },
+            ] as const
+          ).map((option) => {
+            const active = kind === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={cn(
+                  "h-8 min-w-0 rounded-lg px-1 text-center text-[11px] font-medium leading-none transition-colors duration-150 sm:text-xs",
+                  active
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+                onClick={() => onKindChange(option.id)}
+              >
+                <span className="block truncate">{option.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">

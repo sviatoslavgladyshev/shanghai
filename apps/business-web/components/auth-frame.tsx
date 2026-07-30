@@ -1,10 +1,8 @@
 "use client";
 
-import Link from "next/link";
-import { Building2 } from "lucide-react";
-import { ThemeToggle } from "@/lib/theme";
-import { Card } from "./ui";
+import { AuthCard } from "@/components/auth/auth-card";
 
+/** @deprecated Prefer AuthCard inside AuthShell; kept for invite and legacy pages. */
 export function AuthFrame({
   title,
   description,
@@ -17,22 +15,14 @@ export function AuthFrame({
   footer?: React.ReactNode;
 }) {
   return (
-    <main className="auth-page">
-      <Card className="w-full max-w-[420px] p-8">
-        <div className="auth-topbar">
-          <Link className="auth-logo" href="/sign-in">
-            <span className="auth-logo-mark" aria-hidden>
-              <Building2 size={16} strokeWidth={2} />
-            </span>
-            <span>Ateno Business</span>
-          </Link>
-          <ThemeToggle compact />
+    <main className="relative min-h-svh bg-background">
+      <section className="relative flex min-h-svh items-center justify-center px-5 py-10 sm:px-6">
+        <div className="w-full max-w-[440px]">
+          <AuthCard title={title} description={description} footer={footer}>
+            {children}
+          </AuthCard>
         </div>
-        <h1>{title}</h1>
-        <p>{description}</p>
-        {children}
-        {footer ? <div className="auth-footer">{footer}</div> : null}
-      </Card>
+      </section>
     </main>
   );
 }

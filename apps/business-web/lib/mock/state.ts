@@ -44,7 +44,8 @@ function createInitialState() {
     user: {
       sub: OWNER_SUB,
       email: "owner@preview.local",
-      displayName: "Preview Owner",
+      displayName: "Preview",
+      lastName: "Owner",
     },
     memberships: [
       {
@@ -52,12 +53,14 @@ function createInitialState() {
         businessName: "Чайный дом Юйюань",
         role: "owner" as const,
         status: "active" as const,
+        verificationState: "APPROVED" as const,
       },
       {
         businessId: "10000000-0000-4000-8000-000000000002",
         businessName: "Кофейня на Нанкинской",
         role: "manager" as const,
         status: "active" as const,
+        verificationState: "PENDING" as const,
       },
     ],
   };
@@ -201,6 +204,9 @@ function createInitialState() {
         timezone: "Asia/Shanghai",
         slotIntervalMinutes: 30,
         active: true,
+        latitude: 31.2275,
+        longitude: 121.4925,
+        amapPlaceId: "B000A7O5QK",
       },
     ] as MockLocation[],
     locationSchedules: {

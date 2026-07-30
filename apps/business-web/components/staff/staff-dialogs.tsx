@@ -1,5 +1,6 @@
 "use client";
 
+import { Loader2, Send } from "lucide-react";
 import {
   ConfirmActionDialog,
   FormDialog,
@@ -25,6 +26,7 @@ export function InviteStaffDialog({
   error: string;
   form: {
     email: string;
+    firstName: string;
     role: BusinessRole;
     personalMessage: string;
   };
@@ -32,6 +34,7 @@ export function InviteStaffDialog({
   onClose: () => void;
   onChange: (next: {
     email: string;
+    firstName: string;
     role: BusinessRole;
     personalMessage: string;
   }) => void;
@@ -61,16 +64,38 @@ export function InviteStaffDialog({
           </Button>
           <Button
             type="button"
-            className="h-10 w-auto"
+            className="h-10 w-auto gap-2"
             disabled={pending}
             onClick={onSubmit}
           >
+            {pending ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+            ) : (
+              <Send className="h-4 w-4" aria-hidden />
+            )}
             {pending ? "Отправляем…" : "Отправить"}
           </Button>
         </>
       }
     >
       <div className="space-y-4">
+        <div className="space-y-2">
+          <Label htmlFor="invite-first-name">Имя</Label>
+          <Input
+            id="invite-first-name"
+            type="text"
+            value={form.firstName}
+            onChange={(event) =>
+              onChange({
+                ...form,
+                firstName: event.target.value,
+              })
+            }
+            className="h-11 rounded-xl"
+            placeholder="Иван"
+            autoComplete="given-name"
+          />
+        </div>
         <div className="space-y-2">
           <Label htmlFor="invite-email">Email</Label>
           <Input

@@ -78,8 +78,35 @@ function randomOpaque(bytes = 16): string {
   return Array.from(values, (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
+function googleFullNameFromIdToken(idToken: string): string | undefined {
+  try {
+    const parts = idToken.split(".");
+    if (parts.length < 2) return undefined;
+    const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const payload = JSON.parse(atob(padded)) as {
+      name?: unknown;
+      given_name?: unknown;
+      family_name?: unknown;
+    };
+    const given =
+      typeof payload.given_name === "string" ? payload.given_name.trim() : "";
+    const family =
+      typeof payload.family_name === "string" ? payload.family_name.trim() : "";
+    if (given && family) return `${given} ${family}`;
+    const name = typeof payload.name === "string" ? payload.name.trim() : "";
+    // Only treat space-separated full names as acquired; a single token is incomplete.
+    if (name.includes(" ")) return name;
+    if (given) return given;
+    return name || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function requestGoogleIdToken(clientId: string): Promise<{
   idToken: string;
+  fullName?: string;
   nonce?: string;
 }> {
   if (!clientId) throw new Error("Google client id is not configured.");
@@ -89,15 +116,20 @@ export async function requestGoogleIdToken(clientId: string): Promise<{
 
   const nonce = randomOpaque();
 
-  return new Promise<{ idToken: string; nonce?: string }>((resolve, reject) => {
+  return new Promise<{ idToken: string; fullName?: string; nonce?: string }>((resolve, reject) => {
     let settled = false;
     const finish = (credential?: string, error?: Error) => {
       if (settled) return;
       settled = true;
       container.remove();
       googleId.cancel();
-      if (credential) resolve({ idToken: credential, nonce });
-      else reject(error ?? new Error("Вход через Google отменён."));
+      if (credential) {
+        resolve({
+          idToken: credential,
+          fullName: googleFullNameFromIdToken(credential),
+          nonce,
+        });
+      } else reject(error ?? new Error("Вход через Google отменён."));
     };
 
     const container = document.createElement("div");
@@ -185,7 +217,10 @@ export async function requestAppleIdToken(clientId: string): Promise<{
 
   const first = response.user?.name?.firstName?.trim();
   const last = response.user?.name?.lastName?.trim();
-  const fullName = [first, last].filter(Boolean).join(" ") || undefined;
+  // Apple only returns the name on the first authorization. Both parts are required
+  // to treat it as acquired; otherwise onboarding will ask.
+  const fullName =
+    first && last ? `${first} ${last}` : first || last || undefined;
   const storedNonce = sessionStorage.getItem(APPLE_NONCE_KEY) ?? undefined;
   sessionStorage.removeItem(APPLE_NONCE_KEY);
   return { idToken, fullName, nonce: storedNonce };
@@ -244,7 +279,7 @@ export async function exchangeSocialToken(input: {
 
   const data = payload.data;
   if (!data?.accessToken || !data.idToken) {
-    throw new Error("Social sign-in did not return Cognito tokens.");
+    throw new Error("Social sign-in did not return session tokens.");
   }
 
   return {

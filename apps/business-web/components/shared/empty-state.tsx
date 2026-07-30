@@ -132,7 +132,7 @@ export function SegmentedControl<T extends string>({
   return (
     <div
       className={cn(
-        "inline-flex w-full gap-1 rounded-xl bg-muted/50 p-1 sm:w-auto",
+        "flex w-full max-w-full gap-1 overflow-x-auto rounded-xl bg-muted/50 p-1",
         className,
       )}
       role="tablist"
@@ -146,7 +146,7 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             className={cn(
-              "h-9 flex-1 rounded-lg px-3 text-sm font-medium transition-colors duration-150 sm:flex-none",
+              "h-9 shrink-0 rounded-lg px-3 text-sm font-medium transition-colors duration-150",
               active
                 ? "bg-background text-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground",

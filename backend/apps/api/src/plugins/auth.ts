@@ -26,7 +26,8 @@ export async function authPlugin(app: FastifyInstance): Promise<void> {
          VALUES($1,$2,$3,now())
          ON CONFLICT(id) DO UPDATE SET last_login_at=now()
          RETURNING role`,
-        [identity.sub, `${identity.sub}@cognito.local`, identity.username]
+        // Never seed display_name from Cognito username/email — collect a real name later.
+        [identity.sub, `${identity.sub}@cognito.local`, ""]
       );
       request.auth = { ...identity, role: user.rows[0]!.role };
     } catch (error) {
@@ -36,7 +37,7 @@ export async function authPlugin(app: FastifyInstance): Promise<void> {
           verifierError: error instanceof Error ? error.name : "UnknownError"
         }, "Cognito access-token verification failed");
       }
-      throw new ApiError(401, "INVALID_ACCESS_TOKEN", "Cognito access token is invalid or expired.");
+      throw new ApiError(401, "INVALID_ACCESS_TOKEN", "Your session is invalid or expired. Please sign in again.");
     }
   });
 }

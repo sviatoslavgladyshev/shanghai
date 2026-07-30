@@ -1,33 +1,50 @@
+import { config } from "../../config.js";
 import type { PlatformAdminInvitationMessage } from "../../modules/platform-admin/invitation-mailer.js";
+import {
+  escapeHtml,
+  greetingForName,
+  renderAtenoEmailShell,
+} from "./ateno-email-shell.js";
 
 const roleDescription: Record<PlatformAdminInvitationMessage["role"], string> = {
   reviewer: "Read-only visibility into platform data and moderation state.",
   support: "Operational support access for approved user and business assistance actions.",
-  super_admin: "Full platform-administration rights including admin lifecycle management."
+  super_admin: "Full platform-administration rights including admin lifecycle management.",
 };
 
-export function renderPlatformAdminInvitationTemplate(message: PlatformAdminInvitationMessage) {
-  const subject = `Ateno platform invitation: ${message.role}`;
-  const inviterLine = message.inviterEmail ? `<p><strong>Invited by:</strong> ${message.inviterEmail}</p>` : "";
+export function renderPlatformAdminInvitationTemplate(
+  message: PlatformAdminInvitationMessage,
+) {
+  const subject = "You've been invited to Ateno Admin";
+  const greeting = greetingForName(message.firstName);
   const roleText = roleDescription[message.role];
   const expires = message.expiresAt.toUTCString();
+  const siteUrl = config.PLATFORM_ADMIN_PORTAL_URL.replace(/\/$/, "");
+  const role = escapeHtml(message.role);
+  const inviterLine = message.inviterEmail
+    ? `<p style="margin:0 0 10px;font-size:15px;line-height:1.6;color:#1d1d1f;text-align:center;"><strong>Invited by:</strong> ${escapeHtml(message.inviterEmail)}</p>`
+    : "";
 
-  const html = [
-    "<div style=\"font-family:Segoe UI,Helvetica,Arial,sans-serif;line-height:1.55;color:#0f2a2e;max-width:640px\">",
-    "<h2 style=\"margin:0 0 12px;color:#125f6a\">Ateno Platform Administrator Invitation</h2>",
-    `<p>You were invited to help manage the Ateno platform as <strong>${message.role}</strong>.</p>`,
-    `<p><strong>Role access:</strong> ${roleText}</p>`,
-    inviterLine,
-    `<p><strong>Expires:</strong> ${expires}</p>`,
-    `<p><a href=\"${message.acceptanceUrl}\" style=\"display:inline-block;padding:10px 16px;border-radius:8px;background:#12706c;color:#ffffff;text-decoration:none\">Accept invitation</a></p>`,
-    "<p>This invitation link is single-use and should not be forwarded.</p>",
-    "<p>If you did not expect this invitation, contact Ateno support.</p>",
-    "</div>"
-  ].join("");
+  const html = renderAtenoEmailShell({
+    title: "Admin invitation – Ateno",
+    headline: "You were invited to Ateno Admin",
+    body: `${escapeHtml(greeting)} You now have access to the Ateno platform admin console as <strong>${role}</strong>.`,
+    bodyHtml: [
+      `<p style="margin:0 0 10px;font-size:15px;line-height:1.6;color:#1d1d1f;text-align:center;"><strong>Role access:</strong> ${escapeHtml(roleText)}</p>`,
+      inviterLine,
+      `<p style="margin:0 0 14px;font-size:12px;line-height:1.6;color:#86868b;text-align:center;">Expires ${escapeHtml(expires)}. This invite is intended only for ${escapeHtml(message.to)}.</p>`,
+    ].join(""),
+    ctaUrl: message.acceptanceUrl,
+    ctaLabel: "Accept invitation",
+    footerNote: `Admin console: <a href="${escapeHtml(siteUrl)}" style="color:#0071e3;text-decoration:none;">${escapeHtml(siteUrl)}</a>`,
+    siteUrl,
+    badge: "Admin Invitation",
+  });
 
   const text = [
-    "Ateno Platform Administrator Invitation",
+    greeting,
     "",
+    "You've been invited to Ateno Admin.",
     `Assigned role: ${message.role}`,
     `Role access: ${roleText}`,
     message.inviterEmail ? `Invited by: ${message.inviterEmail}` : "",
@@ -35,8 +52,10 @@ export function renderPlatformAdminInvitationTemplate(message: PlatformAdminInvi
     "",
     `Accept invitation: ${message.acceptanceUrl}`,
     "",
-    "Security note: this link is single-use and should not be forwarded."
-  ].filter(Boolean).join("\n");
+    `Admin: ${siteUrl}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   return { subject, html, text };
 }

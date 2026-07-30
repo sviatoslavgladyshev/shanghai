@@ -11,25 +11,23 @@ import {
 } from "react";
 import { apiFetch } from "./api";
 import { useAuth } from "./auth-context";
+import {
+  permissionsForRole,
+  type BusinessRole,
+} from "./permissions";
 
-export type BusinessRole = "owner" | "admin" | "manager" | "staff" | "viewer";
+export type { BusinessRole };
 export type Membership = {
   businessId: string;
   businessName: string;
   role: BusinessRole;
   status: "active";
+  verificationState?: "PENDING" | "APPROVED" | "REJECTED" | string | null;
+  claimStatus?: string | null;
 };
 type Identity = {
   user: { sub: string; email: string; displayName: string };
   memberships: Membership[];
-};
-
-const rolePermissions: Record<BusinessRole, string[]> = {
-  owner: ["*"],
-  admin: ["members.manage", "operations.write"],
-  manager: ["operations.write"],
-  staff: ["operations.assigned"],
-  viewer: ["read"],
 };
 
 type Value = {
@@ -81,6 +79,9 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const [activeId, setActiveId] = useState<string | undefined>(undefined);
   const [storageReady, setStorageReady] = useState(false);
+  const [online, setOnline] = useState(
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
 
   // Restore after mount so SSR/hydration does not wipe the persisted selection.
   useEffect(() => {
@@ -88,11 +89,28 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
     setStorageReady(true);
   }, []);
 
+  useEffect(() => {
+    function onOnline() {
+      setOnline(true);
+    }
+    function onOffline() {
+      setOnline(false);
+    }
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
   const identity = useQuery({
     queryKey: ["identity"],
     queryFn: () => apiFetch<Identity>("/me"),
-    enabled: auth.isAuthenticated && !auth.isLoading,
+    enabled: auth.isAuthenticated && !auth.isLoading && online,
     retry: false,
+    // Keep last memberships when a background refetch fails (offline).
+    placeholderData: (previous) => previous,
   });
 
   const businesses = identity.data?.memberships ?? [];
@@ -161,7 +179,9 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
   const isLoading =
     auth.isLoading ||
     (auth.isAuthenticated && !storageReady) ||
-    (auth.isAuthenticated && !identity.isSuccess && !identity.isError);
+    (auth.isAuthenticated &&
+      !identity.data &&
+      (identity.isPending || identity.isLoading || (!identity.isSuccess && !identity.isError)));
 
   const value = useMemo<Value>(
     () => ({
@@ -170,7 +190,7 @@ export function BusinessProvider({ children }: { children: React.ReactNode }) {
       activeBusinessId: activeBusiness?.businessId,
       activeMembership: activeBusiness,
       role: activeBusiness?.role,
-      permissions: activeBusiness ? rolePermissions[activeBusiness.role] : [],
+      permissions: permissionsForRole(activeBusiness?.role),
       isLoading,
       selectBusiness,
       refreshBusinesses,

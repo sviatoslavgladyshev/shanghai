@@ -4,10 +4,19 @@ import { useCallback, useEffect, useState } from "react";
 import { driver } from "driver.js";
 import "driver.js/dist/driver.css";
 import { useRouter } from "next/navigation";
-import { HelpCircle, Play } from "lucide-react";
+import {
+  BarChart3,
+  CalendarCheck2,
+  Clock3,
+  HelpCircle,
+  Play,
+  QrCode,
+  Users,
+} from "lucide-react";
 import { Button } from "@/components/ui";
 import { FormDialog } from "@/components/shared/form-dialog";
 import { useBusiness } from "@/lib/business-context";
+import { useT } from "@/lib/i18n";
 import {
   readBusinessPortalPrefs,
   writeBusinessPortalPrefs,
@@ -18,6 +27,8 @@ type TourStepDef = {
   title: string;
   description: string;
 };
+
+type WelcomeGate = "welcome" | "done";
 
 const MAIN_TOUR: TourStepDef[] = [
   {
@@ -57,24 +68,58 @@ const MAIN_TOUR: TourStepDef[] = [
   },
 ];
 
+const WELCOME_BENEFITS = [
+  {
+    icon: CalendarCheck2,
+    text: "Бронирования под контролем — меньше пропусков и пустых слотов",
+  },
+  {
+    icon: QrCode,
+    text: "Быстрый QR-сканер для check-in и купонов у входа",
+  },
+  {
+    icon: Users,
+    text: "Клиенты и команда в одном месте — все видят одно и то же",
+  },
+  {
+    icon: BarChart3,
+    text: "Аналитика, чтобы понимать, что реально приносит гостей",
+  },
+] as const;
+
+const TOUR_ICON_PREV =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>';
+const TOUR_ICON_NEXT =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>';
+const TOUR_ICON_DONE =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+function needsWelcomeOffer(businessId: string) {
+  const prefs = readBusinessPortalPrefs(businessId);
+  return (
+    !prefs.onboardingTourCompletedAt &&
+    !prefs.onboardingTourSkippedAt &&
+    !prefs.welcomeOfferDismissed
+  );
+}
+
 export function ProductTourHost() {
   const businessId = useBusiness().activeBusinessId;
   const router = useRouter();
-  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const t = useT();
+  const [gate, setGate] = useState<WelcomeGate>(() =>
+    businessId && needsWelcomeOffer(businessId) ? "welcome" : "done",
+  );
   const [helpOpen, setHelpOpen] = useState(false);
   const [running, setRunning] = useState(false);
 
   useEffect(() => {
-    if (!businessId) return;
-    const prefs = readBusinessPortalPrefs(businessId);
-    if (
-      !prefs.onboardingTourCompletedAt &&
-      !prefs.onboardingTourSkippedAt &&
-      !prefs.welcomeOfferDismissed
-    ) {
-      const timer = window.setTimeout(() => setWelcomeOpen(true), 900);
-      return () => window.clearTimeout(timer);
+    if (!businessId) {
+      setGate("done");
+      return;
     }
+    // Welcome is a post-setup product tour — dim the live dashboard, do not blank it.
+    setGate(needsWelcomeOffer(businessId) ? "welcome" : "done");
   }, [businessId]);
 
   useEffect(() => {
@@ -88,63 +133,70 @@ export function ProductTourHost() {
     return () => window.removeEventListener("mousedown", onPointer);
   }, [helpOpen]);
 
+  const releaseGate = useCallback(() => setGate("done"), []);
+
   const startTour = useCallback(() => {
     if (!businessId || running) return;
-    setWelcomeOpen(false);
     setHelpOpen(false);
+    releaseGate();
     setRunning(true);
 
-    const steps = MAIN_TOUR.filter((step) =>
-      Boolean(document.querySelector(step.element)),
-    ).map((step) => ({
-      element: step.element,
-      popover: {
-        title: step.title,
-        description: step.description,
-        side: "right" as const,
-        align: "start" as const,
-      },
-    }));
+    // Let the shell paint under the gate before highlighting elements.
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        const steps = MAIN_TOUR.filter((step) =>
+          Boolean(document.querySelector(step.element)),
+        ).map((step) => ({
+          element: step.element,
+          popover: {
+            title: step.title,
+            description: step.description,
+            side: "right" as const,
+            align: "start" as const,
+          },
+        }));
 
-    if (!steps.length) {
-      setRunning(false);
-      return;
-    }
-
-    const tour = driver({
-      showProgress: true,
-      animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-      allowClose: true,
-      overlayOpacity: 0.45,
-      stagePadding: 8,
-      stageRadius: 12,
-      popoverClass: "ateno-driver-popover",
-      nextBtnText: "Далее",
-      prevBtnText: "Назад",
-      doneBtnText: "Готово",
-      progressText: "Шаг {{current}} из {{total}}",
-      onDestroyStarted: () => {
-        if (!tour.hasNextStep()) {
-          writeBusinessPortalPrefs(businessId, {
-            onboardingTourCompletedAt: new Date().toISOString(),
-            welcomeOfferDismissed: true,
-          });
-        } else {
-          writeBusinessPortalPrefs(businessId, {
-            onboardingTourSkippedAt: new Date().toISOString(),
-            welcomeOfferDismissed: true,
-          });
+        if (!steps.length) {
+          setRunning(false);
+          return;
         }
-        tour.destroy();
-        setRunning(false);
-      },
-      steps,
+
+        const tour = driver({
+          showProgress: true,
+          animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+          allowClose: true,
+          overlayOpacity: 0.55,
+          stagePadding: 8,
+          stageRadius: 12,
+          popoverClass: "ateno-driver-popover",
+          nextBtnText: `<span class="ateno-driver-btn-label">Далее${TOUR_ICON_NEXT}</span>`,
+          prevBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_PREV}Назад</span>`,
+          doneBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_DONE}Готово</span>`,
+          progressText: "Шаг {{current}} из {{total}}",
+          onDestroyStarted: () => {
+            if (!tour.hasNextStep()) {
+              writeBusinessPortalPrefs(businessId, {
+                onboardingTourCompletedAt: new Date().toISOString(),
+                welcomeOfferDismissed: true,
+              });
+            } else {
+              writeBusinessPortalPrefs(businessId, {
+                onboardingTourSkippedAt: new Date().toISOString(),
+                welcomeOfferDismissed: true,
+              });
+            }
+            tour.destroy();
+            setRunning(false);
+          },
+          steps,
+        });
+        tour.drive();
+      }, 80);
     });
-    tour.drive();
-  }, [businessId, running]);
+  }, [businessId, releaseGate, running]);
 
   const skipWelcome = () => {
-    setWelcomeOpen(false);
+    releaseGate();
     if (businessId) {
       writeBusinessPortalPrefs(businessId, {
         welcomeOfferDismissed: true,
@@ -152,6 +204,8 @@ export function ProductTourHost() {
       });
     }
   };
+
+  const welcomeOpen = gate === "welcome";
 
   return (
     <>
@@ -161,7 +215,7 @@ export function ProductTourHost() {
           variant="ghost"
           size="icon"
           className="h-9 w-9"
-          aria-label="Справка"
+          aria-label={t("help.title")}
           aria-expanded={helpOpen}
           onClick={() => setHelpOpen((value) => !value)}
         >
@@ -177,7 +231,7 @@ export function ProductTourHost() {
                 router.push("/overview");
               }}
             >
-              Продолжить настройку
+              {t("help.continueSetup")}
             </button>
             <button
               type="button"
@@ -185,7 +239,7 @@ export function ProductTourHost() {
               onClick={startTour}
             >
               <Play className="h-3.5 w-3.5" aria-hidden />
-              Обзор интерфейса
+              {t("help.tour")}
             </button>
           </div>
         ) : null}
@@ -194,27 +248,49 @@ export function ProductTourHost() {
       <FormDialog
         open={welcomeOpen}
         onClose={skipWelcome}
-        title="Добро пожаловать в Ateno Business"
-        description="Покажем основные возможности за пару минут."
+        title={t("help.welcomeTitle")}
+        description={t("help.welcomeBody")}
+        size="md"
         footer={
           <>
             <Button
               type="button"
               variant="outline"
-              className="h-10 w-auto"
+              className="h-10 w-auto gap-2"
               onClick={skipWelcome}
             >
-              Позже
+              <Clock3 className="h-4 w-4" aria-hidden />
+              {t("help.later")}
             </Button>
-            <Button type="button" className="h-10 w-auto" onClick={startTour}>
-              Начать обзор
+            <Button type="button" className="h-10 w-auto gap-2" onClick={startTour}>
+              <Play className="h-4 w-4" aria-hidden />
+              {t("help.startTour")}
             </Button>
           </>
         }
       >
-        <p className="m-0 text-sm text-muted-foreground">
-          Короткий тур по обзору, бронированиям, сканеру и настройкам бизнеса.
-        </p>
+        <div className="flex flex-col gap-8">
+          <p className="m-0 text-sm leading-relaxed text-muted-foreground">
+            {t("help.welcomeIntro")}
+          </p>
+          <ul className="m-0 flex list-none flex-col gap-3 p-0">
+            {WELCOME_BENEFITS.map(({ icon: Icon, text }) => (
+              <li
+                key={text}
+                className="flex items-center gap-3.5 rounded-2xl border border-border bg-muted/35 px-4 py-3.5"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
+                  <Icon
+                    className="h-5 w-5 text-foreground"
+                    strokeWidth={1.75}
+                    aria-hidden
+                  />
+                </span>
+                <span className="text-sm leading-snug text-foreground">{text}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
       </FormDialog>
     </>
   );

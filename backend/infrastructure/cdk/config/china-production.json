@@ -1,1 +1,1 @@
-{"region":"cn-north-1","natGateways":2,"multiAzDatabase":true,"databaseInstanceType":"t4g.small","apiDesiredCount":2,"logRetentionDays":90,"deletionProtection":true,"corsOrigins":"https://business.example.cn","workerEnabled":false}
+{"region":"cn-north-1","natGateways":2,"multiAzDatabase":true,"databaseInstanceType":"t4g.small","apiDesiredCount":2,"logRetentionDays":90,"deletionProtection":true,"corsOrigins":"https://business.example.cn","workerEnabled":false,"containerInsights":true}

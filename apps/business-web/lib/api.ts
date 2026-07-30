@@ -88,26 +88,10 @@ import { runtimeConfig } from "./runtime-config";
 import { authenticatedFetch } from "./authenticated-fetch";
 import { mockApiFetch } from "./mock-api";
 
-export async function apiFetch<T>(
-  path: string,
-  init?: RequestInit,
-): Promise<T> {
-  const config = runtimeConfig();
-  if (config.authMode === "mock") {
-    if (config.environment !== "dev_preview") {
-      throw new Error("Mock API is only available in dev_preview");
-    }
-    return mockApiFetch<T>(path, init, config);
+async function parseApiResponse<T>(response: Response): Promise<T> {
+  if (response.status === 204) {
+    return undefined as T;
   }
-  const baseUrl = config.apiBaseUrl;
-  const headers = new Headers(init?.headers);
-  if (init?.body != null && !headers.has("content-type")) {
-    headers.set("content-type", "application/json");
-  }
-  const response = await authenticatedFetch(`${baseUrl.replace(/\/$/, "")}/api/v1${path}`, {
-    ...init,
-    headers,
-  });
   const payload = (await response.json().catch(() => ({}))) as ApiEnvelope<T> & {
     error?: { code?: string; message?: string };
     code?: string;
@@ -122,6 +106,57 @@ export async function apiFetch<T>(
     throw new PortalApiError(response.status, code, message);
   }
   return payload.data;
+}
+
+function apiUrl(path: string): string {
+  const baseUrl = runtimeConfig().apiBaseUrl;
+  return `${baseUrl.replace(/\/$/, "")}/api/v1${path}`;
+}
+
+/** Authenticated portal API calls. */
+export async function apiFetch<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const config = runtimeConfig();
+  if (config.authMode === "mock") {
+    if (config.environment !== "dev_preview") {
+      throw new Error("Mock API is only available in dev_preview");
+    }
+    return mockApiFetch<T>(path, init, config);
+  }
+  const headers = new Headers(init?.headers);
+  if (init?.body != null && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+  const response = await authenticatedFetch(apiUrl(path), {
+    ...init,
+    headers,
+  });
+  return parseApiResponse<T>(response);
+}
+
+/**
+ * Public API calls that must work before sign-in (e.g. invitation preview).
+ * Does not attach a Bearer token.
+ */
+export async function publicApiFetch<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const config = runtimeConfig();
+  if (config.authMode === "mock") {
+    if (config.environment !== "dev_preview") {
+      throw new Error("Mock API is only available in dev_preview");
+    }
+    return mockApiFetch<T>(path, init, config);
+  }
+  const headers = new Headers(init?.headers);
+  if (init?.body != null && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+  const response = await fetch(apiUrl(path), { ...init, headers });
+  return parseApiResponse<T>(response);
 }
 
 export class PortalApiError extends Error {

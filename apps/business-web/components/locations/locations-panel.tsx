@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MapPin, Plus, Search } from "lucide-react";
+import { AmapLocationPicker } from "@/components/locations/amap-location-picker";
 import { PageHeader } from "@/components/shared/page-header";
 import {
   EmptyState,
@@ -35,6 +36,9 @@ type Location = {
   capacity?: number | null;
   slotIntervalMinutes?: number;
   active: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+  amapPlaceId?: string | null;
 };
 
 type ScheduleRow = {
@@ -62,6 +66,9 @@ const emptyForm = {
   capacity: "",
   slotIntervalMinutes: "30",
   active: true,
+  latitude: null as number | null,
+  longitude: null as number | null,
+  amapPlaceId: null as string | null,
 };
 
 function defaultSchedule(): ScheduleRow[] {
@@ -172,6 +179,9 @@ export function LocationsPanel({ enabled }: { enabled: boolean }) {
           Number(form.slotIntervalMinutes) || 30,
         ),
         active: form.active,
+        latitude: form.latitude,
+        longitude: form.longitude,
+        amapPlaceId: form.amapPlaceId,
       };
       let locationId = editing?.id;
       if (editing) {
@@ -255,6 +265,9 @@ export function LocationsPanel({ enabled }: { enabled: boolean }) {
         location.capacity != null ? String(location.capacity) : "",
       slotIntervalMinutes: String(location.slotIntervalMinutes ?? 30),
       active: location.active,
+      latitude: location.latitude ?? null,
+      longitude: location.longitude ?? null,
+      amapPlaceId: location.amapPlaceId ?? null,
     });
     setFormError("");
     setDialogOpen(true);
@@ -385,6 +398,16 @@ export function LocationsPanel({ enabled }: { enabled: boolean }) {
                       />
                       <span>{location.address || "Адрес не указан"}</span>
                     </p>
+                    {location.latitude != null && location.longitude != null ? (
+                      <a
+                        href={`https://uri.amap.com/marker?position=${location.longitude},${location.latitude}&name=${encodeURIComponent(location.name)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-flex text-xs font-medium text-foreground underline-offset-2 hover:underline"
+                      >
+                        Открыть на карте
+                      </a>
+                    ) : null}
                   </div>
                   <StatusBadge tone={location.active ? "success" : "neutral"}>
                     {formatActiveStatus(location.active)}
@@ -449,7 +472,7 @@ export function LocationsPanel({ enabled }: { enabled: boolean }) {
           setDialogOpen(false);
         }}
         title={editing ? "Редактировать локацию" : "Новая локация"}
-        description="Адрес, вместимость и расписание по дням недели."
+        description="Найдите адрес, отметьте точку на карте и задайте расписание."
         size="xl"
         footer={
           <>
@@ -487,6 +510,29 @@ export function LocationsPanel({ enabled }: { enabled: boolean }) {
                   setForm((prev) => ({ ...prev, name: event.target.value }))
                 }
                 placeholder="Главный зал"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <AmapLocationPicker
+                businessId={businessId}
+                cityHint="上海"
+                disabled={save.isPending}
+                value={{
+                  address: form.address,
+                  latitude: form.latitude,
+                  longitude: form.longitude,
+                  amapPlaceId: form.amapPlaceId,
+                }}
+                onChange={(next) => {
+                  setForm((prev) => ({
+                    ...prev,
+                    name: prev.name.trim() ? prev.name : next.name ?? prev.name,
+                    address: next.address,
+                    latitude: next.latitude,
+                    longitude: next.longitude,
+                    amapPlaceId: next.amapPlaceId,
+                  }));
+                }}
               />
             </div>
             <div className="space-y-2 sm:col-span-2">

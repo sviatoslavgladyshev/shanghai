@@ -11,8 +11,10 @@ import {
   type ShellSkeletonVariant,
 } from "@/components/loading/app-shell-skeleton";
 import { useAuth } from "@/lib/auth-context";
+import { isNetworkError, isUnrecoverableAuthError } from "@/lib/auth-utils";
 import { useBusiness } from "@/lib/business-context";
 import { apiFetch, type Conversation, type Notification } from "@/lib/api";
+import { needsOwnerPersonName } from "@/lib/display-name";
 import { useT } from "@/lib/i18n";
 import { notificationDestination } from "@/lib/notification-destination";
 import { cn } from "@/lib/utils";
@@ -50,6 +52,25 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const seenToastIds = useRef(new Set<string>());
   const toastBusinessId = useRef<string | undefined>(undefined);
 
+  const [online, setOnline] = useState(
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
+
+  useEffect(() => {
+    function onOnline() {
+      setOnline(true);
+    }
+    function onOffline() {
+      setOnline(false);
+    }
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
   useEffect(() => {
     if (!auth.isLoading && !auth.isAuthenticated) {
       router.replace(`/sign-in?returnTo=${encodeURIComponent(pathname)}`);
@@ -76,10 +97,38 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const identity = useQuery({
     queryKey: ["identity"],
     queryFn: () =>
-      apiFetch<{ user: { email: string; displayName: string } }>("/me"),
-    enabled: auth.isAuthenticated && !auth.isLoading,
-    retry: false,
+      apiFetch<{
+        user: { email: string; displayName: string; lastName?: string | null };
+      }>("/me"),
+    enabled: auth.isAuthenticated && !auth.isLoading && online,
+    retry: (failureCount, error) => {
+      if (failureCount >= 1) return false;
+      if (isNetworkError(error) || isUnrecoverableAuthError(error)) return false;
+      return true;
+    },
+    retryDelay: 400,
+    placeholderData: (previous) => previous,
   });
+
+  useEffect(() => {
+    if (!identity.data?.user || identity.isFetching) return;
+    const user = identity.data.user;
+    if (
+      !needsOwnerPersonName({
+        displayName: user.displayName,
+        lastName: user.lastName,
+        email: user.email,
+      })
+    ) {
+      return;
+    }
+    router.replace(
+      `/onboarding/name?returnTo=${encodeURIComponent(pathname || "/overview")}`,
+    );
+  }, [identity.data, identity.isFetching, router, pathname]);
+
+  // Never auto-sign-out on a single failed /me — that kicked users out on refresh
+  // during token races. Show the error screen with Retry / Sign in instead.
 
   const unread = useQuery({
     queryKey: ["business", id, "notification-count-live"],
@@ -87,8 +136,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       apiFetch<{ count: number }>(
         `/business/notifications/unread-count?businessId=${id}`,
       ),
-    enabled: auth.isAuthenticated && !!id,
-    refetchInterval: auth.isAuthenticated && id ? 4000 : false,
+    enabled: auth.isAuthenticated && !!id && online,
+    refetchInterval: auth.isAuthenticated && id && online ? 4000 : false,
   });
 
   const latest = useQuery({
@@ -97,20 +146,20 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       apiFetch<Notification[]>(
         `/business/notifications?businessId=${id}&unread=true`,
       ),
-    enabled: auth.isAuthenticated && !!id,
-    refetchInterval: auth.isAuthenticated && id ? 5000 : false,
+    enabled: auth.isAuthenticated && !!id && online,
+    refetchInterval: auth.isAuthenticated && id && online ? 5000 : false,
   });
 
   const conversations = useQuery({
     queryKey: ["business", id, "conversations", "badge"],
     queryFn: () =>
       apiFetch<Conversation[]>(`/business/conversations?businessId=${id}`),
-    enabled: auth.isAuthenticated && !!id,
-    refetchInterval: auth.isAuthenticated && id ? 8000 : false,
+    enabled: auth.isAuthenticated && !!id && online,
+    refetchInterval: auth.isAuthenticated && id && online ? 8000 : false,
   });
 
   useEffect(() => {
-    if (!auth.isAuthenticated) return;
+    if (!auth.isAuthenticated || !online) return;
     void apiFetch("/presence/heartbeat", {
       method: "POST",
       body: JSON.stringify({}),
@@ -122,7 +171,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       }).catch(() => undefined);
     }, 45000);
     return () => window.clearInterval(timer);
-  }, [auth.isAuthenticated]);
+  }, [auth.isAuthenticated, online]);
 
   useEffect(() => {
     if (toastBusinessId.current !== id) {
@@ -166,6 +215,23 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     );
   }, [latest.data, unread.data, pathname]);
 
+  // Keep the full-page shell skeleton until identity + active business are
+  // ready. Do not paint the real dashboard with empty/zero placeholders.
+  // Cached identity counts as ready even if a background refetch is failing
+  // (e.g. offline) — that used to kick users to a fatal error screen.
+  const identityReady = Boolean(identity.data);
+  const shellBootstrapping =
+    business.isLoading ||
+    (!identityReady &&
+      (identity.isLoading || identity.isPending || !identity.isSuccess)) ||
+    !business.activeBusiness ||
+    // First wave of shell badge data — wait so counts don't flash as 0.
+    // Offline: skip waiting on badge queries that never enable.
+    (Boolean(id) &&
+      online &&
+      ((unread.isLoading && unread.data === undefined) ||
+        (conversations.isLoading && conversations.data === undefined)));
+
   if (auth.isLoading) {
     return (
       <AppBootLoader
@@ -180,22 +246,36 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     return <AppBootLoader active label={t("shell.redirectingSignIn")} />;
   }
 
-  if (identity.isError) {
+  // Only treat identity failure as fatal when we have nothing cached.
+  // Offline refetches that fail must keep the last successful identity.
+  if (identity.isError && !identity.data) {
+    const authFatal =
+      isUnrecoverableAuthError(identity.error) &&
+      !isNetworkError(identity.error);
     return (
       <AppBootLoader
         active={false}
         error={
-          identity.error instanceof Error
-            ? identity.error.message
-            : t("common.checkConnection")
+          authFatal
+            ? "Сессия больше недействительна. Войдите снова."
+            : identity.error instanceof Error
+              ? identity.error.message
+              : t("common.checkConnection")
         }
-        onRetry={() => void identity.refetch()}
-        onSignOut={() => void auth.signOut()}
+        retryLabel={authFatal ? "Войти снова" : "Повторить"}
+        onRetry={() => {
+          if (authFatal) {
+            void auth.signOut();
+            return;
+          }
+          void identity.refetch();
+        }}
+        onSignOut={authFatal ? undefined : () => void auth.signOut()}
       />
     );
   }
 
-  if (business.isLoading || !business.activeBusiness) {
+  if (shellBootstrapping) {
     return (
       <AppShellSkeleton
         variant={skeletonVariantForPath(pathname)}
@@ -204,6 +284,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  const activeBusiness = business.activeBusiness!;
   const unreadCount = unread.data?.count ?? 0;
   const unreadMessages = (conversations.data ?? []).reduce(
     (sum, row) => sum + Number(row.unread_count ?? 0),
@@ -222,9 +303,18 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {!online ? (
+          <div
+            role="status"
+            className="border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-center text-sm text-amber-950 dark:text-amber-100"
+          >
+            {t("common.checkConnection")}
+          </div>
+        ) : null}
         <DashboardHeader
           pathname={pathname}
-          businessName={business.activeBusiness.businessName}
+          businessName={activeBusiness.businessName}
+          verificationState={activeBusiness.verificationState}
           unreadCount={unreadCount}
           onOpenMobileNav={() => setMobileOpen(true)}
         />

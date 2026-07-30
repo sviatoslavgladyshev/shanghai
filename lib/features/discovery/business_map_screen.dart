@@ -11,6 +11,7 @@ class BusinessMapScreen extends StatefulWidget {
 
 class _BusinessMapScreenState extends State<BusinessMapScreen> {
   final AmapMapController _mapController = AmapMapController();
+  late final Future<void> _configFuture;
   bool _buildingRoute = false;
   bool _locationReady = false;
   bool _locationFailed = false;
@@ -19,6 +20,16 @@ class _BusinessMapScreenState extends State<BusinessMapScreen> {
   _MapRouteMode _routeMode = _MapRouteMode.transit;
 
   Business get business => widget.business;
+
+  @override
+  void initState() {
+    super.initState();
+    _configFuture = AmapConfiguration.ensureLoaded().then((_) {
+      if (AmapConfiguration.isConfigured) {
+        UserLocation.instance.locate(switchCity: false);
+      }
+    });
+  }
 
   void _handleMapStatus(String status) {
     if (!mounted) return;
@@ -51,100 +62,153 @@ class _BusinessMapScreenState extends State<BusinessMapScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
-    if (AmapConfiguration.isConfigured) {
-      return AmapMapView(
-        businesses: [business],
-        onBusinessSelected: (_) {},
-        controller: _mapController,
-        onStatusChanged: _handleMapStatus,
-        onBack: () => Navigator.pop(context),
-      );
-    }
-    return ColoredBox(
-      color: theme.background,
-      child: Stack(
-        children: [
-          if (AmapConfiguration.isConfigured)
-            Positioned.fill(
-              child: AmapMapView(
-                businesses: [business],
-                onBusinessSelected: (_) {},
-                controller: _mapController,
-                onStatusChanged: _handleMapStatus,
-              ),
-            )
-          else
-            SafeArea(
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: _InfoPanel(
-                    children: [
-                      HugeIcon(
-                        icon: HugeIcons.strokeRoundedKey01,
-                        color: theme.accent,
-                        size: 32,
+    return FutureBuilder<void>(
+      future: _configFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return ColoredBox(
+            color: theme.background,
+            child: Stack(
+              children: [
+                const Center(child: CustomLoader()),
+                SafeArea(
+                  bottom: false,
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: _MapTopBar(
+                        title: business.name.ru,
+                        onBack: () => Navigator.pop(context),
                       ),
-                      const SizedBox(height: 12),
-                      Text('Добавьте ключ AMap', style: theme.text.title),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Заполните .env.json и перезапустите приложение с '
-                        '--dart-define-from-file=.env.json',
-                        style: theme.text.body,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        if (AmapConfiguration.isConfigured) {
+          return ColoredBox(
+            color: theme.background,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: AmapMapView(
+                    businesses: [business],
+                    onBusinessSelected: (_) {},
+                    controller: _mapController,
+                    onStatusChanged: _handleMapStatus,
+                    onBack: () => Navigator.pop(context),
+                  ),
+                ),
+                SafeArea(
+                  bottom: false,
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: _MapTopBar(
+                        title: business.name.ru,
+                        onBack: () => Navigator.pop(context),
                       ),
-                    ],
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: _selectingManualOrigin
+                          ? _ManualOriginPrompt(
+                              onCancel: _mapController.cancelManualOrigin,
+                            )
+                          : _MapPlaceCard(
+                              business: business,
+                              routeMode: _routeMode,
+                              onRouteModeChanged: (mode) =>
+                                  setState(() => _routeMode = mode),
+                              routeLabel: _buildingRoute
+                                  ? 'Строим маршрут…'
+                                  : !_locationReady
+                                  ? 'Ждём геопозицию'
+                                  : 'Построить маршрут',
+                              routeEnabled: _locationReady && !_buildingRoute,
+                              locationFailed:
+                                  _locationFailed && !_locationReady,
+                              manualOrigin: _manualOrigin,
+                              onManualOrigin:
+                                  _mapController.enableManualOrigin,
+                              onRoute: () {
+                                setState(() => _buildingRoute = true);
+                                _mapController.buildRoute(_routeMode.apiValue);
+                              },
+                            ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
+        return ColoredBox(
+          color: theme.background,
+          child: Stack(
+            children: [
+              SafeArea(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: _MapGlassPanel(
+                      radius: 28,
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            HugeIcon(
+                              icon: HugeIcons.strokeRoundedMapsLocation01,
+                              color: theme.accent,
+                              size: 32,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Карта временно недоступна',
+                              style: theme.text.title,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Не удалось загрузить настройки карты. '
+                              'Попробуйте позже.',
+                              style: theme.text.body,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          SafeArea(
-            bottom: false,
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: _MapTopBar(
-                  title: business.name.ru,
-                  onBack: () => Navigator.pop(context),
+              SafeArea(
+                bottom: false,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: _MapTopBar(
+                      title: business.name.ru,
+                      onBack: () => Navigator.pop(context),
+                    ),
+                  ),
                 ),
               ),
-            ),
+            ],
           ),
-          if (AmapConfiguration.isConfigured)
-            Align(
-              alignment: Alignment.bottomCenter,
-              child: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: _selectingManualOrigin
-                      ? _ManualOriginPrompt(
-                          onCancel: _mapController.cancelManualOrigin,
-                        )
-                      : _MapPlaceCard(
-                          business: business,
-                          routeMode: _routeMode,
-                          onRouteModeChanged: (mode) =>
-                              setState(() => _routeMode = mode),
-                          routeLabel: _buildingRoute
-                              ? 'Строим маршрут…'
-                              : !_locationReady
-                              ? 'Ждём геопозицию'
-                              : 'Построить маршрут',
-                          routeEnabled: _locationReady && !_buildingRoute,
-                          locationFailed: _locationFailed && !_locationReady,
-                          manualOrigin: _manualOrigin,
-                          onManualOrigin: _mapController.enableManualOrigin,
-                          onRoute: () {
-                            setState(() => _buildingRoute = true);
-                            _mapController.buildRoute(_routeMode.apiValue);
-                          },
-                        ),
-                ),
-              ),
-            ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

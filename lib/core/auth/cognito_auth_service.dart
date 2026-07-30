@@ -165,7 +165,7 @@ class CognitoAuthService {
     }
     throw const CognitoAuthException(
       'COGNITO_CONFIG_INVALID',
-      'COGNITO_ISSUER must point to a valid Cognito issuer URL.',
+      'Sign-in is misconfigured. Please contact support.',
     );
   }
 
@@ -178,17 +178,25 @@ class CognitoAuthService {
     }
   }
 
-  /// Never include tokens or secrets in logged / user-visible error text.
+  /// Never include tokens, secrets, or infra jargon in user-visible error text.
   static String _safeErrorMessage(Object error) {
-    if (error is CognitoAuthException) return error.message;
-    final raw = error.toString();
-    return raw
+    final raw = error is CognitoAuthException
+        ? error.message
+        : error.toString();
+    final cleaned = raw
         .replaceAll(
           RegExp(r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'),
           '[redacted-jwt]',
         )
         .replaceAll(RegExp(r'GOCSPX-[A-Za-z0-9_-]+'), '[redacted]')
         .trim();
+    if (RegExp(
+      r'cognito|amazon\s+ses|\baws\b|hosted ui',
+      caseSensitive: false,
+    ).hasMatch(cleaned)) {
+      return 'Something went wrong. Please try again.';
+    }
+    return cleaned;
   }
 
   void _setState(StartupAuthState state, {String? reason}) {
@@ -375,7 +383,7 @@ class CognitoAuthService {
         );
         throw const CognitoAuthException(
           'SESSION_VALIDATION_FAILED',
-          'Cognito session validation failed after social sign-in.',
+          'Session validation failed after social sign-in. Please try again.',
         );
       }
 
@@ -575,7 +583,7 @@ class CognitoAuthService {
     if (accessToken.isEmpty || exchangedIdToken.isEmpty) {
       throw const CognitoAuthException(
         'AUTH_FLOW_NOT_COMPLETED',
-        'Social sign-in exchange did not return Cognito tokens.',
+        'Social sign-in exchange did not return session tokens.',
       );
     }
     return _SocialExchangeTokens(
@@ -630,7 +638,7 @@ class CognitoAuthService {
     if (authResult is! Map<String, dynamic>) {
       throw const CognitoAuthException(
         'AUTH_FLOW_NOT_COMPLETED',
-        'Cognito sign-in did not return a completed authentication result.',
+        'Sign-in did not complete. Please try again.',
       );
     }
 
@@ -640,7 +648,7 @@ class CognitoAuthService {
     if (token.isEmpty) {
       throw const CognitoAuthException(
         'AUTH_FLOW_NOT_COMPLETED',
-        'Cognito sign-in did not return an access token.',
+        'Sign-in did not return a session token.',
       );
     }
 
@@ -653,7 +661,7 @@ class CognitoAuthService {
       );
       throw const CognitoAuthException(
         'SESSION_VALIDATION_FAILED',
-        'Cognito session validation failed after sign-in.',
+        'Session validation failed after sign-in. Please try again.',
       );
     }
 
@@ -949,13 +957,13 @@ class CognitoAuthService {
 
     final token = await accessToken();
     if (token == null || token.isEmpty) {
-      throw StateError('No active Cognito session. Please sign in again.');
+      throw StateError('No active session. Please sign in again.');
     }
 
     final profile = await _verifyAccessTokenWithCognitoGetUser(token);
     if (profile == null) {
       throw StateError(
-        'Cognito session is invalid or the account no longer exists.',
+        'Session is invalid or the account no longer exists.',
       );
     }
     return profile;
@@ -1058,7 +1066,7 @@ class CognitoAuthService {
           .toString();
       final code = rawType.contains('#') ? rawType.split('#').last : rawType;
       final message =
-          body['message']?.toString() ?? 'Cognito request failed: $action';
+          body['message']?.toString() ?? 'Sign-in request failed. Please try again.';
       throw CognitoAuthException(code, message);
     } finally {
       client.close();

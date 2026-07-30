@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui";
 import { useT } from "@/lib/i18n";
@@ -15,6 +16,8 @@ export function FormDialog({
   children,
   footer,
   className,
+  overlayClassName,
+  bodyClassName,
   size = "md",
 }: {
   open: boolean;
@@ -24,6 +27,8 @@ export function FormDialog({
   children: ReactNode;
   footer?: ReactNode;
   className?: string;
+  overlayClassName?: string;
+  bodyClassName?: string;
   size?: "md" | "lg" | "xl";
 }) {
   const t = useT();
@@ -41,14 +46,17 @@ export function FormDialog({
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center sm:p-4">
       <button
         type="button"
         aria-label={t("common.close")}
-        className="absolute inset-0 bg-black/40"
+        className={cn(
+          "absolute inset-0 bg-black/55 backdrop-blur-[2px]",
+          overlayClassName,
+        )}
         onClick={onClose}
       />
       <div
@@ -63,39 +71,47 @@ export function FormDialog({
           className,
         )}
       >
-        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
-          <div className="min-w-0">
+        <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4 sm:px-6 sm:py-5">
+          <div className="min-w-0 space-y-1.5 pr-2">
             <h2
               id="form-dialog-title"
-              className="m-0 text-lg font-semibold tracking-tight text-foreground"
+              className="m-0 text-lg font-semibold tracking-tight text-foreground sm:text-xl"
             >
               {title}
             </h2>
             {description ? (
-              <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+              <p className="m-0 text-sm leading-relaxed text-muted-foreground">
+                {description}
+              </p>
             ) : null}
           </div>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className="h-9 w-9 shrink-0"
+            className="h-9 w-9 shrink-0 border-0 shadow-none outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
             onClick={onClose}
             aria-label={t("common.close")}
           >
             <X className="h-4 w-4" />
           </Button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">
+        <div
+          className={cn(
+            "min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6 sm:py-6",
+            bodyClassName,
+          )}
+        >
           {children}
         </div>
         {footer ? (
-          <div className="flex flex-wrap justify-end gap-2 border-t border-border px-5 py-4">
+          <div className="flex flex-wrap justify-end gap-2.5 border-t border-border px-5 py-4 sm:px-6 sm:py-5">
             {footer}
           </div>
         ) : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

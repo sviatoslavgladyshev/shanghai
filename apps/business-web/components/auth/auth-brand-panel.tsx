@@ -29,7 +29,7 @@ export function AuthBrandPanel({ className }: { className?: string }) {
   return (
     <aside
       className={cn(
-        "relative hidden overflow-hidden border-r border-border bg-muted/40 lg:flex lg:w-[50%] lg:flex-col",
+        "relative hidden overflow-hidden border-r border-border bg-muted/40 lg:flex lg:min-h-svh lg:flex-col",
         className,
       )}
     >

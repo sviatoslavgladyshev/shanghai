@@ -50,7 +50,7 @@ class _PlatformHubScreenState extends State<PlatformHubScreen> {
       setState(() {
         _authInProgress = false;
         _authError =
-            'Не удалось завершить вход через Cognito. Проверьте настройки и повторите попытку.\n\n$error';
+            'Не удалось проверить вход. Попробуйте ещё раз.\n\n$error';
       });
     }
   }
@@ -59,11 +59,11 @@ class _PlatformHubScreenState extends State<PlatformHubScreen> {
     switch (error.code) {
       case 'AUTH_REQUIRED':
       case 'INVALID_ACCESS_TOKEN':
-        return 'Токен Cognito недействителен. Войдите снова.';
+        return 'Сессия недействительна. Войдите снова.';
       case 'COGNITO_NOT_CONFIGURED':
-        return 'Cognito не настроен на сервере для mobile flow.';
+        return 'Вход временно недоступен. Попробуйте позже.';
       case 'COGNITO_USER_NOT_FOUND':
-        return 'Аккаунт Cognito не найден. Создайте его через Hosted UI.';
+        return 'Аккаунт не найден. Зарегистрируйтесь или войдите снова.';
       default:
         return 'Вход выполнен, но профиль не подтвердился: ${error.message}';
     }
@@ -104,7 +104,7 @@ class _PlatformHubScreenState extends State<PlatformHubScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('AWS Cognito', style: t.text.title),
+                Text('Аккаунт', style: t.text.title),
                 const SizedBox(height: 6),
                 Text(
                   'Безопасный вход для бронирований, купонов и сообщений.',
@@ -113,7 +113,7 @@ class _PlatformHubScreenState extends State<PlatformHubScreen> {
                 const SizedBox(height: 12),
                 LiquidGlassButton(
                   label: _authInProgress
-                      ? 'Проверяем сессию Cognito...'
+                      ? 'Проверяем сессию...'
                       : 'Проверить текущую сессию',
                   onTap: _authInProgress ? null : _checkSession,
                 ),

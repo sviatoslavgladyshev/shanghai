@@ -21,6 +21,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { roleLabel } from "@/components/workspace/role-labels";
 import { Button, Card } from "@/components/ui";
 import { PortalApiError, apiFetch } from "@/lib/api";
+import { authFacingMessage } from "@/lib/auth-utils";
 import { useBusiness, type BusinessRole } from "@/lib/business-context";
 import { canManageMembers, grantableRoles } from "@/lib/permissions";
 import { useLocale, useT } from "@/lib/i18n";
@@ -28,11 +29,17 @@ import { useLocale, useT } from "@/lib/i18n";
 function invitationErrorMessage(error: unknown): string {
   if (
     error instanceof PortalApiError &&
-    error.code === "SES_SANDBOX_RECIPIENT_NOT_VERIFIED"
+    (error.code === "SES_SANDBOX_RECIPIENT_NOT_VERIFIED" ||
+      error.code === "SES_MESSAGE_REJECTED")
   ) {
-    return "Получатель должен быть подтверждён в SES (sandbox), прежде чем письмо дойдёт.";
+    return "Не удалось отправить письмо на этот адрес. Проверьте email и попробуйте снова.";
   }
-  return error instanceof Error ? error.message : String(error);
+  if (error instanceof PortalApiError) {
+    return authFacingMessage(error.message);
+  }
+  return error instanceof Error
+    ? authFacingMessage(error.message)
+    : authFacingMessage(String(error));
 }
 
 export function StaffPanel({ enabled }: { enabled: boolean }) {
@@ -51,10 +58,12 @@ export function StaffPanel({ enabled }: { enabled: boolean }) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteForm, setInviteForm] = useState<{
     email: string;
+    firstName: string;
     role: BusinessRole;
     personalMessage: string;
   }>({
     email: "",
+    firstName: "",
     role: grantable[0] ?? "staff",
     personalMessage: "",
   });
@@ -90,6 +99,7 @@ export function StaffPanel({ enabled }: { enabled: boolean }) {
   const inviteMutation = useMutation({
     mutationFn: (body: {
       email: string;
+      firstName?: string;
       role: string;
       personalMessage: string;
     }) =>
@@ -101,6 +111,7 @@ export function StaffPanel({ enabled }: { enabled: boolean }) {
       setInviteOpen(false);
       setInviteForm({
         email: "",
+        firstName: "",
         role: grantable[0] ?? "staff",
         personalMessage: "",
       });
@@ -343,6 +354,7 @@ export function StaffPanel({ enabled }: { enabled: boolean }) {
                 setInviteError("");
                 setInviteForm({
                   email: "",
+                  firstName: "",
                   role: grantable[0] ?? "staff",
                   personalMessage: "",
                 });
@@ -424,6 +436,7 @@ export function StaffPanel({ enabled }: { enabled: boolean }) {
           }
           inviteMutation.mutate({
             email,
+            firstName: inviteForm.firstName.trim() || undefined,
             role: inviteForm.role,
             personalMessage: inviteForm.personalMessage.trim(),
           });

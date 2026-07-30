@@ -13,10 +13,24 @@ import {
   signIn as amplifySignIn,
   signOut as amplifySignOut,
   signUp as amplifySignUp,
+  deleteUser as amplifyDeleteUser,
 } from "aws-amplify/auth";
 import { useRouter } from "next/navigation";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { challengeForStep, normalizeEmail, safeReturnTo } from "./auth-utils";
+import {
+  challengeForStep,
+  isAlreadyConfirmedSignUpError,
+  isNetworkError,
+  normalizeEmail,
+  safeReturnTo,
+} from "./auth-utils";
+import {
+  applyAuthPersistence,
+  commitRememberedSignIn,
+  readRememberedEmail,
+  readRememberMePreference,
+  writeRememberMePreference,
+} from "./auth-persistence";
 import {
   beginAuthInitialization, completeAuthInitialization,
   invalidateAuthenticatedRequests,
@@ -28,13 +42,16 @@ import {
 } from "./native-social";
 import type { RuntimeConfig } from "./runtime-config";
 import { resolvePostAuthDestination } from "./post-auth";
+import { apiFetch } from "./api";
 import {
   clearStoredAuthTokens,
   decodeJwtPayload,
+  deleteUserWithAccessToken,
   readStoredAuthTokens,
   refreshStoredAuthTokens,
   saveStoredAuthTokens,
 } from "./token-store";
+import { writePersistedBusinessId } from "./business-context";
 
 type AmplifyUser = Awaited<ReturnType<typeof getCurrentUser>>;
 type AmplifySession = Awaited<ReturnType<typeof fetchAuthSession>>;
@@ -47,7 +64,12 @@ type AuthContextValue = {
   isLoading: boolean;
   confirmationStage: "idle" | "verifying" | "signing-in" | "loading-workspace";
   socialProviders: Array<"Google" | "Apple">;
-  signIn(email: string, password: string, returnTo?: string): Promise<void>;
+  signIn(
+    email: string,
+    password: string,
+    returnTo?: string,
+    rememberMe?: boolean,
+  ): Promise<void>;
   signUp(email: string, password: string): Promise<void>;
   confirmSignUp(code: string): Promise<void>;
   resendConfirmationCode(): Promise<void>;
@@ -55,8 +77,13 @@ type AuthContextValue = {
   confirmPasswordReset(code: string, password: string): Promise<void>;
   completeChallenge(response: string): Promise<void>;
   signOut(): Promise<void>;
+  deleteAccount(): Promise<void>;
   refreshSession(): Promise<void>;
-  socialSignIn(provider: "Google" | "Apple", returnTo?: string): Promise<void>;
+  socialSignIn(
+    provider: "Google" | "Apple",
+    returnTo?: string,
+    rememberMe?: boolean,
+  ): Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -103,6 +130,7 @@ export function CognitoAuthProvider({ config, children }: {
     if (config.authMode === "mock") {
       return;
     }
+    applyAuthPersistence(readRememberMePreference());
     Amplify.configure({
       Auth: { Cognito: {
         userPoolId: config.cognitoUserPoolId,
@@ -143,7 +171,14 @@ export function CognitoAuthProvider({ config, children }: {
 
       let stored = readStoredAuthTokens();
       if (stored && stored.expiresAt <= Date.now() + 60_000 && stored.refreshToken) {
-        stored = await refreshStoredAuthTokens(config.cognitoIssuer);
+        try {
+          stored = (await refreshStoredAuthTokens(config.cognitoIssuer)) ?? stored;
+        } catch (error) {
+          // Stay signed in with the current token when offline.
+          if (!isNetworkError(error) && !(typeof navigator !== "undefined" && !navigator.onLine)) {
+            throw error;
+          }
+        }
       }
       if (stored?.accessToken && stored.idToken) {
         setUser(userFromIdToken(stored.idToken));
@@ -158,7 +193,18 @@ export function CognitoAuthProvider({ config, children }: {
       setUser(nextUser);
       setSession(nextSession);
       setAccessToken(nextSession.tokens?.accessToken?.toString() ?? "");
-    } catch {
+    } catch (error) {
+      // Never wipe an existing in-memory session solely because the network dropped.
+      if (isNetworkError(error) || (typeof navigator !== "undefined" && !navigator.onLine)) {
+        const stored = readStoredAuthTokens();
+        if (stored?.accessToken && stored.idToken) {
+          setUser(userFromIdToken(stored.idToken));
+          setSession(sessionFromStoredTokens(stored.accessToken, stored.idToken));
+          setAccessToken(stored.accessToken);
+          return;
+        }
+        return;
+      }
       setUser(null);
       setSession(null);
       setAccessToken("");
@@ -183,14 +229,14 @@ export function CognitoAuthProvider({ config, children }: {
       return finish();
     }
     sessionStorage.setItem(authEmailKey, email);
-    if (step === "CONFIRM_SIGN_UP") return router.push("/verify-email");
-    if (step === "RESET_PASSWORD") return router.push("/forgot-password");
+    if (step === "CONFIRM_SIGN_UP") return router.push("/verify-email", { scroll: false });
+    if (step === "RESET_PASSWORD") return router.push("/forgot-password", { scroll: false });
     const challenge = challengeForStep(step);
     if (challenge) {
       sessionStorage.setItem(challengeKey, challenge);
-      return router.push("/auth/challenge");
+      return router.push("/auth/challenge", { scroll: false });
     }
-    throw new Error(`Неподдерживаемый этап Cognito: ${step}`);
+    throw new Error("Не удалось продолжить вход. Попробуйте ещё раз.");
   }, [finish, router]);
 
   const value = useMemo<AuthContextValue>(() => ({
@@ -200,16 +246,24 @@ export function CognitoAuthProvider({ config, children }: {
     isLoading,
     confirmationStage,
     socialProviders: config.socialProviders,
-    async signIn(email, password, returnTo) {
+    async signIn(email, password, returnTo, rememberMe = true) {
       if (config.authMode === "mock") {
         if (returnTo) sessionStorage.setItem(returnToKey, safeReturnTo(returnTo));
+        commitRememberedSignIn(email, rememberMe);
         await finish();
         return;
       }
       const normalized = normalizeEmail(email);
       if (returnTo) sessionStorage.setItem(returnToKey, safeReturnTo(returnTo));
+      applyAuthPersistence(rememberMe);
       clearStoredAuthTokens();
       const result = await amplifySignIn({ username: normalized, password });
+      if (result.nextStep.signInStep === "DONE") {
+        commitRememberedSignIn(normalized, rememberMe);
+      } else {
+        sessionStorage.setItem(authEmailKey, normalized);
+        writeRememberMePreference(rememberMe);
+      }
       await handleSignInStep(result.nextStep.signInStep, normalized);
     },
     async signUp(email, password) {
@@ -225,9 +279,9 @@ export function CognitoAuthProvider({ config, children }: {
         },
       });
       sessionStorage.setItem(authEmailKey, normalized);
-      if (result.nextStep.signUpStep === "CONFIRM_SIGN_UP") router.push("/verify-email");
-      else if (result.nextStep.signUpStep === "DONE") router.push("/sign-in");
-      else throw new Error(`Неподдерживаемый этап регистрации: ${result.nextStep.signUpStep}`);
+      if (result.nextStep.signUpStep === "CONFIRM_SIGN_UP") router.push("/verify-email", { scroll: false });
+      else if (result.nextStep.signUpStep === "DONE") router.push("/sign-in", { scroll: false });
+      else throw new Error("Не удалось завершить регистрацию. Попробуйте ещё раз.");
     },
     async confirmSignUp(code) {
       if (config.authMode === "mock") {
@@ -235,32 +289,55 @@ export function CognitoAuthProvider({ config, children }: {
       }
       const username = sessionStorage.getItem(authEmailKey);
       if (!username) throw new Error("Адрес email не найден. Начните регистрацию заново.");
+      const confirmationCode = code.replace(/\D/g, "");
+      if (confirmationCode.length !== 6) {
+        throw new Error("Введите шестизначный код подтверждения.");
+      }
+
+      const goToManualSignIn = () => {
+        setConfirmationStage("idle");
+        const returnTo = sessionStorage.getItem(returnToKey);
+        const qs = new URLSearchParams({ confirmed: "1", email: username });
+        if (returnTo) qs.set("returnTo", returnTo);
+        router.replace(`/sign-in?${qs.toString()}`, { scroll: false });
+      };
+
       setConfirmationStage("verifying");
-      const confirmation = await amplifyConfirmSignUp({
-        username, confirmationCode: code,
-      });
-      if (confirmation.nextStep.signUpStep !== "COMPLETE_AUTO_SIGN_IN") {
+      let confirmation: Awaited<ReturnType<typeof amplifyConfirmSignUp>>;
+      try {
+        confirmation = await amplifyConfirmSignUp({
+          username,
+          confirmationCode,
+        });
+      } catch (error) {
+        // Account is already confirmed (e.g. first attempt succeeded, autoSignIn failed).
+        if (isAlreadyConfirmedSignUpError(error)) {
+          goToManualSignIn();
+          return;
+        }
         setConfirmationStage("idle");
-        throw new Error(
-          "Автоматический вход недоступен. Подтверждение выполнено; войдите вручную.",
-        );
+        throw error;
       }
-      setConfirmationStage("signing-in");
-      const result = await autoSignIn();
-      if (result.nextStep.signInStep !== "DONE") {
-        setConfirmationStage("idle");
-        throw new Error(
-          `Автоматический вход требует дополнительного шага: ${result.nextStep.signInStep}`,
-        );
+
+      if (confirmation.nextStep.signUpStep === "COMPLETE_AUTO_SIGN_IN") {
+        setConfirmationStage("signing-in");
+        try {
+          const result = await autoSignIn();
+          if (result.nextStep.signInStep === "DONE") {
+            const nextSession = await fetchAuthSession();
+            if (nextSession.tokens?.accessToken) {
+              setConfirmationStage("loading-workspace");
+              clearStoredAuthTokens();
+              await finish();
+              return;
+            }
+          }
+        } catch {
+          // Amplify autoSignIn is fragile across reloads — fall back to password sign-in.
+        }
       }
-      const nextSession = await fetchAuthSession();
-      if (!nextSession.tokens?.accessToken) {
-        setConfirmationStage("idle");
-        throw new Error("Cognito не создал сессию с access token.");
-      }
-      setConfirmationStage("loading-workspace");
-      clearStoredAuthTokens();
-      await finish();
+
+      goToManualSignIn();
     },
     async resendConfirmationCode() {
       if (config.authMode === "mock") return;
@@ -275,7 +352,7 @@ export function CognitoAuthProvider({ config, children }: {
       const username = normalizeEmail(email);
       sessionStorage.setItem(authEmailKey, username);
       await amplifyResetPassword({ username });
-      router.push("/reset-password");
+      router.push("/reset-password", { scroll: false });
     },
     async confirmPasswordReset(code, password) {
       if (config.authMode === "mock") {
@@ -284,7 +361,7 @@ export function CognitoAuthProvider({ config, children }: {
       const username = sessionStorage.getItem(authEmailKey);
       if (!username) throw new Error("Адрес email не найден. Начните восстановление заново.");
       await amplifyConfirmResetPassword({ username, confirmationCode: code, newPassword: password });
-      router.replace("/sign-in?reset=1");
+      router.replace("/sign-in?reset=1", { scroll: false });
     },
     async completeChallenge(response) {
       if (config.authMode === "mock") {
@@ -292,14 +369,16 @@ export function CognitoAuthProvider({ config, children }: {
         return;
       }
       const result = await amplifyConfirmSignIn({ challengeResponse: response });
-      await handleSignInStep(
-        result.nextStep.signInStep,
-        sessionStorage.getItem(authEmailKey) ?? "",
-      );
+      const email = sessionStorage.getItem(authEmailKey) ?? "";
+      if (result.nextStep.signInStep === "DONE" && email) {
+        commitRememberedSignIn(email, readRememberMePreference());
+      }
+      await handleSignInStep(result.nextStep.signInStep, email);
     },
     async signOut() {
       invalidateAuthenticatedRequests();
       clearStoredAuthTokens();
+      writePersistedBusinessId(undefined);
       if (config.authMode !== "mock") {
         try { await amplifySignOut(); } catch { /* ignore */ }
       }
@@ -307,9 +386,50 @@ export function CognitoAuthProvider({ config, children }: {
       sessionStorage.removeItem(challengeKey);
       router.replace("/sign-in");
     },
-    async socialSignIn(provider, returnTo) {
+    async deleteAccount() {
+      if (config.authMode === "mock") {
+        throw new Error("Удаление аккаунта недоступно в UI preview.");
+      }
+      let token = accessToken;
+      if (!token) {
+        try {
+          const next = await fetchAuthSession();
+          token = next.tokens?.accessToken?.toString() ?? "";
+        } catch {
+          token = "";
+        }
+      }
+      if (!token) {
+        token = readStoredAuthTokens()?.accessToken ?? "";
+      }
+      if (!token) {
+        throw new Error("Нет активной сессии. Войдите снова.");
+      }
+
+      // Wipe portal data first so re-signup does not inherit businesses.
+      await apiFetch("/me", { method: "DELETE" });
+
+      try {
+        await amplifyDeleteUser();
+      } catch {
+        await deleteUserWithAccessToken(config.cognitoIssuer, token);
+      }
+
+      invalidateAuthenticatedRequests();
+      clearStoredAuthTokens();
+      writePersistedBusinessId(undefined);
+      try { await amplifySignOut(); } catch { /* ignore */ }
+      setUser(null);
+      setSession(null);
+      setAccessToken("");
+      sessionStorage.removeItem(challengeKey);
+      sessionStorage.removeItem(authEmailKey);
+      router.replace("/sign-in");
+    },
+    async socialSignIn(provider, returnTo, rememberMe = true) {
       if (config.authMode === "mock") {
         if (returnTo) sessionStorage.setItem(returnToKey, safeReturnTo(returnTo));
+        applyAuthPersistence(rememberMe);
         await finish();
         return;
       }
@@ -317,6 +437,7 @@ export function CognitoAuthProvider({ config, children }: {
         throw new Error(`${provider} не настроен для этого окружения.`);
       }
       if (returnTo) sessionStorage.setItem(returnToKey, safeReturnTo(returnTo));
+      applyAuthPersistence(rememberMe);
 
       if (provider === "Google") {
         if (!config.googleClientId) {
@@ -328,6 +449,7 @@ export function CognitoAuthProvider({ config, children }: {
           provider: "google",
           idToken: google.idToken,
           clientId: config.cognitoWebClientId,
+          fullName: google.fullName,
           nonce: google.nonce,
         });
         saveStoredAuthTokens({
@@ -377,8 +499,16 @@ export function useAuth() {
 }
 
 export function pendingAuthEmail() {
-  return typeof window === "undefined" ? "" : sessionStorage.getItem(authEmailKey) ?? "";
+  if (typeof window === "undefined") return "";
+  return sessionStorage.getItem(authEmailKey) ?? readRememberedEmail();
 }
+
+export function rememberAuthEmail(email: string) {
+  if (typeof window === "undefined") return;
+  const normalized = email.trim().toLowerCase();
+  if (normalized) sessionStorage.setItem(authEmailKey, normalized);
+}
+
 export function pendingChallenge() {
   return typeof window === "undefined" ? null : sessionStorage.getItem(challengeKey);
 }

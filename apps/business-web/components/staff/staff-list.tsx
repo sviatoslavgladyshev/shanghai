@@ -143,7 +143,7 @@ export function StaffListSection({
                   <th className="px-4 py-3 font-medium">Сотрудник</th>
                   <th className="px-4 py-3 font-medium">Роль</th>
                   <th className="px-4 py-3 font-medium">Статус</th>
-                  <th className="px-4 py-3 font-medium">С</th>
+                  <th className="px-4 py-3 font-medium">Приглашён / вступил</th>
                   <th className="px-4 py-3 font-medium">
                     <span className="sr-only">Действия</span>
                   </th>
@@ -177,6 +177,9 @@ export function StaffListSection({
                       </StatusBadge>
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
+                      <span className="block text-[11px] text-muted-foreground/80">
+                        {row.kind === "invitation" ? "Приглашён" : "Вступил"}
+                      </span>
                       {format(new Date(row.since), "d MMM yyyy", {
                         locale: dateFnsLocale(locale),
                       })}
@@ -216,7 +219,7 @@ export function StaffListSection({
                     {statusLabel(row.status)}
                   </StatusBadge>
                   <span className="text-xs text-muted-foreground">
-                    с{" "}
+                    {row.kind === "invitation" ? "Приглашён" : "Вступил"}{" "}
                     {format(new Date(row.since), "d MMM yyyy", {
                       locale: dateFnsLocale(locale),
                     })}

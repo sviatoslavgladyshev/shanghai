@@ -1,4 +1,5 @@
 import path from "node:path";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   CfnOutput,
@@ -39,6 +40,8 @@ type Configuration = {
   deletionProtection: boolean;
   corsOrigins: string;
   workerEnabled: boolean;
+  /** ECS Container Insights custom metrics. Off by default — burns CloudWatch free-tier metric quota. */
+  containerInsights?: boolean;
   emailDeliveryMode?: "disabled" | "log" | "ses";
   sesRegion?: string;
   invitationFromEmail?: string;
@@ -65,6 +68,12 @@ type Configuration = {
   openaiSecretArn?: string;
   /** Optional Secrets Manager ARN with JSON Apple Wallet PEM material. */
   appleWalletSecretArn?: string;
+  /**
+   * Secrets Manager ARN with JSON
+   * `{ "serverKey", "webKey", "securityCode" }` for AMap.
+   * Prefer this over baking keys into the ECS task env at deploy time.
+   */
+  amapSecretArn?: string;
 };
 
 export class AtenoPlatformStack extends Stack {
@@ -75,11 +84,51 @@ export class AtenoPlatformStack extends Stack {
       throw new Error("domainName and certificateArn must be configured together");
     }
 
-    const backendRoot = path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../../../.."
-    );
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    // Walk up from lib/ or dist/lib/ until we find the backend package root.
+    let backendRoot = here;
+    for (let i = 0; i < 8; i += 1) {
+      if (
+        existsSync(path.join(backendRoot, "package.json")) &&
+        existsSync(path.join(backendRoot, "apps/api/Dockerfile"))
+      ) {
+        break;
+      }
+      backendRoot = path.resolve(backendRoot, "..");
+    }
+    if (
+      !existsSync(path.join(backendRoot, "package.json")) ||
+      !existsSync(path.join(backendRoot, "apps/api/Dockerfile"))
+    ) {
+      throw new Error(`Unable to resolve backend root from ${here}`);
+    }
     const repositoryRoot = path.resolve(backendRoot, "..");
+    const dockerAssetExclude = [
+      "cdk.out",
+      "cdk.out/**",
+      "**/cdk.out",
+      "**/cdk.out/**",
+      "infrastructure/cdk/cdk.out",
+      "infrastructure/cdk/cdk.out/**",
+      "infrastructure/cdk/cdk.out-*/**",
+      "node_modules",
+      "**/node_modules",
+      "**/node_modules/**",
+      "**/dist",
+      "**/dist/**",
+      "**/.next",
+      "**/.next/**",
+      "**/.vite",
+      "**/.vite/**",
+      ".env",
+      ".env.*",
+      "**/.env",
+      "**/.env.*",
+      "coverage",
+      "**/coverage/**",
+      ".git",
+      ".git/**",
+    ];
     const vapidSecretArnParameter = c.workerEnabled && !c.vapidSecretArn
       ? new CfnParameter(this, "VapidSecretArn", {
           type: "String",
@@ -230,10 +279,16 @@ export class AtenoPlatformStack extends Stack {
       autoDeleteObjects: !c.deletionProtection
     });
     const portalOrigin = origins.S3BucketOrigin.withOriginAccessControl(portalBucket);
+    const cleanUrlFunctionCode =
+      "function handler(event){var r=event.request;var u=r.uri;" +
+      // Next.js static export also emits RSC flight files as index.txt — never serve them to browsers.
+      "if(u.endsWith('/index.txt')){r.uri=u.slice(0,-9)+'index.html';return r;}" +
+      "if(u.endsWith('.txt')&&u.indexOf('/_next/')===-1){r.uri='/404.html';return r;}" +
+      "if(u.endsWith('/'))r.uri=u+'index.html';" +
+      "else if(!u.split('/').pop().includes('.'))r.uri=u+'/index.html';" +
+      "return r;}";
     const cleanUrlFunction = new cloudfront.Function(this, "BusinessPortalCleanUrls", {
-      code: cloudfront.FunctionCode.fromInline(
-        "function handler(event){var r=event.request;var u=r.uri;if(u.endsWith('/'))r.uri=u+'index.html';else if(!u.split('/').pop().includes('.'))r.uri=u+'/index.html';return r;}"
-      )
+      code: cloudfront.FunctionCode.fromInline(cleanUrlFunctionCode)
     });
     const portalDistribution = new cloudfront.Distribution(this, "BusinessPortalDistribution", {
       defaultRootObject: "index.html",
@@ -259,7 +314,21 @@ export class AtenoPlatformStack extends Stack {
         }
       },
       priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
-      httpVersion: cloudfront.HttpVersion.HTTP2_AND_3
+      httpVersion: cloudfront.HttpVersion.HTTP2_AND_3,
+      errorResponses: [
+        {
+          httpStatus: 403,
+          responseHttpStatus: 404,
+          responsePagePath: "/404.html",
+          ttl: Duration.minutes(5)
+        },
+        {
+          httpStatus: 404,
+          responseHttpStatus: 404,
+          responsePagePath: "/404.html",
+          ttl: Duration.minutes(5)
+        }
+      ]
     });
     const portalUrl = `https://${portalDistribution.distributionDomainName}`;
     const adminPortalBucket = new s3.Bucket(this, "PlatformAdminPortal", {
@@ -271,9 +340,7 @@ export class AtenoPlatformStack extends Stack {
     });
     const adminPortalOrigin = origins.S3BucketOrigin.withOriginAccessControl(adminPortalBucket);
     const adminCleanUrlFunction = new cloudfront.Function(this, "PlatformAdminCleanUrls", {
-      code: cloudfront.FunctionCode.fromInline(
-        "function handler(event){var r=event.request;var u=r.uri;if(u.endsWith('/'))r.uri=u+'index.html';else if(!u.split('/').pop().includes('.'))r.uri=u+'/index.html';return r;}"
-      )
+      code: cloudfront.FunctionCode.fromInline(cleanUrlFunctionCode)
     });
     const adminPortalDistribution = new cloudfront.Distribution(this, "PlatformAdminPortalDistribution", {
       defaultRootObject: "index.html",
@@ -294,7 +361,21 @@ export class AtenoPlatformStack extends Stack {
         }
       },
       priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
-      httpVersion: cloudfront.HttpVersion.HTTP2_AND_3
+      httpVersion: cloudfront.HttpVersion.HTTP2_AND_3,
+      errorResponses: [
+        {
+          httpStatus: 403,
+          responseHttpStatus: 404,
+          responsePagePath: "/404.html",
+          ttl: Duration.minutes(5)
+        },
+        {
+          httpStatus: 404,
+          responseHttpStatus: 404,
+          responsePagePath: "/404.html",
+          ttl: Duration.minutes(5)
+        }
+      ]
     });
     const adminPortalUrl = `https://${adminPortalDistribution.distributionDomainName}`;
     const localWebOrigins = ["http://localhost:3000", "http://127.0.0.1:3000"];
@@ -395,7 +476,9 @@ export class AtenoPlatformStack extends Stack {
     });
     const cluster = new ecs.Cluster(this, "Cluster", {
       vpc,
-      containerInsightsV2: ecs.ContainerInsights.ENABLED
+      containerInsightsV2: c.containerInsights
+        ? ecs.ContainerInsights.ENABLED
+        : ecs.ContainerInsights.DISABLED
     });
 
     const apiImage = ecs.ContainerImage.fromAsset(backendRoot, {
@@ -405,17 +488,7 @@ export class AtenoPlatformStack extends Stack {
       // the CDK fingerprint/copy layer prevents a previous output directory
       // from recursively becoming part of the next Docker asset.
       ignoreMode: IgnoreMode.GLOB,
-      exclude: [
-        "cdk.out",
-        "cdk.out/**",
-        "**/cdk.out",
-        "**/cdk.out/**",
-        "node_modules",
-        "**/node_modules/**",
-        "**/dist/**",
-        "**/.next/**",
-        "**/.vite/**"
-      ]
+      exclude: dockerAssetExclude,
     });
     const migrationEnvironment: Record<string, string> = {
       NODE_ENV: "production",
@@ -428,7 +501,7 @@ export class AtenoPlatformStack extends Stack {
       DB_SSL: "true",
       DB_SSL_CA_PATH: "/app/certs/rds-global-bundle.pem",
       S3_REGION: this.region,
-      AMAP_BASE_URL: "https://restapi.amap.com"
+      AMAP_BASE_URL: "https://restapi.amap.com",
     };
     const apiEnvironment: Record<string, string> = {
       ...migrationEnvironment,
@@ -501,6 +574,23 @@ export class AtenoPlatformStack extends Stack {
         "wwdrPem"
       );
     }
+    const amapSecret = c.amapSecretArn
+      ? secrets.Secret.fromSecretCompleteArn(this, "AmapSecret", c.amapSecretArn)
+      : undefined;
+    if (amapSecret) {
+      secretEnvironment.AMAP_SERVER_KEY = ecs.Secret.fromSecretsManager(
+        amapSecret,
+        "serverKey",
+      );
+      secretEnvironment.AMAP_WEB_KEY = ecs.Secret.fromSecretsManager(
+        amapSecret,
+        "webKey",
+      );
+      secretEnvironment.AMAP_SECURITY_CODE = ecs.Secret.fromSecretsManager(
+        amapSecret,
+        "securityCode",
+      );
+    }
     const certificate = c.certificateArn
       ? acm.Certificate.fromCertificateArn(this, "ApiCertificate", c.certificateArn)
       : undefined;
@@ -566,6 +656,7 @@ export class AtenoPlatformStack extends Stack {
     socialAuthPepper.grantRead(service.taskDefinition.executionRole!);
     openaiSecret?.grantRead(service.taskDefinition.executionRole!);
     appleWalletSecret?.grantRead(service.taskDefinition.executionRole!);
+    amapSecret?.grantRead(service.taskDefinition.executionRole!);
     media.grantReadWrite(service.taskDefinition.taskRole);
     service.taskDefinition.taskRole.addToPrincipalPolicy(new iam.PolicyStatement({
       actions: [
@@ -706,7 +797,7 @@ exports.handler=async(event)=>{
         file: "apps/worker/Dockerfile",
         platform: ecrAssets.Platform.LINUX_ARM64,
         ignoreMode: IgnoreMode.GLOB,
-        exclude: ["cdk.out","cdk.out/**","**/cdk.out","**/cdk.out/**","node_modules","**/node_modules/**","**/dist/**"]
+        exclude: dockerAssetExclude,
       });
       const vapidSecret = vapidSecretArn
         ? secrets.Secret.fromSecretCompleteArn(this, "VapidProviderSecret", vapidSecretArn)
@@ -751,7 +842,11 @@ exports.handler=async(event)=>{
       distribution: portalDistribution,
       distributionPaths: ["/*"],
       sources: [
-        s3deploy.Source.asset(path.join(repositoryRoot, "apps/business-web/out")),
+        s3deploy.Source.asset(path.join(repositoryRoot, "apps/business-web/out"), {
+          // Next.js `output: "export"` also writes RSC flight payloads as *.txt.
+          // Those are not user-facing pages — exclude so browsers never open them.
+          exclude: ["**/*.txt"]
+        }),
         s3deploy.Source.data("runtime-config.json", this.toJsonString({
           environment: "production",
           authMode: "cognito",
@@ -777,7 +872,9 @@ exports.handler=async(event)=>{
       distribution: adminPortalDistribution,
       distributionPaths: ["/*"],
       sources: [
-        s3deploy.Source.asset(path.join(repositoryRoot, "apps/platform-admin-web/out")),
+        s3deploy.Source.asset(path.join(repositoryRoot, "apps/platform-admin-web/out"), {
+          exclude: ["**/*.txt"]
+        }),
         s3deploy.Source.data("runtime-config.json", this.toJsonString({
           apiBaseUrl: apiUrl,
           cognitoUserPoolId: userPool.userPoolId,

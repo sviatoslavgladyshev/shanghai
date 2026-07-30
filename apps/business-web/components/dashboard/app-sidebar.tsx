@@ -112,16 +112,19 @@ export function AppSidebar({
         collapsed ? "w-[72px]" : "w-[268px]",
       )}
     >
-      <div className={cn("shrink-0 border-b border-border", collapsed ? "p-3" : "p-4")}>
+      <div className={cn("shrink-0 border-b border-border", collapsed ? "p-2" : "p-4")}>
         <div
           className={cn(
             "mb-3 flex items-center gap-2",
-            collapsed ? "flex-col" : "justify-between",
+            collapsed ? "flex-col items-center" : "justify-between",
           )}
         >
           <Link
             href="/overview"
-            className="inline-flex items-center gap-2.5 text-foreground no-underline"
+            className={cn(
+              "inline-flex items-center gap-2.5 text-foreground no-underline",
+              collapsed && "justify-center",
+            )}
             onClick={() => onMobileOpenChange(false)}
           >
             <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-muted">
@@ -134,7 +137,7 @@ export function AppSidebar({
             ) : null}
           </Link>
 
-          <div className="flex items-center gap-1">
+          <div className={cn("flex items-center gap-1", collapsed && "justify-center")}>
             <Button
               type="button"
               variant="ghost"
@@ -161,10 +164,12 @@ export function AppSidebar({
             </Button>
           </div>
         </div>
-        <SidebarBusinessSwitcher collapsed={collapsed} />
+        <div className={cn(collapsed && "flex justify-center")}>
+          <SidebarBusinessSwitcher collapsed={collapsed} />
+        </div>
         <div className={cn("mt-3", collapsed && "flex justify-center")}>
           {collapsed ? (
-            <Tooltip label={t("nav.scanner")}>
+            <Tooltip label={t("nav.scanner")} className="flex justify-center">
               <Link
                 href="/scan"
                 aria-label={t("nav.scanner")}
@@ -194,11 +199,11 @@ export function AppSidebar({
       <nav
         className={cn(
           "min-h-0 flex-1 overflow-y-auto py-3",
-          collapsed ? "px-2" : "px-3",
+          collapsed ? "flex flex-col items-center px-1" : "px-3",
         )}
         onClick={() => onMobileOpenChange(false)}
       >
-        <div className="space-y-2">
+        <div className={cn("space-y-2", collapsed && "flex w-full flex-col items-center")}>
           {groups.map((group) => (
             <SidebarNavGroup
               key={group.id}
