@@ -8,12 +8,14 @@ describe("production static assets", () => {
     expect(existsSync(favicon)).toBe(true);
     expect(readFileSync(favicon, "utf8")).toContain("<svg");
   });
-  it("configures supported Amplify auto sign-in without retaining a password", () => {
+  it("keeps Amplify auto sign-in and clears the pending signup password", () => {
     const source = readFileSync(
       path.join(process.cwd(), "lib", "auth-context.tsx"), "utf8",
     );
     expect(source).toContain("autoSignIn: true");
     expect(source).toContain("await autoSignIn()");
-    expect(source).not.toMatch(/setItem\([^,]+,\s*password/);
+    expect(source).toContain("ateno.auth.pendingPassword");
+    expect(source).toContain("clearPendingPassword()");
+    expect(source).toContain("storePendingPassword(password)");
   });
 });

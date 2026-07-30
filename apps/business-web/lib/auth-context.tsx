@@ -88,8 +88,21 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 const authEmailKey = "ateno.auth.email";
+const authPendingPasswordKey = "ateno.auth.pendingPassword";
 const returnToKey = "ateno.auth.returnTo";
 const challengeKey = "ateno.auth.challenge";
+
+function storePendingPassword(password: string) {
+  sessionStorage.setItem(authPendingPasswordKey, password);
+}
+
+function peekPendingPassword() {
+  return sessionStorage.getItem(authPendingPasswordKey);
+}
+
+function clearPendingPassword() {
+  sessionStorage.removeItem(authPendingPasswordKey);
+}
 
 function userFromIdToken(idToken: string): AmplifyUser {
   const payload = decodeJwtPayload(idToken);
@@ -279,9 +292,41 @@ export function CognitoAuthProvider({ config, children }: {
         },
       });
       sessionStorage.setItem(authEmailKey, normalized);
-      if (result.nextStep.signUpStep === "CONFIRM_SIGN_UP") router.push("/verify-email", { scroll: false });
-      else if (result.nextStep.signUpStep === "DONE") router.push("/sign-in", { scroll: false });
-      else throw new Error("Не удалось завершить регистрацию. Попробуйте ещё раз.");
+      // Amplify autoSignIn often fails across navigations; keep password for
+      // the verify → sign-in handoff in this tab only, then clear it.
+      storePendingPassword(password);
+      if (result.nextStep.signUpStep === "CONFIRM_SIGN_UP") {
+        router.push("/verify-email", { scroll: false });
+        return;
+      }
+      if (result.nextStep.signUpStep === "DONE") {
+        setConfirmationStage("signing-in");
+        try {
+          applyAuthPersistence(readRememberMePreference());
+          clearStoredAuthTokens();
+          const signedIn = await amplifySignIn({
+            username: normalized,
+            password,
+          });
+          if (signedIn.nextStep.signInStep === "DONE") {
+            commitRememberedSignIn(normalized, readRememberMePreference());
+            clearPendingPassword();
+            setConfirmationStage("loading-workspace");
+            await finish();
+            return;
+          }
+          await handleSignInStep(signedIn.nextStep.signInStep, normalized);
+          clearPendingPassword();
+          return;
+        } catch {
+          clearPendingPassword();
+          setConfirmationStage("idle");
+          router.push("/sign-in", { scroll: false });
+          return;
+        }
+      }
+      clearPendingPassword();
+      throw new Error("Не удалось завершить регистрацию. Попробуйте ещё раз.");
     },
     async confirmSignUp(code) {
       if (config.authMode === "mock") {
@@ -296,10 +341,38 @@ export function CognitoAuthProvider({ config, children }: {
 
       const goToManualSignIn = () => {
         setConfirmationStage("idle");
+        clearPendingPassword();
         const returnTo = sessionStorage.getItem(returnToKey);
         const qs = new URLSearchParams({ confirmed: "1", email: username });
         if (returnTo) qs.set("returnTo", returnTo);
         router.replace(`/sign-in?${qs.toString()}`, { scroll: false });
+      };
+
+      const finishWithPassword = async () => {
+        const password = peekPendingPassword();
+        if (!password) {
+          goToManualSignIn();
+          return;
+        }
+        setConfirmationStage("signing-in");
+        applyAuthPersistence(readRememberMePreference());
+        clearStoredAuthTokens();
+        const result = await amplifySignIn({ username, password });
+        if (result.nextStep.signInStep === "DONE") {
+          commitRememberedSignIn(username, readRememberMePreference());
+          clearPendingPassword();
+          const nextSession = await fetchAuthSession();
+          if (!nextSession.tokens?.accessToken) {
+            goToManualSignIn();
+            return;
+          }
+          setConfirmationStage("loading-workspace");
+          clearStoredAuthTokens();
+          await finish();
+          return;
+        }
+        clearPendingPassword();
+        await handleSignInStep(result.nextStep.signInStep, username);
       };
 
       setConfirmationStage("verifying");
@@ -310,9 +383,13 @@ export function CognitoAuthProvider({ config, children }: {
           confirmationCode,
         });
       } catch (error) {
-        // Account is already confirmed (e.g. first attempt succeeded, autoSignIn failed).
+        // Account already confirmed — still try password sign-in from this session.
         if (isAlreadyConfirmedSignUpError(error)) {
-          goToManualSignIn();
+          try {
+            await finishWithPassword();
+          } catch {
+            goToManualSignIn();
+          }
           return;
         }
         setConfirmationStage("idle");
@@ -326,6 +403,7 @@ export function CognitoAuthProvider({ config, children }: {
           if (result.nextStep.signInStep === "DONE") {
             const nextSession = await fetchAuthSession();
             if (nextSession.tokens?.accessToken) {
+              clearPendingPassword();
               setConfirmationStage("loading-workspace");
               clearStoredAuthTokens();
               await finish();
@@ -333,11 +411,15 @@ export function CognitoAuthProvider({ config, children }: {
             }
           }
         } catch {
-          // Amplify autoSignIn is fragile across reloads — fall back to password sign-in.
+          // Fall through to password sign-in.
         }
       }
 
-      goToManualSignIn();
+      try {
+        await finishWithPassword();
+      } catch {
+        goToManualSignIn();
+      }
     },
     async resendConfirmationCode() {
       if (config.authMode === "mock") return;
@@ -378,6 +460,7 @@ export function CognitoAuthProvider({ config, children }: {
     async signOut() {
       invalidateAuthenticatedRequests();
       clearStoredAuthTokens();
+      clearPendingPassword();
       writePersistedBusinessId(undefined);
       if (config.authMode !== "mock") {
         try { await amplifySignOut(); } catch { /* ignore */ }
