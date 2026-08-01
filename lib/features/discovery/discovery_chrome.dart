@@ -8,6 +8,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import '../../core/theme/theme.dart';
 import '../../data/discovery/business.dart';
 import '../../data/discovery/discovery_repository.dart';
+import '../../ui/widgets/buttons/back_button.dart';
 import '../../ui/widgets/misc/slide_route.dart';
 
 const double discoveryGlassControlRadius = 28;
@@ -586,16 +587,19 @@ class DiscoveryGlassHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(12, 8, 16, 10),
+    padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
     child: Row(
       children: [
-        DiscoveryGlassIconButton(
-          label: 'Назад',
-          icon: HugeIcons.strokeRoundedArrowLeft01,
-          onTap: onBack,
-        ),
+        AppBackButton(onTap: onBack),
         const SizedBox(width: 12),
-        Expanded(child: Text(title, style: context.appTheme.text.navTitle)),
+        Expanded(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.appTheme.text.navTitle,
+          ),
+        ),
       ],
     ),
   );
@@ -730,7 +734,9 @@ class DiscoveryDriverAddressScreen extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      business.name.zhHans,
+                      business.name.zhHans.trim().isNotEmpty
+                          ? business.name.zhHans
+                          : business.name.resolve(),
                       style: theme.text.display.copyWith(fontSize: 34),
                       textAlign: TextAlign.center,
                     ),
@@ -746,12 +752,29 @@ class DiscoveryDriverAddressScreen extends StatelessWidget {
                         textAlign: TextAlign.center,
                       ),
                     ),
+                    if (business.metro.trim().isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                        business.metro.trim(),
+                        style: theme.text.title.copyWith(
+                          fontSize: 22,
+                          color: theme.textSecondary,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
                     const SizedBox(height: 28),
                     DiscoveryGlassButton(
                       label: '复制地址 · Скопировать',
                       icon: HugeIcons.strokeRoundedCopy01,
                       onTap: () => Clipboard.setData(
-                        ClipboardData(text: business.chineseAddress),
+                        ClipboardData(
+                          text: [
+                            business.chineseAddress,
+                            if (business.metro.trim().isNotEmpty)
+                              business.metro.trim(),
+                          ].join('\n'),
+                        ),
                       ),
                     ),
                   ],

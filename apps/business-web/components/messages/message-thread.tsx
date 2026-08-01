@@ -12,11 +12,12 @@ import {
   Image as ImageIcon,
   Loader2,
   Lock,
+  MapPin,
   MessageSquare,
   Mic,
   Plus,
   Send,
-  Video,
+  Square,
 } from "lucide-react";
 import { MessageBubble } from "@/components/messages/message-bubble";
 import { PeerSocialPanel } from "@/components/peer-social-panel";
@@ -47,6 +48,9 @@ export function MessageThread({
   uploadError,
   attachOpen,
   sendPending,
+  peerTyping = false,
+  recording = false,
+  recordingSeconds = 0,
   mobileShowThread,
   onBack,
   onDraftChange,
@@ -56,9 +60,10 @@ export function MessageThread({
   onDeleteMessage,
   onAttachOpenChange,
   onFileChange,
+  onPickLocation,
+  onToggleVoiceRecord,
   mediaInputRef,
   fileInputRef,
-  audioInputRef,
 }: {
   conversation?: Conversation;
   displayName: string;
@@ -74,6 +79,9 @@ export function MessageThread({
   uploadError: string;
   attachOpen: boolean;
   sendPending: boolean;
+  peerTyping?: boolean;
+  recording?: boolean;
+  recordingSeconds?: number;
   mobileShowThread: boolean;
   onBack: () => void;
   onDraftChange: (value: string) => void;
@@ -83,9 +91,10 @@ export function MessageThread({
   onDeleteMessage: (messageId: string) => void;
   onAttachOpenChange: (open: boolean) => void;
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  onPickLocation: () => void;
+  onToggleVoiceRecord: () => void;
   mediaInputRef: RefObject<HTMLInputElement | null>;
   fileInputRef: RefObject<HTMLInputElement | null>;
-  audioInputRef: RefObject<HTMLInputElement | null>;
 }) {
   const { locale } = useLocale();
   const threadEndRef = useRef<HTMLDivElement | null>(null);
@@ -93,7 +102,7 @@ export function MessageThread({
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [orderedMessages.length, selected]);
+  }, [orderedMessages.length, selected, peerTyping]);
 
   return (
     <div
@@ -129,11 +138,13 @@ export function MessageThread({
                   {displayName}
                 </p>
                 <p className="m-0 mt-0.5 truncate text-xs text-muted-foreground">
-                  {conversation.peer_online
-                    ? "в сети"
-                    : conversation.peer_last_seen_at
-                      ? `был(а) ${format(new Date(conversation.peer_last_seen_at), "d MMM, HH:mm", { locale: dateFnsLocale(locale) })}`
-                      : "не в сети"}
+                  {peerTyping
+                    ? "печатает…"
+                    : conversation.peer_online
+                      ? "в сети"
+                      : conversation.peer_last_seen_at
+                        ? `был(а) ${format(new Date(conversation.peer_last_seen_at), "d MMM, HH:mm", { locale: dateFnsLocale(locale) })}`
+                        : "не в сети"}
                   {" · "}
                   {conversation.kind === "B2B" ? "Бизнес" : "Клиент"}
                 </p>
@@ -210,6 +221,15 @@ export function MessageThread({
                   </div>
                 );
               })}
+              {peerTyping ? (
+                <div className="mr-auto w-fit rounded-2xl rounded-bl-md border border-border bg-card px-3.5 py-2.5 text-sm text-muted-foreground shadow-sm">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.2s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.1s]" />
+                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground" />
+                  </span>
+                </div>
+              ) : null}
               <div ref={threadEndRef} />
             </div>
           </div>
@@ -236,6 +256,13 @@ export function MessageThread({
                 Загрузка вложения…
               </p>
             ) : null}
+            {recording ? (
+              <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-destructive">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-destructive" />
+                Запись… {Math.floor(recordingSeconds / 60)}:
+                {String(recordingSeconds % 60).padStart(2, "0")}
+              </p>
+            ) : null}
             <div className="flex items-end gap-2">
               <div className="relative">
                 <Button
@@ -243,29 +270,21 @@ export function MessageThread({
                   variant="outline"
                   size="icon"
                   className="h-11 w-11"
-                  disabled={!selected || uploading}
+                  disabled={!selected || uploading || recording}
                   aria-label="Добавить вложение"
                   onClick={() => onAttachOpenChange(!attachOpen)}
                 >
                   <Plus className="h-4 w-4" />
                 </Button>
                 {attachOpen ? (
-                  <div className="absolute bottom-full left-0 z-20 mb-2 w-44 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
+                  <div className="absolute bottom-full left-0 z-20 mb-2 w-48 overflow-hidden rounded-xl border border-border bg-card p-1 shadow-lg">
                     <button
                       type="button"
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-muted"
                       onClick={() => mediaInputRef.current?.click()}
                     >
                       <ImageIcon className="h-4 w-4" aria-hidden />
-                      Фото
-                    </button>
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-muted"
-                      onClick={() => mediaInputRef.current?.click()}
-                    >
-                      <Video className="h-4 w-4" aria-hidden />
-                      Видео
+                      Фото / видео
                     </button>
                     <button
                       type="button"
@@ -273,15 +292,18 @@ export function MessageThread({
                       onClick={() => fileInputRef.current?.click()}
                     >
                       <FileText className="h-4 w-4" aria-hidden />
-                      Файл
+                      Файл (PDF)
                     </button>
                     <button
                       type="button"
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm hover:bg-muted"
-                      onClick={() => audioInputRef.current?.click()}
+                      onClick={() => {
+                        onAttachOpenChange(false);
+                        onPickLocation();
+                      }}
                     >
-                      <Mic className="h-4 w-4" aria-hidden />
-                      Голос
+                      <MapPin className="h-4 w-4" aria-hidden />
+                      Геолокация
                     </button>
                   </div>
                 ) : null}
@@ -307,6 +329,20 @@ export function MessageThread({
               />
               <Button
                 type="button"
+                variant={recording ? "outline" : "outline"}
+                size="icon"
+                className={cn(
+                  "h-11 w-11",
+                  recording ? "border-destructive text-destructive" : null,
+                )}
+                disabled={!selected || uploading}
+                aria-label={recording ? "Остановить запись" : "Записать голос"}
+                onClick={onToggleVoiceRecord}
+              >
+                {recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              </Button>
+              <Button
+                type="button"
                 className="h-11 w-auto px-4"
                 disabled={
                   (!draft.trim() && !editingId) || sendPending || !selected
@@ -321,7 +357,7 @@ export function MessageThread({
               ref={mediaInputRef}
               hidden
               type="file"
-              accept="image/*,video/*"
+              accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
               onChange={onFileChange}
             />
             <input
@@ -329,13 +365,6 @@ export function MessageThread({
               hidden
               type="file"
               accept="application/pdf"
-              onChange={onFileChange}
-            />
-            <input
-              ref={audioInputRef}
-              hidden
-              type="file"
-              accept="audio/*"
               onChange={onFileChange}
             />
           </div>

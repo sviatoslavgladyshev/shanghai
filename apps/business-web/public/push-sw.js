@@ -10,7 +10,11 @@ self.addEventListener("push", (event) => {
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const destination = event.notification.data?.deepLink || "/notifications";
+  const data = event.notification.data || {};
+  const conversationId = data.conversationId;
+  const destination =
+    data.deepLink ||
+    (conversationId ? `/messages?conversationId=${conversationId}` : "/notifications");
   event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
     const open = windows.find((item) => "focus" in item);
     if (open) { open.navigate(destination); return open.focus(); }

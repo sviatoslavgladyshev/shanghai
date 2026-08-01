@@ -14,6 +14,11 @@ export type Conversation = {
   customer_name?: string | null;
   peer_online?: boolean;
   peer_last_seen_at?: string | null;
+  peer_typing?: boolean;
+  pinned?: boolean;
+  archived?: boolean;
+  pinned_at?: string | null;
+  archived_at?: string | null;
 };
 export type DirectoryBusiness = {
   id: string; name: string; category?: string | null; city?: string | null;

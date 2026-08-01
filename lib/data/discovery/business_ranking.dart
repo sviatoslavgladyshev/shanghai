@@ -25,12 +25,7 @@ double bayesianRating(double rating, int reviewCount) {
       (kBayesianM / (n + kBayesianM)) * kBayesianPrior;
 }
 
-bool cityMatches(String? a, String? b) {
-  final left = (a ?? '').trim().toLowerCase();
-  final right = (b ?? '').trim().toLowerCase();
-  if (left.isEmpty || right.isEmpty) return false;
-  return left == right || left.contains(right) || right.contains(left);
-}
+bool cityMatches(String? a, String? b) => discoveryCitiesMatch(a, b);
 
 double categoryAffinity(String category, Set<String> preferred) {
   final needle = category.trim().toLowerCase();

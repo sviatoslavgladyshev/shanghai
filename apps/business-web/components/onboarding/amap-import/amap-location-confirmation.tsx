@@ -25,6 +25,7 @@ export function AmapLocationConfirmation({
     categoryName?: string | null;
     city?: string | null;
     district?: string | null;
+    openingHours?: string | null;
   };
   onConfirm: (
     latitude: number,
@@ -64,6 +65,9 @@ export function AmapLocationConfirmation({
         {title ? <p className="font-medium">{title}</p> : null}
         {poi.address ? <p className="text-muted-foreground">{poi.address}</p> : null}
         {poi.telephone ? <p className="text-muted-foreground">{poi.telephone}</p> : null}
+        {poi.openingHours ? (
+          <p className="text-muted-foreground">{poi.openingHours}</p>
+        ) : null}
         {categoryLine ? (
           <p className="text-muted-foreground">{categoryLine}</p>
         ) : null}

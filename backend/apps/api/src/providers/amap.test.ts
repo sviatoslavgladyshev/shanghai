@@ -1,13 +1,25 @@
+process.env.NODE_ENV ??= "test";
+process.env.DB_HOST ??= "localhost";
+process.env.DB_USER ??= "ateno";
+process.env.DB_PASSWORD ??= "ateno";
+process.env.DB_NAME ??= "ateno";
+
 import { describe, expect, it } from "vitest";
-import {
+
+const {
   normalizePoiDetail,
   normalizePoiHit,
   normalizeTelephone,
+  normalizeTipHit,
   nullIfEmpty,
   parseLocation,
-} from "./amap.js";
+  AMAP_METRO_STATION_TYPE,
+} = await import("./amap.js");
 
 describe("amap normalization", () => {
+  it("exposes the subway station type code", () => {
+    expect(AMAP_METRO_STATION_TYPE).toBe("150500");
+  });
   it("parses and validates coordinates", () => {
     expect(parseLocation("121.5,31.2")).toEqual({
       longitude: 121.5,
@@ -79,6 +91,42 @@ describe("amap normalization", () => {
         id: "B001",
         name: "外滩",
         location: "bad",
+      }),
+    ).toBeNull();
+  });
+
+  it("maps input tips that resolve to a POI", () => {
+    const hit = normalizeTipHit({
+      id: "B0FFFKR",
+      name: "KIRILLITSA西里尔俄罗斯餐厅",
+      district: "黄浦区",
+      address: "南京东路",
+      location: "121.48,31.23",
+      city: "上海市",
+    });
+    expect(hit).toMatchObject({
+      id: "B0FFFKR",
+      name: "KIRILLITSA西里尔俄罗斯餐厅",
+      city: "上海市",
+      district: "黄浦区",
+      latitude: 31.23,
+      longitude: 121.48,
+    });
+  });
+
+  it("skips tips without a POI id or coordinates", () => {
+    expect(
+      normalizeTipHit({
+        id: [],
+        name: "kirill",
+        location: [],
+      }),
+    ).toBeNull();
+    expect(
+      normalizeTipHit({
+        id: "B001",
+        name: "kirill",
+        location: [],
       }),
     ).toBeNull();
   });

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Building2,
   Bell,
@@ -20,6 +21,7 @@ import {
 import { PageHeader } from "@/components/shared/page-header";
 import { ConfirmActionDialog } from "@/components/shared/form-dialog";
 import { ErrorState } from "@/components/shared/empty-state";
+import { ImageUploadField } from "@/components/shared/image-upload-field";
 import { roleLabel } from "@/components/workspace/role-labels";
 import { LocaleFlag } from "@/components/i18n/locale-flag";
 import { Button, Card, Input, Label } from "@/components/ui";
@@ -28,12 +30,17 @@ import { apiFetch } from "@/lib/api";
 import { authErrorMessage } from "@/lib/auth-utils";
 import { useAuth } from "@/lib/auth-context";
 import { useBusiness } from "@/lib/business-context";
+import { uploadViaPresign } from "@/lib/media-upload";
 import { canManageMembers, canWriteOps } from "@/lib/permissions";
 import { COMMON_TIMEZONES } from "@/lib/format-business";
 import { useT, useLocale, LOCALE_LABELS, type AppLocale } from "@/lib/i18n";
 import { LanguageMenu } from "@/components/i18n/language-menu";
 import { useTheme, type ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import {
+  AppBusinessPreview,
+  type AppBusinessPreviewModel,
+} from "@/components/settings/app-business-preview";
 
 const outlineLinkClass =
   "inline-flex h-9 w-auto items-center justify-center rounded-xl border border-border bg-background px-4 text-sm font-medium text-foreground no-underline transition-colors hover:bg-muted";
@@ -47,23 +54,70 @@ type SettingsSection =
   | "notifications"
   | "security";
 
+const SETTINGS_SECTIONS: SettingsSection[] = [
+  "profile",
+  "appearance",
+  "language",
+  "business",
+  "team",
+  "notifications",
+  "security",
+];
+
+function isSettingsSection(value: string | null): value is SettingsSection {
+  return value != null && (SETTINGS_SECTIONS as string[]).includes(value);
+}
+
 type BusinessProfile = {
   name?: string;
+  nameZh?: string | null;
+  nameEn?: string | null;
   category?: string | null;
   countryRegion?: string | null;
   city?: string | null;
+  district?: string | null;
   address?: string | null;
+  addressZh?: string | null;
+  metro?: string | null;
   contactEmail?: string | null;
   phone?: string | null;
+  telegramHandle?: string | null;
+  whatsappNumber?: string | null;
+  wechatId?: string | null;
   timezone?: string | null;
   description?: string | null;
+  priceRange?: string | null;
+  russianSpeaking?: boolean | null;
+  englishSpeaking?: boolean | null;
+  passportRequired?: boolean | null;
+  chinesePhoneRequired?: boolean | null;
+  chineseIdRequired?: boolean | null;
+  reservationRequired?: boolean | null;
+  paymentMethods?: string[] | null;
   verificationState?: string | null;
+  logoUrl?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 };
 
+const PAYMENT_OPTIONS = ["Alipay", "WeChat Pay", "Card", "Cash", "UnionPay"] as const;
+
 type Identity = {
-  user: { sub: string; email: string; displayName: string };
+  user: {
+    sub: string;
+    email: string;
+    displayName: string;
+    avatarUrl?: string | null;
+  };
   memberships: unknown[];
 };
+
+function initialsFromLabel(value: string) {
+  const parts = value.trim().split(/[\s@._-]+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ""}${parts[1][0] ?? ""}`.toUpperCase();
+}
 
 const SECTIONS: Array<{
   id: SettingsSection;
@@ -79,30 +133,92 @@ const SECTIONS: Array<{
   { id: "security", labelKey: "pages.settings.security", icon: Shield },
 ];
 
-const emptyBusinessForm = {
+type BusinessFormState = {
+  name: string;
+  nameZh: string;
+  nameEn: string;
+  category: string;
+  countryRegion: string;
+  city: string;
+  district: string;
+  address: string;
+  addressZh: string;
+  metro: string;
+  contactEmail: string;
+  phone: string;
+  telegramHandle: string;
+  whatsappNumber: string;
+  wechatId: string;
+  timezone: string;
+  description: string;
+  priceRange: string;
+  russianSpeaking: boolean;
+  englishSpeaking: boolean;
+  passportRequired: boolean;
+  chinesePhoneRequired: boolean;
+  chineseIdRequired: boolean;
+  reservationRequired: boolean;
+  paymentMethods: string[];
+};
+
+const emptyBusinessForm: BusinessFormState = {
   name: "",
+  nameZh: "",
+  nameEn: "",
   category: "",
   countryRegion: "",
   city: "",
+  district: "",
   address: "",
+  addressZh: "",
+  metro: "",
   contactEmail: "",
   phone: "",
+  telegramHandle: "",
+  whatsappNumber: "",
+  wechatId: "",
   timezone: "Asia/Shanghai",
   description: "",
+  priceRange: "¥¥",
+  russianSpeaking: false,
+  englishSpeaking: false,
+  passportRequired: false,
+  chinesePhoneRequired: false,
+  chineseIdRequired: false,
+  reservationRequired: false,
+  paymentMethods: ["Alipay", "WeChat Pay"],
 };
 
-function profileFromData(data?: BusinessProfile) {
-  if (!data) return { ...emptyBusinessForm };
+function profileFromData(data?: BusinessProfile): BusinessFormState {
+  if (!data) return { ...emptyBusinessForm, paymentMethods: [...emptyBusinessForm.paymentMethods] };
   return {
     name: String(data.name ?? ""),
+    nameZh: String(data.nameZh ?? ""),
+    nameEn: String(data.nameEn ?? ""),
     category: String(data.category ?? ""),
     countryRegion: String(data.countryRegion ?? ""),
     city: String(data.city ?? ""),
+    district: String(data.district ?? ""),
     address: String(data.address ?? ""),
+    addressZh: String(data.addressZh ?? ""),
+    metro: String(data.metro ?? ""),
     contactEmail: String(data.contactEmail ?? ""),
     phone: String(data.phone ?? ""),
+    telegramHandle: String(data.telegramHandle ?? ""),
+    whatsappNumber: String(data.whatsappNumber ?? ""),
+    wechatId: String(data.wechatId ?? ""),
     timezone: String(data.timezone || "Asia/Shanghai"),
     description: String(data.description ?? ""),
+    priceRange: String(data.priceRange || "¥¥"),
+    russianSpeaking: Boolean(data.russianSpeaking),
+    englishSpeaking: Boolean(data.englishSpeaking),
+    passportRequired: Boolean(data.passportRequired),
+    chinesePhoneRequired: Boolean(data.chinesePhoneRequired),
+    chineseIdRequired: Boolean(data.chineseIdRequired),
+    reservationRequired: Boolean(data.reservationRequired),
+    paymentMethods: Array.isArray(data.paymentMethods) && data.paymentMethods.length
+      ? data.paymentMethods.map(String)
+      : ["Alipay", "WeChat Pay"],
   };
 }
 
@@ -114,8 +230,12 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
   const businessId = business.activeBusinessId;
   const qc = useQueryClient();
   const { preference, setPreference } = useTheme();
+  const searchParams = useSearchParams();
+  const sectionFromUrl = searchParams.get("section");
 
-  const [section, setSection] = useState<SettingsSection>("profile");
+  const [section, setSection] = useState<SettingsSection>(() =>
+    isSettingsSection(sectionFromUrl) ? sectionFromUrl : "profile",
+  );
   const [displayName, setDisplayName] = useState("");
   const [profileMessage, setProfileMessage] = useState("");
   const [businessForm, setBusinessForm] = useState(emptyBusinessForm);
@@ -141,6 +261,12 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
     if (visibleSections.some((item) => item.id === section)) return;
     setSection(visibleSections[0]?.id ?? "profile");
   }, [section, visibleSections]);
+
+  useEffect(() => {
+    if (!isSettingsSection(sectionFromUrl)) return;
+    if (!visibleSections.some((item) => item.id === sectionFromUrl)) return;
+    setSection(sectionFromUrl);
+  }, [sectionFromUrl, visibleSections]);
 
   const identity = useQuery({
     queryKey: ["identity"],
@@ -184,7 +310,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
   });
 
   const saveBusiness = useMutation({
-    mutationFn: (body: Record<string, string>) =>
+    mutationFn: (body: Record<string, unknown>) =>
       apiFetch(`/businesses/${businessId}`, {
         method: "PATCH",
         body: JSON.stringify(body),
@@ -202,15 +328,45 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
       ),
   });
 
-  const businessDirty = useMemo(
-    () =>
-      Object.keys(businessForm).some(
-        (key) =>
-          businessForm[key as keyof typeof businessForm] !==
-          businessBaseline[key as keyof typeof businessBaseline],
+  const resolveMetro = useMutation({
+    mutationFn: () =>
+      apiFetch<{ metro: string }>(`/businesses/${businessId}/resolve-metro`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+    onSuccess: async (data) => {
+      const metro = String(data.metro ?? "").trim();
+      if (!metro) return;
+      setBusinessForm((prev) => ({ ...prev, metro }));
+      setBusinessBaseline((prev) => ({ ...prev, metro }));
+      setBusinessMessage("Ближайшее метро определено по карте");
+      await qc.invalidateQueries({ queryKey: ["business", businessId, "profile"] });
+    },
+    onError: (error) =>
+      setBusinessMessage(
+        error instanceof Error ? error.message : String(error),
       ),
+  });
+
+  const autoMetroTried = useRef(false);
+  const resolveMetroMutate = resolveMetro.mutate;
+  useEffect(() => {
+    if (!details.data || !canEditBusiness || autoMetroTried.current) return;
+    if (String(details.data.metro ?? "").trim()) return;
+    if (details.data.latitude == null || details.data.longitude == null) return;
+    autoMetroTried.current = true;
+    resolveMetroMutate();
+  }, [details.data, canEditBusiness, resolveMetroMutate]);
+
+  const businessDirty = useMemo(
+    () => JSON.stringify(businessForm) !== JSON.stringify(businessBaseline),
     [businessForm, businessBaseline],
   );
+
+  const previewModel: AppBusinessPreviewModel = {
+    ...businessForm,
+    locale: locale === "zh-Hans" ? "zh" : locale === "en" ? "en" : "ru",
+  };
 
   const profileDirty =
     displayName.trim() !== (identity.data?.user.displayName ?? "").trim();
@@ -327,6 +483,35 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                 />
               ) : (
                 <div className="space-y-4">
+                  <ImageUploadField
+                    label="Фото профиля"
+                    hint="JPEG, PNG или WebP до 5 МБ."
+                    imageUrl={identity.data?.user.avatarUrl}
+                    initials={initialsFromLabel(
+                      displayName.trim() ||
+                        identity.data?.user.email ||
+                        "Аккаунт",
+                    )}
+                    disabled={identity.isLoading}
+                    onUpload={async (file) => {
+                      await uploadViaPresign({
+                        file,
+                        presignPath: "/me/avatar/presign",
+                        confirmPath: "/me/avatar",
+                      });
+                      await qc.invalidateQueries({ queryKey: ["identity"] });
+                    }}
+                    onRemove={
+                      identity.data?.user.avatarUrl
+                        ? async () => {
+                            await apiFetch("/me/avatar", { method: "DELETE" });
+                            await qc.invalidateQueries({
+                              queryKey: ["identity"],
+                            });
+                          }
+                        : undefined
+                    }
+                  />
                   <div className="space-y-2">
                     <Label htmlFor="profile-name">Имя</Label>
                     <Input
@@ -470,11 +655,12 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
           ) : null}
 
           {section === "business" ? (
+            <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
             <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
               <div>
                 <h2 className="m-0 text-lg font-semibold">Бизнес</h2>
                 <p className="m-0 mt-1 text-sm text-muted-foreground">
-                  Публичные данные, контакты и часовой пояс.
+                  Эти поля показываются гостям на странице заведения в приложении Ateno.
                 </p>
               </div>
               <VerificationBadge
@@ -507,33 +693,119 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                     setBusinessMessage("");
                     saveBusiness.mutate({
                       name: businessForm.name.trim(),
+                      nameZh: businessForm.nameZh.trim() || null,
+                      nameEn: businessForm.nameEn.trim() || null,
                       category: businessForm.category.trim(),
                       countryRegion: businessForm.countryRegion.trim(),
                       city: businessForm.city.trim(),
+                      district: businessForm.district.trim() || null,
                       address: businessForm.address.trim(),
+                      addressZh: businessForm.addressZh.trim() || null,
+                      metro: businessForm.metro.trim() || null,
                       contactEmail: businessForm.contactEmail.trim(),
                       phone: businessForm.phone.trim(),
+                      telegramHandle: businessForm.telegramHandle.trim(),
+                      whatsappNumber: businessForm.whatsappNumber.trim(),
+                      wechatId: businessForm.wechatId.trim(),
                       timezone: businessForm.timezone,
                       description: businessForm.description.trim(),
+                      priceRange: businessForm.priceRange.trim() || "¥¥",
+                      russianSpeaking: businessForm.russianSpeaking,
+                      englishSpeaking: businessForm.englishSpeaking,
+                      passportRequired: businessForm.passportRequired,
+                      chinesePhoneRequired: businessForm.chinesePhoneRequired,
+                      chineseIdRequired: businessForm.chineseIdRequired,
+                      reservationRequired: businessForm.reservationRequired,
+                      paymentMethods: businessForm.paymentMethods,
                     });
                   }}
                 >
+                  <ImageUploadField
+                    label="Логотип"
+                    hint="JPEG, PNG или WebP до 5 МБ. Показывается в боковой панели."
+                    imageUrl={details.data.logoUrl}
+                    initials={initialsFromLabel(
+                      businessForm.name || business.activeBusiness?.businessName || "Б",
+                    )}
+                    shape="square"
+                    disabled={!canEditBusiness}
+                    onUpload={async (file) => {
+                      await uploadViaPresign({
+                        file,
+                        presignPath: `/businesses/${businessId}/logo/presign`,
+                        confirmPath: `/businesses/${businessId}/logo`,
+                      });
+                      await Promise.all([
+                        qc.invalidateQueries({
+                          queryKey: ["business", businessId, "profile"],
+                        }),
+                        qc.invalidateQueries({ queryKey: ["identity"] }),
+                        business.refreshBusinesses(),
+                      ]);
+                    }}
+                    onRemove={
+                      details.data.logoUrl
+                        ? async () => {
+                            await apiFetch(`/businesses/${businessId}/logo`, {
+                              method: "DELETE",
+                            });
+                            await Promise.all([
+                              qc.invalidateQueries({
+                                queryKey: ["business", businessId, "profile"],
+                              }),
+                              qc.invalidateQueries({ queryKey: ["identity"] }),
+                              business.refreshBusinesses(),
+                            ]);
+                          }
+                        : undefined
+                    }
+                  />
+
+                  <p className="m-0 text-sm font-semibold text-foreground">Названия в приложении</p>
                   {(
                     [
-                      ["name", "Название"],
-                      ["category", "Категория"],
+                      ["name", "Название (основное / RU)", "Как видят гости на русском"],
+                      ["nameZh", "Название (китайский / оригинал)", "Как на карте AMap"],
+                      ["nameEn", "Название (English)", "Для англоязычных гостей"],
+                      ["category", "Категория", null],
+                      ["priceRange", "Ценовой уровень", "Например ¥, ¥¥, ¥¥¥"],
+                    ] as const
+                  ).map(([key, label, hint]) => (
+                    <div key={key} className="space-y-2">
+                      <Label htmlFor={`biz-${key}`}>{label}</Label>
+                      <Input
+                        id={`biz-${key}`}
+                        value={String(businessForm[key])}
+                        onChange={(event) => {
+                          setBusinessForm((prev) => ({
+                            ...prev,
+                            [key]: event.target.value,
+                          }));
+                          setBusinessMessage("");
+                        }}
+                        className="h-11 rounded-xl"
+                      />
+                      {hint ? (
+                        <p className="m-0 text-xs text-muted-foreground">{hint}</p>
+                      ) : null}
+                    </div>
+                  ))}
+
+                  <p className="m-0 pt-2 text-sm font-semibold text-foreground">Адрес</p>
+                  {(
+                    [
                       ["countryRegion", "Страна / регион"],
                       ["city", "Город"],
-                      ["address", "Адрес"],
-                      ["contactEmail", "Контактный email"],
-                      ["phone", "Телефон"],
+                      ["district", "Район"],
+                      ["addressZh", "Адрес (китайский)"],
+                      ["address", "Адрес (перевод)"],
                     ] as const
                   ).map(([key, label]) => (
                     <div key={key} className="space-y-2">
                       <Label htmlFor={`biz-${key}`}>{label}</Label>
                       <Input
                         id={`biz-${key}`}
-                        value={businessForm[key]}
+                        value={String(businessForm[key])}
                         onChange={(event) => {
                           setBusinessForm((prev) => ({
                             ...prev,
@@ -545,6 +817,80 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                       />
                     </div>
                   ))}
+
+                  <div className="space-y-2">
+                    <Label htmlFor="biz-metro">Метро</Label>
+                    <div className="flex gap-2">
+                      <Input
+                        id="biz-metro"
+                        value={businessForm.metro}
+                        onChange={(event) => {
+                          setBusinessForm((prev) => ({
+                            ...prev,
+                            metro: event.target.value,
+                          }));
+                          setBusinessMessage("");
+                        }}
+                        className="h-11 rounded-xl"
+                        placeholder="Например, 豫园"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-11 shrink-0 rounded-xl"
+                        disabled={
+                          !canEditBusiness ||
+                          resolveMetro.isPending ||
+                          details.data.latitude == null ||
+                          details.data.longitude == null
+                        }
+                        onClick={() => resolveMetro.mutate()}
+                      >
+                        {resolveMetro.isPending ? "…" : "По карте"}
+                      </Button>
+                    </div>
+                    <p className="m-0 text-xs text-muted-foreground">
+                      Ближайшая станция определяется по координатам заведения. Можно
+                      поправить вручную.
+                    </p>
+                  </div>
+
+                  <p className="m-0 pt-2 text-sm font-semibold text-foreground">Контакты</p>
+                  {(
+                    [
+                      ["contactEmail", "Контактный email"],
+                      ["phone", "Телефон"],
+                      ["telegramHandle", "Telegram"],
+                      ["whatsappNumber", "WhatsApp"],
+                      ["wechatId", "WeChat"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <div key={key} className="space-y-2">
+                      <Label htmlFor={`biz-${key}`}>{label}</Label>
+                      <Input
+                        id={`biz-${key}`}
+                        value={String(businessForm[key])}
+                        onChange={(event) => {
+                          setBusinessForm((prev) => ({
+                            ...prev,
+                            [key]: event.target.value,
+                          }));
+                          setBusinessMessage("");
+                        }}
+                        className="h-11 rounded-xl"
+                        placeholder={
+                          key === "telegramHandle"
+                            ? "@username или t.me/…"
+                            : key === "whatsappNumber"
+                              ? "+86…"
+                              : key === "wechatId"
+                                ? "WeChat ID"
+                                : undefined
+                        }
+                      />
+                    </div>
+                  ))}
+
                   <div className="space-y-2">
                     <Label htmlFor="biz-timezone">Часовой пояс</Label>
                     <select
@@ -582,6 +928,76 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                       }}
                     />
                   </div>
+
+                  <p className="m-0 pt-2 text-sm font-semibold text-foreground">
+                    Важно для посетителей
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {(
+                      [
+                        ["russianSpeaking", "Говорят по-русски"],
+                        ["englishSpeaking", "Говорят по-английски"],
+                        ["passportRequired", "Нужен паспорт"],
+                        ["chinesePhoneRequired", "Нужен китайский номер"],
+                        ["chineseIdRequired", "Нужен китайский ID"],
+                        ["reservationRequired", "Нужна бронь"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label
+                        key={key}
+                        className="flex cursor-pointer items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(businessForm[key])}
+                          onChange={(event) => {
+                            setBusinessForm((prev) => ({
+                              ...prev,
+                              [key]: event.target.checked,
+                            }));
+                            setBusinessMessage("");
+                          }}
+                        />
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Способы оплаты</Label>
+                    <div className="flex flex-wrap gap-2">
+                      {PAYMENT_OPTIONS.map((method) => {
+                        const active = businessForm.paymentMethods.includes(method);
+                        return (
+                          <button
+                            key={method}
+                            type="button"
+                            className={cn(
+                              "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                              active
+                                ? "border-foreground bg-foreground text-background"
+                                : "border-border bg-background text-foreground hover:bg-muted",
+                            )}
+                            onClick={() => {
+                              setBusinessForm((prev) => {
+                                const next = active
+                                  ? prev.paymentMethods.filter((item) => item !== method)
+                                  : [...prev.paymentMethods, method];
+                                return {
+                                  ...prev,
+                                  paymentMethods: next.length ? next : ["Alipay"],
+                                };
+                              });
+                              setBusinessMessage("");
+                            }}
+                          >
+                            {method}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div className="rounded-xl border border-border bg-muted/30 px-4 py-3">
                     <p className="m-0 text-sm text-foreground">Локации</p>
                     <p className="m-0 mt-1 text-sm text-muted-foreground">
@@ -606,13 +1022,17 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   <Button
                     type="submit"
                     className="h-10 w-auto rounded-xl"
-                    disabled={!businessDirty || saveBusiness.isPending}
+                    disabled={!businessDirty || saveBusiness.isPending || !canEditBusiness}
                   >
                     {saveBusiness.isPending ? "Сохраняем…" : "Сохранить"}
                   </Button>
                 </form>
               ) : null}
             </Card>
+            <Card className="h-fit rounded-2xl border-border p-5 shadow-sm xl:sticky xl:top-4">
+              <AppBusinessPreview model={previewModel} />
+            </Card>
+            </div>
           ) : null}
 
           {section === "team" ? (

@@ -32,7 +32,6 @@ type ServiceRow = { id: string; active?: boolean };
 type ScheduleRow = { id: string };
 type CatalogRow = { id: string };
 type CouponRow = { id: string };
-type BookingRow = { id: string };
 type MemberRow = { userSub?: string; id?: string };
 type BusinessProfile = {
   address?: string | null;
@@ -88,13 +87,6 @@ export function useSetupChecklist(enabled: boolean) {
     enabled: enabled && !!businessId,
   });
 
-  const bookings = useQuery({
-    queryKey: ["business", businessId, "bookings", "setup"],
-    queryFn: () =>
-      apiFetch<BookingRow[]>(`/business/bookings?businessId=${businessId}`),
-    enabled: enabled && !!businessId,
-  });
-
   const members = useQuery({
     queryKey: ["business", businessId, "members", "setup"],
     queryFn: () =>
@@ -113,8 +105,7 @@ export function useSetupChecklist(enabled: boolean) {
     profile.isLoading ||
     locations.isLoading ||
     services.isLoading ||
-    catalogs.isLoading ||
-    bookings.isLoading;
+    catalogs.isLoading;
 
   const steps = useMemo<SetupStep[]>(() => {
     const hasLocation = (locations.data ?? []).length > 0;
@@ -122,7 +113,6 @@ export function useSetupChecklist(enabled: boolean) {
     const hasService = (services.data ?? []).some((row) => row.active !== false);
     const hasAvailability = hasLocation && hasService && hasHours;
     const hasCatalog = (catalogs.data ?? []).length > 0;
-    const hasBooking = (bookings.data ?? []).length > 0;
     const hasTeam = (members.data ?? []).length > 1;
     const hasCoupon = (coupons.data ?? []).length > 0;
     const hasProfileDetails = Boolean(
@@ -193,7 +183,7 @@ export function useSetupChecklist(enabled: boolean) {
         href: "/bookings",
         actionLabel: t("setup.steps.booking.action"),
         required: false,
-        done: hasBooking,
+        done: hasAvailability,
       },
       {
         id: "team",
@@ -221,7 +211,6 @@ export function useSetupChecklist(enabled: boolean) {
     schedules.data,
     services.data,
     catalogs.data,
-    bookings.data,
     members.data,
     coupons.data,
   ]);
@@ -249,7 +238,6 @@ export function useSetupChecklist(enabled: boolean) {
         services.refetch(),
         schedules.refetch(),
         catalogs.refetch(),
-        bookings.refetch(),
         members.refetch(),
         coupons.refetch(),
       ]);

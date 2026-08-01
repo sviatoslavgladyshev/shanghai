@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -22,21 +24,25 @@ class PushNotificationService {
   static const _channel = MethodChannel('com.ateno/scan_live_activity');
 
   final _api = PlatformApi();
+  final _localNotifications = FlutterLocalNotificationsPlugin();
   Timer? _poller;
   Timer? _presencePoller;
   int _lastUnreadCount = 0;
   final ValueNotifier<Map<String, dynamic>?> latestForeground =
       ValueNotifier<Map<String, dynamic>?>(null);
   final ValueNotifier<int> unreadCount = ValueNotifier<int>(0);
-  final ValueNotifier<PushPermissionStatus> permissionStatus =
-      ValueNotifier(PushPermissionStatus.unknown);
+  final ValueNotifier<PushPermissionStatus> permissionStatus = ValueNotifier(
+    PushPermissionStatus.unknown,
+  );
   void Function(Map<String, dynamic> data)? onNotificationTap;
   void Function(Map<String, dynamic> notification)? onForegroundMessage;
 
   bool _permissionLoaded = false;
+  bool _localNotificationsInitialized = false;
 
   Future<void> initialize() async {
     await loadPermissionStatus();
+    await _initializeLocalNotifications();
     _poller?.cancel();
     _presencePoller?.cancel();
     _poller = Timer.periodic(const Duration(seconds: 4), (_) => _poll());
@@ -46,6 +52,27 @@ class PushNotificationService {
     );
     unawaited(_poll());
     unawaited(_heartbeat());
+  }
+
+  Future<void> _initializeLocalNotifications() async {
+    if (_localNotificationsInitialized || kIsWeb) return;
+    const settings = InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      iOS: DarwinInitializationSettings(),
+    );
+    await _localNotifications.initialize(
+      settings: settings,
+      onDidReceiveNotificationResponse: (response) {
+        final raw = response.payload;
+        if (raw == null || raw.isEmpty) return;
+        try {
+          onNotificationTap?.call(Map<String, dynamic>.from(jsonDecode(raw)));
+        } catch (_) {
+          // Ignore malformed local notification payloads.
+        }
+      },
+    );
+    _localNotificationsInitialized = true;
   }
 
   Future<void> loadPermissionStatus() async {
@@ -63,14 +90,11 @@ class PushNotificationService {
   Future<void> _persistPermission(PushPermissionStatus status) async {
     permissionStatus.value = status;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _permissionKey,
-      switch (status) {
-        PushPermissionStatus.granted => 'granted',
-        PushPermissionStatus.denied => 'denied',
-        PushPermissionStatus.unknown => 'unknown',
-      },
-    );
+    await prefs.setString(_permissionKey, switch (status) {
+      PushPermissionStatus.granted => 'granted',
+      PushPermissionStatus.denied => 'denied',
+      PushPermissionStatus.unknown => 'unknown',
+    });
   }
 
   String statusLabelRu(PushPermissionStatus status) {
@@ -129,6 +153,7 @@ class PushNotificationService {
   }
 
   Future<void> registerCurrentToken() async {
+    // Delivery is local: this refreshes the authenticated polling state.
     await _poll();
     await _heartbeat();
   }
@@ -169,12 +194,36 @@ class PushNotificationService {
           final payload = Map<String, dynamic>.from(notifications.first);
           latestForeground.value = payload;
           onForegroundMessage?.call(payload);
+          await _showLocalNotification(payload);
         }
       }
       _lastUnreadCount = unread;
     } catch (_) {
       // Before Cognito sign-in there is intentionally nothing to poll.
     }
+  }
+
+  Future<void> _showLocalNotification(Map<String, dynamic> payload) async {
+    if (kIsWeb || permissionStatus.value != PushPermissionStatus.granted) {
+      return;
+    }
+    await _initializeLocalNotifications();
+    await _localNotifications.show(
+      id: DateTime.now().millisecondsSinceEpoch.remainder(1 << 31),
+      title: (payload['title'] ?? 'Ateno').toString(),
+      body: (payload['body'] ?? '').toString(),
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'messages',
+          'Messages',
+          channelDescription: 'Новые сообщения и уведомления',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+        iOS: DarwinNotificationDetails(presentAlert: true, presentBadge: true),
+      ),
+      payload: jsonEncode(payload),
+    );
   }
 
   void clearToast() => latestForeground.value = null;

@@ -30,7 +30,12 @@ import {
 import { cn } from "@/lib/utils";
 
 type Identity = {
-  user: { sub: string; email: string; displayName: string };
+  user: {
+    sub: string;
+    email: string;
+    displayName: string;
+    avatarUrl?: string | null;
+  };
   memberships: Membership[];
 };
 
@@ -141,6 +146,7 @@ export default function SelectBusinessPage() {
           <AccountMenu
             email={identity.data?.user.email}
             displayName={identity.data?.user.displayName}
+            avatarUrl={identity.data?.user.avatarUrl}
           />
         </div>
       </header>

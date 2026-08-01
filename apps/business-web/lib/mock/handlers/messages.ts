@@ -34,13 +34,31 @@ export const handleMessages: MockHandler = ({ method, path, body }) => {
     return { ok: true };
   }
   if (method === "POST" && path.includes("/messages") && !path.includes("/attachments")) {
+    const attachmentIds = Array.isArray(body.attachmentIds) ? body.attachmentIds : [];
     const message = {
       id: `80000000-0000-4000-8000-${Date.now()}`,
       body: String(body.body ?? ""),
       sender_role: "BUSINESS",
       sent_at: new Date().toISOString(),
       sequence_number: mockState.messages.length + 1,
-      attachments: [],
+      message_type: body.messageType ?? "TEXT",
+      attachments: attachmentIds.map((id: string, index: number) => ({
+        id,
+        file_name: `attachment-${index + 1}`,
+        mime_type:
+          body.messageType === "VOICE"
+            ? "audio/webm"
+            : body.messageType === "IMAGE"
+              ? "image/jpeg"
+              : body.messageType === "VIDEO"
+                ? "video/mp4"
+                : "application/pdf",
+        size_bytes: 1024,
+        download_url:
+          body.messageType === "IMAGE"
+            ? "https://picsum.photos/seed/chat/240/320"
+            : undefined,
+      })),
     };
     mockState.messages = [...mockState.messages, message];
     return message;
@@ -60,10 +78,48 @@ export const handleMessages: MockHandler = ({ method, path, body }) => {
     return { ok: true };
   }
   if (method === "POST" && path.includes("/attachments/presign")) {
+    const attachmentId = `att-preview-${Date.now()}`;
     return {
-      attachmentId: "att-preview-1",
-      uploadUrl: "https://example.invalid/upload",
+      attachmentId,
+      uploadUrl: `mock://upload/${attachmentId}`,
     };
+  }
+  if (method === "POST" && path.includes("/typing")) {
+    return { typing: Boolean(body.typing) };
+  }
+  if (
+    (method === "POST" || method === "DELETE") &&
+    (path.includes("/pin") ||
+      path.includes("/archive") ||
+      path.includes("/unarchive") ||
+      path.includes("/hide"))
+  ) {
+    const idMatch = path.match(/conversations\/([^/]+)/);
+    const id = idMatch?.[1];
+    if (id && path.includes("/hide")) {
+      mockState.conversations = mockState.conversations.filter((c) => c.id !== id);
+    }
+    if (id && path.includes("/pin")) {
+      mockState.conversations = mockState.conversations.map((c) =>
+        c.id === id ? { ...c, pinned: method === "POST", pinned_at: method === "POST" ? new Date().toISOString() : null } : c,
+      );
+    }
+    if (id && (path.includes("/archive") || path.includes("/unarchive"))) {
+      const archived = path.includes("/archive") && !path.includes("/unarchive");
+      mockState.conversations = mockState.conversations
+        .map((c) =>
+          c.id === id
+            ? { ...c, archived, archived_at: archived ? new Date().toISOString() : null }
+            : c,
+        )
+        .filter((c) => !c.archived);
+    }
+    return { ok: true };
+  }
+  if (method === "GET" && path.match(/\/business\/conversations\/[^/]+$/) && !path.endsWith("/messages")) {
+    const id = path.split("/").pop();
+    const row = mockState.conversations.find((c) => c.id === id);
+    return row ? { ...row, peer_typing: false } : mockState.conversations[0];
   }
   if (method === "GET" && path.startsWith("/business/directory")) {
     const peers = [

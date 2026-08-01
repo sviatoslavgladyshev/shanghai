@@ -53,6 +53,24 @@ export async function requireBusinessPermission(
   return membership;
 }
 
+export async function actorHasBusinessPermission(
+  db: Queryable,
+  userId: string,
+  businessId: string,
+  permission: BusinessPermission,
+): Promise<boolean> {
+  const result = await db.query<{ business_role: BusinessRole }>(
+    `SELECT bm.business_role
+       FROM business_memberships bm
+      WHERE bm.business_id=$1 AND bm.user_id=$2 AND bm.status='active'
+      LIMIT 1`,
+    [businessId, userId],
+  );
+  const role = result.rows[0]?.business_role;
+  if (!role) return false;
+  return rolePermissions[role].has(permission);
+}
+
 const notificationCopy: Record<string, { title: string; body: string }> = {
   BOOKING_CREATED: { title: "Заявка отправлена", body: "Бронирование создано и ожидает подтверждения." },
   BOOKING_CONFIRMED: { title: "Бронирование подтверждено", body: "Бизнес подтвердил ваше бронирование." },

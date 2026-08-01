@@ -16,6 +16,23 @@ const PUBLIC_BUSINESS_FILTER = `
   AND b.id NOT IN (${COMMERCE_DEMO_BUSINESS_ID_SQL})
 `;
 
+/** Open-now from primary location schedules in the business timezone (Sun=0). */
+const OPEN_NOW_SQL = `
+  EXISTS (
+    SELECT 1
+      FROM business_locations bl
+      JOIN business_schedules bs ON bs.location_id = bl.id
+     WHERE bl.business_id = b.id
+       AND bl.deleted_at IS NULL
+       AND bl.active IS DISTINCT FROM false
+       AND bs.weekday = EXTRACT(
+         DOW FROM (now() AT TIME ZONE coalesce(nullif(b.timezone, ''), 'Asia/Shanghai'))
+       )::int
+       AND (now() AT TIME ZONE coalesce(nullif(b.timezone, ''), 'Asia/Shanghai'))::time
+           BETWEEN bs.opens_at AND bs.closes_at
+  )
+`;
+
 /**
  * Public discovery directory — commerce businesses customers can book,
  * message, claim coupons from, and view catalogs for.
@@ -93,11 +110,27 @@ export async function directoryRoutes(app: FastifyInstance) {
        SELECT
          b.id,
          b.public_name AS name,
+         b.name_zh,
+         b.name_en,
          b.category,
          b.city,
+         b.district,
          b.address,
+         b.address_zh,
+         b.metro,
+         b.price_range,
          b.description,
          b.phone,
+         b.telegram_handle,
+         b.whatsapp_number,
+         b.wechat_id,
+         b.russian_speaking,
+         b.english_speaking,
+         b.passport_required,
+         b.chinese_phone_required,
+         b.chinese_id_required,
+         b.reservation_required,
+         b.payment_methods,
          b.verification_state,
          b.status,
          b.like_count,
@@ -109,6 +142,8 @@ export async function directoryRoutes(app: FastifyInstance) {
          b.velocity_7d,
          b.engagement_score,
          b.created_at,
+         b.latitude,
+         b.longitude,
          loc.id AS location_id,
          loc.name AS location_name,
          loc.address AS location_address,
@@ -119,7 +154,8 @@ export async function directoryRoutes(app: FastifyInstance) {
            WHERE c.business_id=b.id AND c.status='PUBLISHED') AS catalogs_count,
          (SELECT count(*)::int FROM coupons cp
            WHERE cp.business_id=b.id AND cp.active=true AND cp.status='ACTIVE'
-             AND cp.expires_at > now()) AS coupons_count
+             AND cp.expires_at > now()) AS coupons_count,
+         (${OPEN_NOW_SQL}) AS open_now
        FROM businesses b
        LEFT JOIN primary_loc loc ON loc.business_id=b.id
        WHERE ${filter}
@@ -168,12 +204,30 @@ export async function directoryRoutes(app: FastifyInstance) {
       return {
         id: row.id,
         name: row.name,
+        nameZh: row.name_zh || null,
+        nameEn: row.name_en || null,
         category: row.category || "Бизнес",
         city,
+        district: row.district || null,
         address: row.address || row.location_address || "",
+        addressZh: row.address_zh || null,
         locationName: row.location_name || null,
+        metro: row.metro || null,
+        priceRange: row.price_range || "¥¥",
         description: row.description || "",
         phone: row.phone || null,
+        telegramHandle: row.telegram_handle || null,
+        whatsappNumber: row.whatsapp_number || null,
+        wechatId: row.wechat_id || null,
+        russianSpeaking: Boolean(row.russian_speaking),
+        englishSpeaking: Boolean(row.english_speaking),
+        passportRequired: Boolean(row.passport_required),
+        chinesePhoneRequired: Boolean(row.chinese_phone_required),
+        chineseIdRequired: Boolean(row.chinese_id_required),
+        reservationRequired: Boolean(row.reservation_required),
+        paymentMethods: Array.isArray(row.payment_methods)
+          ? row.payment_methods
+          : ["Alipay", "WeChat Pay"],
         verificationState: row.verification_state,
         status: row.status,
         servicesCount: row.services_count ?? 0,
@@ -192,8 +246,15 @@ export async function directoryRoutes(app: FastifyInstance) {
         textScore: Number(textScore.toFixed(4)),
         score: Number(score.toFixed(4)),
         createdAt: row.created_at,
-        latitude: approxLat(row.city || row.address || row.location_address),
-        longitude: approxLng(row.city || row.address || row.location_address),
+        latitude:
+          row.latitude != null
+            ? Number(row.latitude)
+            : approxLat(row.city || row.address || row.location_address),
+        longitude:
+          row.longitude != null
+            ? Number(row.longitude)
+            : approxLng(row.city || row.address || row.location_address),
+        openNow: Boolean(row.open_now),
       };
     });
 
@@ -206,15 +267,21 @@ export async function directoryRoutes(app: FastifyInstance) {
   app.get("/directory/businesses/:businessId", async (request) => {
     const { businessId } = z.object({ businessId: z.string().uuid() }).parse(request.params);
     const list = await pool.query(
-      `SELECT b.id, b.public_name AS name, b.category, b.city, b.address, b.description,
-              b.phone, b.verification_state, b.status,
+      `SELECT b.id, b.public_name AS name, b.name_zh, b.name_en, b.category, b.city,
+              b.district, b.address, b.address_zh, b.metro, b.price_range, b.description,
+              b.phone, b.telegram_handle, b.whatsapp_number, b.wechat_id,
+              b.russian_speaking, b.english_speaking,
+              b.passport_required, b.chinese_phone_required, b.chinese_id_required,
+              b.reservation_required, b.payment_methods,
+              b.verification_state, b.status,
               b.like_count, b.rating, b.review_count,
               b.peer_like_count, b.peer_rating, b.peer_review_count,
               b.velocity_7d, b.engagement_score,
-              b.created_at,
+              b.created_at, b.latitude, b.longitude,
               (SELECT count(*)::int FROM services s WHERE s.business_id=b.id AND s.deleted_at IS NULL) AS services_count,
               (SELECT count(*)::int FROM business_catalogs c WHERE c.business_id=b.id AND c.status='PUBLISHED') AS catalogs_count,
-              (SELECT count(*)::int FROM coupons cp WHERE cp.business_id=b.id AND cp.active=true AND cp.status='ACTIVE' AND cp.expires_at>now()) AS coupons_count
+              (SELECT count(*)::int FROM coupons cp WHERE cp.business_id=b.id AND cp.active=true AND cp.status='ACTIVE' AND cp.expires_at>now()) AS coupons_count,
+              (${OPEN_NOW_SQL}) AS open_now
          FROM businesses b
         WHERE b.id=$1
           AND ${PUBLIC_BUSINESS_FILTER}`,
@@ -257,11 +324,29 @@ export async function directoryRoutes(app: FastifyInstance) {
       data: {
         id: row.id,
         name: row.name,
+        nameZh: row.name_zh || null,
+        nameEn: row.name_en || null,
         category: row.category || "Бизнес",
         city,
+        district: row.district || null,
         address: row.address || "",
+        addressZh: row.address_zh || null,
         description: row.description || "",
+        metro: row.metro || null,
+        priceRange: row.price_range || "¥¥",
         phone: row.phone || null,
+        telegramHandle: row.telegram_handle || null,
+        whatsappNumber: row.whatsapp_number || null,
+        wechatId: row.wechat_id || null,
+        russianSpeaking: Boolean(row.russian_speaking),
+        englishSpeaking: Boolean(row.english_speaking),
+        passportRequired: Boolean(row.passport_required),
+        chinesePhoneRequired: Boolean(row.chinese_phone_required),
+        chineseIdRequired: Boolean(row.chinese_id_required),
+        reservationRequired: Boolean(row.reservation_required),
+        paymentMethods: Array.isArray(row.payment_methods)
+          ? row.payment_methods
+          : ["Alipay", "WeChat Pay"],
         verificationState: row.verification_state,
         status: row.status,
         servicesCount: row.services_count ?? 0,
@@ -279,8 +364,15 @@ export async function directoryRoutes(app: FastifyInstance) {
         velocity7d: window.velocity7d,
         score: Number(score.toFixed(4)),
         locations: locations.rows,
-        latitude: approxLat(row.city || row.address),
-        longitude: approxLng(row.city || row.address),
+        latitude:
+          row.latitude != null
+            ? Number(row.latitude)
+            : approxLat(row.city || row.address),
+        longitude:
+          row.longitude != null
+            ? Number(row.longitude)
+            : approxLng(row.city || row.address),
+        openNow: Boolean(row.open_now),
       },
     };
   });

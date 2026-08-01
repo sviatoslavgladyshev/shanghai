@@ -13,6 +13,7 @@ import {
   Tags,
   Users,
   Utensils,
+  Megaphone,
 } from "lucide-react";
 import { PAGE_TITLES } from "@/lib/page-titles";
 import { hasPermission } from "@/lib/permissions";
@@ -140,6 +141,13 @@ export const NAV_GROUPS: NavGroupConfig[] = [
         permission: "coupons.manage",
       },
       {
+        id: "posts",
+        href: "/posts",
+        labelKey: "nav.posts",
+        icon: Megaphone,
+        permission: "business.update",
+      },
+      {
         id: "locations",
         href: "/locations",
         labelKey: "nav.locations",
@@ -205,6 +213,7 @@ const SECTION_PERMISSIONS: Record<string, string | string[] | undefined> = {
   services: "business.update",
   catalog: "business.update",
   coupons: "coupons.manage",
+  posts: "business.update",
   locations: "business.update",
   staff: "members.manage",
   analytics: "business.read",

@@ -45,6 +45,10 @@ const List<Business> kDemoBusinesses = [
       reservationRequired: false,
     ),
     verification: VerificationStatus.verified,
+    phone: '+8613800138000',
+    telegramHandle: 'yuyuan_tea',
+    whatsappNumber: '+8613800138000',
+    wechatId: 'yuyuan_tea_sh',
   ),
   Business(
     id: kDemoWellnessId,

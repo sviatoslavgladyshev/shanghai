@@ -2,8 +2,10 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { config } from "../../config.js";
 import { inTransaction, pool } from "../../database/pool.js";
+import { parseAmapOpeningHours } from "../../lib/amap-opening-hours.js";
 import { ApiError } from "../../lib/errors.js";
 import { requireUser } from "../../plugins/auth.js";
+import { resolveNearestMetroName } from "../../lib/business-metro.js";
 import {
   amapProvider,
   AmapProviderError,
@@ -14,6 +16,30 @@ import {
 
 const uuid = z.string().uuid();
 const IMPORT_RAW_VERSION = "place/detail@extensions=all;v1";
+
+const DEFAULT_SERVICE_NAME = {
+  ru: "Бронирование",
+  en: "Reservation",
+  "zh-Hans": "预约",
+};
+
+const DEFAULT_SERVICE_DESCRIPTION = {
+  ru: "Запись через Ateno",
+  en: "Book through Ateno",
+  "zh-Hans": "通过 Ateno 预约",
+};
+
+const WELCOME_COUPON_TITLE = {
+  ru: "Скидка 10% на первое бронирование",
+  en: "10% off your first booking",
+  "zh-Hans": "首次预约立减 10%",
+};
+
+function normalizeMessengerHandle(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().replace(/^@+/, "");
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 function mapAmapError(error: unknown): never {
   const maybeCode = (error as { code?: unknown } | undefined)?.code;
@@ -110,6 +136,7 @@ function mapImportedBusiness(row: Record<string, unknown>) {
     amapLongitude:
       row.amap_longitude == null ? null : Number(row.amap_longitude),
     locationAdjustedByOwner: Boolean(row.location_adjusted_by_owner),
+    metro: row.metro ?? null,
     amapCategoryName: row.amap_category_name ?? null,
     amapTypeCode: row.amap_type_code ?? null,
     importedAt: row.imported_at ?? null,
@@ -193,7 +220,7 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
     const body = z
       .object({
         poiId: z.string().trim().min(1).max(64),
-        nameRu: z.string().trim().min(2).max(160),
+        nameRu: z.string().trim().max(160).optional(),
         category: z.string().trim().min(2).max(80),
         contactEmail: z.string().email(),
         countryRegion: z.string().trim().min(2).max(80).default("China"),
@@ -205,6 +232,13 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
         locationAdjustedByOwner: z.boolean().default(false),
         submitClaim: z.boolean().default(true),
         claimEvidence: z.record(z.string(), z.unknown()).optional(),
+        telegramHandle: z.string().trim().max(80).optional(),
+        whatsappNumber: z.string().trim().max(40).optional(),
+        wechatId: z.string().trim().max(80).optional(),
+        englishSpeaking: z.boolean().optional(),
+        russianSpeaking: z.boolean().optional(),
+        createWelcomeCoupon: z.boolean().default(true),
+        createDefaultService: z.boolean().default(true),
       })
       .strict()
       .parse(request.body);
@@ -249,8 +283,27 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
       );
     }
 
+    const displayName =
+      (body.nameRu?.trim() && body.nameRu.trim().length >= 2
+        ? body.nameRu.trim()
+        : null) ??
+      detail.nameZh ??
+      "Business";
+    if (displayName.trim().length < 2) {
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Business name is required.",
+      );
+    }
+
     const claimStatus = body.submitClaim ? "claim_pending" : "unclaimed";
     const claimEvidence = body.claimEvidence ?? {};
+    const metro = await resolveNearestMetroName(latitude, longitude);
+    const schedules = parseAmapOpeningHours(detail.openingHours);
+    const telegramHandle = normalizeMessengerHandle(body.telegramHandle);
+    const whatsappNumber = normalizeMessengerHandle(body.whatsappNumber);
+    const wechatId = normalizeMessengerHandle(body.wechatId);
 
     try {
       const created = await inTransaction(async (client) => {
@@ -261,23 +314,27 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
               contact_email, phone, timezone, description,
               amap_poi_id, import_source, import_status, claim_status,
               name_zh, name_en, address_zh, province, district, township,
-              street, street_number, latitude, longitude,
+              street, street_number, latitude, longitude, metro,
               amap_latitude, amap_longitude, location_adjusted_by_owner,
               amap_category_name, amap_type_code, business_area, postcode,
+              telegram_handle, whatsapp_number, wechat_id,
+              english_speaking, russian_speaking,
               imported_at, owner_confirmed_at, import_raw_version, claim_evidence
             ) VALUES (
               $1,$1,$2,$3,$4,$5,
               $6,$7,$8,$9,
               $10,'amap','owner_confirmed',$11,
               $12,$13,$14,$15,$16,$17,
-              $18,$19,$20,$21,
-              $22,$23,$24,
-              $25,$26,$27,$28,
-              now(), now(), $29, $30::jsonb
+              $18,$19,$20,$21,$22,
+              $23,$24,$25,
+              $26,$27,$28,$29,
+              $30,$31,$32,
+              $33,$34,
+              now(), now(), $35, $36::jsonb
             )
             RETURNING *`,
             [
-              body.nameRu,
+              displayName,
               body.category,
               body.countryRegion,
               city,
@@ -298,6 +355,7 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
               detail.streetNumber,
               latitude,
               longitude,
+              metro,
               detail.latitude,
               detail.longitude,
               adjusted,
@@ -305,6 +363,11 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
               detail.amapTypeCode,
               detail.businessArea,
               detail.postcode,
+              telegramHandle,
+              whatsappNumber,
+              wechatId,
+              body.englishSpeaking ?? true,
+              body.russianSpeaking ?? false,
               detail.importRawVersion || IMPORT_RAW_VERSION,
               JSON.stringify(claimEvidence),
             ],
@@ -318,21 +381,70 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
           [business.id, auth.sub],
         );
 
-        await client.query(
-          `INSERT INTO business_locations(
-            business_id, name, address, timezone, active,
-            latitude, longitude, amap_place_id
-          ) VALUES ($1,$2,$3,$4,true,$5,$6,$7)`,
-          [
-            business.id,
-            detail.nameZh || body.nameRu,
-            address || body.nameRu,
-            body.timezone,
-            latitude,
-            longitude,
-            detail.amapPoiId,
-          ],
-        );
+        const location = (
+          await client.query(
+            `INSERT INTO business_locations(
+              business_id, name, address, timezone, active,
+              latitude, longitude, amap_place_id
+            ) VALUES ($1,$2,$3,$4,true,$5,$6,$7)
+            RETURNING id`,
+            [
+              business.id,
+              detail.nameZh || displayName,
+              address || displayName,
+              body.timezone,
+              latitude,
+              longitude,
+              detail.amapPoiId,
+            ],
+          )
+        ).rows[0];
+
+        for (const slot of schedules) {
+          await client.query(
+            `INSERT INTO business_schedules(location_id,weekday,opens_at,closes_at)
+             VALUES ($1,$2,$3::time,$4::time)
+             ON CONFLICT (location_id,weekday,opens_at) DO NOTHING`,
+            [location.id, slot.weekday, slot.opensAt, slot.closesAt],
+          );
+        }
+
+        if (body.createDefaultService) {
+          const service = (
+            await client.query(
+              `INSERT INTO services(
+                 business_id,name,description,duration_minutes,
+                 price_minor,currency,maximum_participants,requires_staff,active
+               ) VALUES ($1,$2::jsonb,$3::jsonb,60,0,'CNY',8,false,true)
+               RETURNING id`,
+              [
+                business.id,
+                JSON.stringify(DEFAULT_SERVICE_NAME),
+                JSON.stringify(DEFAULT_SERVICE_DESCRIPTION),
+              ],
+            )
+          ).rows[0];
+          await client.query(
+            `INSERT INTO service_locations(service_id,location_id) VALUES ($1,$2)`,
+            [service.id, location.id],
+          );
+        }
+
+        if (body.createWelcomeCoupon) {
+          await client.query(
+            `INSERT INTO coupons(
+               business_id,title,description,terms,type,status,
+               discount_percentage,currency,minimum_spend_minor,per_customer_limit,
+               starts_at,expires_at,requires_claim,first_booking_only,active
+             ) VALUES (
+               $1,$2::jsonb,'{}'::jsonb,'{}'::jsonb,'PERCENTAGE_DISCOUNT','ACTIVE',
+               10,'CNY',0,1,
+               now() - interval '1 hour', now() + interval '60 days',
+               true, true, true
+             )`,
+            [business.id, JSON.stringify(WELCOME_COUPON_TITLE)],
+          );
+        }
 
         await audit(client, {
           actor: auth.sub,
@@ -343,6 +455,11 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
             amapPoiId: detail.amapPoiId,
             locationAdjustedByOwner: adjusted,
             claimStatus,
+            metro,
+            openingHours: detail.openingHours,
+            scheduleDays: schedules.length,
+            createDefaultService: body.createDefaultService,
+            createWelcomeCoupon: body.createWelcomeCoupon,
           },
         });
 
@@ -357,6 +474,12 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
             businessName: created.public_name,
             role: "owner",
             status: "active",
+          },
+          bootstrapped: {
+            schedules: schedules.length,
+            service: body.createDefaultService,
+            welcomeCoupon: body.createWelcomeCoupon,
+            openingHours: detail.openingHours,
           },
         },
       });

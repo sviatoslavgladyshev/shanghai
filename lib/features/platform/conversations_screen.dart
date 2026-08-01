@@ -1,17 +1,21 @@
 import 'dart:async';
-import 'dart:math';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
+import 'package:hugeicons/hugeicons.dart';
 
+import '../../core/auth/cognito_auth_service.dart';
 import '../../core/theme/theme.dart';
 import '../../data/platform/platform_api.dart';
 import '../../data/platform/platform_models.dart';
 import '../../l10n/app_strings.dart';
 import '../../services/conversation_unread_service.dart';
 import '../../services/message_draft_store.dart';
+import '../../ui/screens/auth/auth_required_prompt.dart';
 import '../../ui/screens/shared/main_tab_controller.dart';
+import '../../ui/widgets/buttons/back_button.dart';
 import 'conversation_screen.dart';
-import 'liquid_platform_ui.dart';
+import 'conversation_message_helpers.dart';
 import 'messaging_ui.dart';
 import 'platform_error_widgets.dart';
 import 'platform_page_shell.dart';
@@ -38,16 +42,21 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
   Timer? poller;
   bool _openedForBusiness = false;
   bool _refreshing = false;
+  bool _showArchived = false;
 
   @override
   void initState() {
     super.initState();
+    CognitoAuthService.instance.guestModeListenable.addListener(_onAuthChanged);
     future = load();
     poller = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (!mounted || _refreshing) return;
+      if (!mounted || _refreshing || CognitoAuthService.instance.isGuestSession) {
+        return;
+      }
       unawaited(_softRefresh());
     });
-    if (widget.businessId != null) {
+    if (widget.businessId != null &&
+        !CognitoAuthService.instance.isGuestSession) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openExistingOrCompose();
       });
@@ -56,15 +65,38 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
 
   @override
   void dispose() {
+    CognitoAuthService.instance.guestModeListenable.removeListener(
+      _onAuthChanged,
+    );
     poller?.cancel();
     super.dispose();
   }
 
+  void _onAuthChanged() {
+    if (!mounted) return;
+    setState(() {
+      future = load();
+    });
+  }
+
   Future<List<ConversationSummary>> load() async {
-    final items = ((await api.get('/conversations')) as List)
-        .map((e) => ConversationSummary.fromJson(Map<String, dynamic>.from(e)))
-        .toList();
+    if (CognitoAuthService.instance.isGuestSession) {
+      _cached = const [];
+      return const [];
+    }
+    final items =
+        ((await api.get(
+                  '/conversations',
+                  query: {'archived': _showArchived.toString()},
+                ))
+                as List)
+            .map(
+              (e) => ConversationSummary.fromJson(Map<String, dynamic>.from(e)),
+            )
+            .toList();
     items.sort((a, b) {
+      final pinned = (b.pinned ? 1 : 0).compareTo(a.pinned ? 1 : 0);
+      if (pinned != 0) return pinned;
       final aAt = a.lastMessageAt ?? DateTime.fromMillisecondsSinceEpoch(0);
       final bAt = b.lastMessageAt ?? DateTime.fromMillisecondsSinceEpoch(0);
       return bAt.compareTo(aAt);
@@ -113,6 +145,28 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
     MainTabController.selectTab(MainTabController.places);
   }
 
+  Future<void> _suggestSignIn() {
+    final strings = AppStrings.of(context);
+    return showAuthRequiredPrompt(
+      context,
+      title: strings.messagesGuestTitle,
+      message: strings.messagesGuestBody,
+    );
+  }
+
+  Widget _guestSignInState(AppStrings strings) {
+    return platformUnavailableFeature(
+      context,
+      icon: HugeIcons.strokeRoundedMessageMultiple01,
+      title: strings.messagesGuestTitle,
+      body: strings.messagesGuestBody,
+      primaryLabel: strings.profileSignIn,
+      onPrimary: () => unawaited(_suggestSignIn()),
+      secondaryLabel: strings.messagesExplorePlaces,
+      onSecondary: _explorePlaces,
+    );
+  }
+
   Future<void> _openExistingOrCompose() async {
     if (_openedForBusiness) return;
     _openedForBusiness = true;
@@ -145,7 +199,7 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
   Future<void> _openCompose() async {
     final businessId = widget.businessId;
     if (businessId == null) return;
-    final createdId = await Navigator.push<String>(
+    await Navigator.push<void>(
       context,
       platformRoute(
         StartConversationScreen(
@@ -154,12 +208,52 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
         ),
       ),
     );
-    if (createdId != null && mounted) {
-      await Navigator.push(
-        context,
-        platformRoute(ConversationScreen(createdId)),
-      );
-      if (mounted) await _softRefresh();
+    if (mounted) await _softRefresh();
+  }
+
+  Future<void> _setConversationState(
+    ConversationSummary conversation,
+    String action,
+  ) async {
+    final id = conversation.id;
+    switch (action) {
+      case 'pin':
+        await api.post('/conversations/$id/pin');
+      case 'unpin':
+        await api.delete('/conversations/$id/pin');
+      case 'archive':
+        await api.post('/conversations/$id/archive');
+      case 'unarchive':
+        await api.post('/conversations/$id/unarchive');
+      case 'hide':
+        await api.post('/conversations/$id/hide');
+      default:
+        await api.post('/conversations/$id/$action');
+    }
+    if (mounted) await _pullRefresh();
+  }
+
+  Future<void> _confirmHide(ConversationSummary conversation) async {
+    final confirmed = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text('Удалить чат?'),
+        content: const Text('Чат исчезнет из вашего списка.'),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await _setConversationState(conversation, 'hide');
     }
   }
 
@@ -171,6 +265,11 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(context);
+    if (CognitoAuthService.instance.isGuestSession) {
+      final guest = _guestSignInState(strings);
+      if (widget.embedded) return guest;
+      return PlatformPageShell(strings.messages, guest);
+    }
     final content = FutureBuilder<List<ConversationSummary>>(
       future: future,
       builder: (context, s) {
@@ -178,6 +277,10 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
         final cachedEmpty = _cached != null && _cached!.isEmpty;
 
         if (s.hasError && (!hasCached || cachedEmpty)) {
+          final error = s.error;
+          if (error is PlatformApiException && error.code == 'AUTH_REQUIRED') {
+            return _guestSignInState(strings);
+          }
           return platformErrorWidget(
             context,
             s.error,
@@ -232,6 +335,22 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
           ),
           slivers: [
             CupertinoSliverRefreshControl(onRefresh: _pullRefresh),
+            if (!widget.embedded)
+              SliverToBoxAdapter(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: CupertinoButton(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                    onPressed: () {
+                      setState(() {
+                        _showArchived = !_showArchived;
+                        future = load();
+                      });
+                    },
+                    child: Text(_showArchived ? 'Активные' : 'Архив'),
+                  ),
+                ),
+              ),
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 16,
@@ -245,10 +364,51 @@ class _ConversationsScreenState extends State<ConversationsScreen> {
                     return const EncryptionInfoRow();
                   }
                   final c = items[widget.embedded ? index - 1 : index];
-                  return ConversationListCard(
+                  return Slidable(
                     key: ValueKey(c.id),
-                    conversation: c,
-                    onTap: () => _openConversation(c.id),
+                    startActionPane: ActionPane(
+                      motion: const StretchMotion(),
+                      children: [
+                        SlidableAction(
+                          onPressed: (_) => _setConversationState(
+                            c,
+                            c.pinned ? 'unpin' : 'pin',
+                          ),
+                          backgroundColor: const Color(0xFF2563EB),
+                          foregroundColor: const Color(0xFFFFFFFF),
+                          icon: c.pinned
+                              ? CupertinoIcons.pin_slash
+                              : CupertinoIcons.pin,
+                          label: c.pinned ? 'Открепить' : 'Закрепить',
+                        ),
+                      ],
+                    ),
+                    endActionPane: ActionPane(
+                      motion: const StretchMotion(),
+                      children: [
+                        SlidableAction(
+                          onPressed: (_) => _setConversationState(
+                            c,
+                            _showArchived ? 'unarchive' : 'archive',
+                          ),
+                          backgroundColor: const Color(0xFF64748B),
+                          foregroundColor: const Color(0xFFFFFFFF),
+                          icon: CupertinoIcons.archivebox,
+                          label: _showArchived ? 'Вернуть' : 'Архив',
+                        ),
+                        SlidableAction(
+                          onPressed: (_) => _confirmHide(c),
+                          backgroundColor: const Color(0xFFDC2626),
+                          foregroundColor: const Color(0xFFFFFFFF),
+                          icon: CupertinoIcons.delete,
+                          label: 'Удалить',
+                        ),
+                      ],
+                    ),
+                    child: ConversationListCard(
+                      conversation: c,
+                      onTap: () => _openConversation(c.id),
+                    ),
                   );
                 }, childCount: items.length + (widget.embedded ? 1 : 0)),
               ),
@@ -280,6 +440,7 @@ class _StartConversationScreenState extends State<StartConversationScreen> {
   final controller = TextEditingController();
   final focusNode = FocusNode();
   bool sending = false;
+  bool showAttachTray = false;
   bool _draftLoaded = false;
   String? error;
   Timer? draftSaver;
@@ -288,6 +449,7 @@ class _StartConversationScreenState extends State<StartConversationScreen> {
   void initState() {
     super.initState();
     controller.addListener(_scheduleDraftSave);
+    controller.addListener(_refreshComposer);
     _restoreDraft();
   }
 
@@ -295,6 +457,7 @@ class _StartConversationScreenState extends State<StartConversationScreen> {
   void dispose() {
     draftSaver?.cancel();
     controller.removeListener(_scheduleDraftSave);
+    controller.removeListener(_refreshComposer);
     unawaited(
       MessageDraftStore.instance.saveCompose(
         widget.businessId,
@@ -304,6 +467,10 @@ class _StartConversationScreenState extends State<StartConversationScreen> {
     controller.dispose();
     focusNode.dispose();
     super.dispose();
+  }
+
+  void _refreshComposer() {
+    if (mounted) setState(() {});
   }
 
   void _scheduleDraftSave() {
@@ -333,7 +500,7 @@ class _StartConversationScreenState extends State<StartConversationScreen> {
 
   Future<void> send() async {
     final message = controller.text.trim();
-    if (message.isEmpty || sending) return;
+    if (sending) return;
     setState(() {
       sending = true;
       error = null;
@@ -344,8 +511,7 @@ class _StartConversationScreenState extends State<StartConversationScreen> {
         body: {
           'businessId': widget.businessId,
           'message': message,
-          'clientMessageId':
-              'c-${DateTime.now().millisecondsSinceEpoch}-${Random().nextInt(999999)}',
+          'clientMessageId': conversationClientMessageId(prefix: 'mobile'),
           'category': 'GENERAL_INQUIRY',
           if (widget.businessName != null) 'subject': widget.businessName,
         },
@@ -353,7 +519,12 @@ class _StartConversationScreenState extends State<StartConversationScreen> {
       final id = created is Map ? created['id']?.toString() : null;
       if (id == null) throw Exception('Conversation was not created.');
       await MessageDraftStore.instance.clearCompose(widget.businessId);
-      if (mounted) Navigator.pop(context, id);
+      if (mounted) {
+        await Navigator.pushReplacement(
+          context,
+          platformRoute(ConversationScreen(id)),
+        );
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -365,40 +536,75 @@ class _StartConversationScreenState extends State<StartConversationScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => PlatformPageShell(
-    widget.businessName == null
-        ? 'Написать бизнесу'
-        : 'Написать бизнесу: ${widget.businessName}',
-    ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        LiquidGlassCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text('Первое сообщение', style: context.appTheme.text.caption),
-              const SizedBox(height: 10),
-              EditableText(
-                controller: controller,
-                focusNode: focusNode,
-                style: context.appTheme.text.body,
-                cursorColor: context.appTheme.accent,
-                backgroundCursorColor: context.appTheme.border,
-                maxLines: 6,
+  Widget build(BuildContext context) {
+    final t = context.appTheme;
+    final title = widget.businessName ?? 'Написать бизнесу';
+    return ColoredBox(
+      color: t.background,
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              child: Row(
+                children: [
+                  AppBackButton(
+                    onTap: () => Navigator.maybePop(context),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: BusinessChatTitlePill(
+                      title: title,
+                      initials: title.isEmpty
+                          ? '?'
+                          : title.substring(0, 1).toUpperCase(),
+                      presenceLabel: 'новый диалог',
+                      online: false,
+                      onSecurityTap: () {},
+                    ),
+                  ),
+                ],
               ),
-              if (error != null) ...[
-                const SizedBox(height: 10),
-                Text(error!, style: context.appTheme.text.caption),
-              ],
-              const SizedBox(height: 14),
-              LiquidGlassButton(
-                label: sending ? 'Отправка…' : 'Отправить',
-                onTap: sending ? null : send,
+            ),
+            Expanded(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    'Начните разговор с бизнесом',
+                    textAlign: TextAlign.center,
+                    style: t.text.body.copyWith(color: t.textSecondary),
+                  ),
+                ),
               ),
-            ],
-          ),
+            ),
+            if (error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(error!, style: t.text.caption),
+              ),
+            CompactChatComposer(
+              controller: controller,
+              focusNode: focusNode,
+              sending: sending,
+              canSend: controller.text.trim().isNotEmpty || showAttachTray,
+              editing: false,
+              showAttachTray: showAttachTray,
+              onToggleAttach: () =>
+                  setState(() => showAttachTray = !showAttachTray),
+              onDismissAttach: () => setState(() => showAttachTray = false),
+              onSend: () => unawaited(send()),
+              attachTray: AttachmentTray(
+                onPhoto: () => unawaited(send()),
+                onVideo: () => unawaited(send()),
+                onVoice: () => unawaited(send()),
+                onLocation: () => unawaited(send()),
+              ),
+            ),
+          ],
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

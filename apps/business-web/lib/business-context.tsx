@@ -24,9 +24,15 @@ export type Membership = {
   status: "active";
   verificationState?: "PENDING" | "APPROVED" | "REJECTED" | string | null;
   claimStatus?: string | null;
+  logoUrl?: string | null;
 };
 type Identity = {
-  user: { sub: string; email: string; displayName: string };
+  user: {
+    sub: string;
+    email: string;
+    displayName: string;
+    avatarUrl?: string | null;
+  };
   memberships: Membership[];
 };
 

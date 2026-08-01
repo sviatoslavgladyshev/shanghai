@@ -10,6 +10,7 @@ import { ApiError } from "./lib/errors.js";
 import { authRoutes } from "./modules/auth/routes.js";
 import { bookingRoutes } from "./modules/bookings/routes.js";
 import { businessManagementRoutes } from "./modules/business-management/routes.js";
+import { businessPostsRoutes } from "./modules/business-posts/routes.js";
 import { businessInventoryRoutes } from "./modules/business-inventory/routes.js";
 import { businessAmapImportRoutes } from "./modules/business-amap-import/routes.js";
 import { couponRoutes } from "./modules/coupons/routes.js";
@@ -69,6 +70,7 @@ export async function buildApp() {
   await app.register(authRoutes, { prefix: "/api/v1/auth" });
   await app.register(bookingRoutes, { prefix: "/api/v1" });
   await app.register(businessManagementRoutes, { prefix: "/api/v1" });
+  await app.register(businessPostsRoutes, { prefix: "/api/v1" });
   await app.register(businessInventoryRoutes, { prefix: "/api/v1" });
   await app.register(businessAmapImportRoutes, { prefix: "/api/v1" });
   await app.register(couponRoutes, { prefix: "/api/v1" });

@@ -38,6 +38,12 @@ export const handleIdentity: MockHandler = ({ method, path, body, businessId }) 
     Object.assign(mockState.businessProfile, body);
     return { ...mockState.businessProfile, id: businessId };
   }
+  if (method === "POST" && path === `/businesses/${businessId}/resolve-metro`) {
+    const metro =
+      String(mockState.businessProfile.metro ?? "").trim() || "豫园";
+    mockState.businessProfile.metro = metro;
+    return { metro };
+  }
 
   return undefined;
 };

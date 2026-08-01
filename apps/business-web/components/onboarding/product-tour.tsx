@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { driver } from "driver.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { driver, type Driver } from "driver.js";
 import "driver.js/dist/driver.css";
 import { useRouter } from "next/navigation";
 import {
@@ -26,9 +26,13 @@ type TourStepDef = {
   element: string;
   title: string;
   description: string;
+  /** Navigate here first so the highlight target is mounted (e.g. Settings preview). */
+  href?: string;
 };
 
 type WelcomeGate = "welcome" | "done";
+
+const TOUR_RESUME_KEY = "ateno.productTour.resume";
 
 const MAIN_TOUR: TourStepDef[] = [
   {
@@ -57,6 +61,20 @@ const MAIN_TOUR: TourStepDef[] = [
     description: "Настройте услуги, каталог, купоны и локации.",
   },
   {
+    element: "[data-tour='settings']",
+    title: "Настройки",
+    description:
+      "Профиль бизнеса, контакты и то, как вас видят гости. Откройте этот раздел, чтобы править карточку.",
+    href: "/settings?section=business",
+  },
+  {
+    element: "[data-tour='app-preview']",
+    title: "Превью в приложении",
+    description:
+      "Так ваша страница выглядит у гостей в Ateno. Меняйте данные в настройках — превью обновляется сразу.",
+    href: "/settings?section=business",
+  },
+  {
     element: "[data-tour='notifications']",
     title: "Уведомления",
     description: "Здесь появляются события, требующие внимания.",
@@ -67,6 +85,93 @@ const MAIN_TOUR: TourStepDef[] = [
     description: "Тур и справку можно открыть снова отсюда.",
   },
 ];
+
+async function waitForSelector(selector: string, timeoutMs = 8000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const el = document.querySelector(selector);
+    if (el instanceof HTMLElement) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 || rect.height > 0 || el.offsetParent !== null) {
+        return el;
+      }
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+  }
+  return document.querySelector(selector);
+}
+
+function hrefMatchesCurrent(href: string) {
+  try {
+    const target = new URL(href, window.location.origin);
+    if (
+      target.pathname.replace(/\/$/, "") !==
+      window.location.pathname.replace(/\/$/, "")
+    ) {
+      return false;
+    }
+    for (const [key, value] of target.searchParams.entries()) {
+      if (new URLSearchParams(window.location.search).get(key) !== value) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function prepareTourStep(
+  step: TourStepDef | undefined,
+  navigate: (href: string) => void,
+) {
+  if (!step) return;
+  if (step.href && !hrefMatchesCurrent(step.href)) {
+    navigate(step.href);
+  }
+  const el = await waitForSelector(step.element);
+  if (el instanceof HTMLElement) {
+    el.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+      behavior: "instant",
+    });
+  }
+  // Give Next.js time to commit the settings panel after client navigation.
+  await new Promise((resolve) => window.setTimeout(resolve, 200));
+}
+
+function readResume(businessId: string): number | null {
+  try {
+    const raw = sessionStorage.getItem(TOUR_RESUME_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { businessId?: string; step?: number };
+    if (parsed.businessId !== businessId) return null;
+    if (typeof parsed.step !== "number" || parsed.step < 0) return null;
+    return parsed.step;
+  } catch {
+    return null;
+  }
+}
+
+function writeResume(businessId: string, step: number) {
+  try {
+    sessionStorage.setItem(
+      TOUR_RESUME_KEY,
+      JSON.stringify({ businessId, step }),
+    );
+  } catch {
+    /* ignore */
+  }
+}
+
+function clearResume() {
+  try {
+    sessionStorage.removeItem(TOUR_RESUME_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 const WELCOME_BENEFITS = [
   {
@@ -112,13 +217,15 @@ export function ProductTourHost() {
   );
   const [helpOpen, setHelpOpen] = useState(false);
   const [running, setRunning] = useState(false);
+  const tourRef = useRef<Driver | null>(null);
+  const advancingRef = useRef(false);
+  const suppressPersistRef = useRef(false);
 
   useEffect(() => {
     if (!businessId) {
       setGate("done");
       return;
     }
-    // Welcome is a post-setup product tour — dim the live dashboard, do not blank it.
     setGate(needsWelcomeOffer(businessId) ? "welcome" : "done");
   }, [businessId]);
 
@@ -135,68 +242,175 @@ export function ProductTourHost() {
 
   const releaseGate = useCallback(() => setGate("done"), []);
 
-  const startTour = useCallback(() => {
-    if (!businessId || running) return;
-    setHelpOpen(false);
-    releaseGate();
-    setRunning(true);
-
-    // Let the shell paint under the gate before highlighting elements.
-    window.requestAnimationFrame(() => {
-      window.setTimeout(() => {
-        const steps = MAIN_TOUR.filter((step) =>
-          Boolean(document.querySelector(step.element)),
-        ).map((step) => ({
-          element: step.element,
-          popover: {
-            title: step.title,
-            description: step.description,
-            side: "right" as const,
-            align: "start" as const,
-          },
-        }));
-
-        if (!steps.length) {
-          setRunning(false);
-          return;
+  const stopTour = useCallback(
+    (mode: "complete" | "skip" | "silent") => {
+      const active = tourRef.current;
+      tourRef.current = null;
+      advancingRef.current = false;
+      setRunning(false);
+      if (mode !== "silent") clearResume();
+      // Prevent re-entrant onDestroyStarted while we tear down.
+      suppressPersistRef.current = true;
+      if (active) {
+        try {
+          active.destroy();
+        } catch {
+          /* already destroyed */
         }
-
-        const tour = driver({
-          showProgress: true,
-          animate: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-          allowClose: true,
-          overlayOpacity: 0.55,
-          stagePadding: 8,
-          stageRadius: 12,
-          popoverClass: "ateno-driver-popover",
-          nextBtnText: `<span class="ateno-driver-btn-label">Далее${TOUR_ICON_NEXT}</span>`,
-          prevBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_PREV}Назад</span>`,
-          doneBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_DONE}Готово</span>`,
-          progressText: "Шаг {{current}} из {{total}}",
-          onDestroyStarted: () => {
-            if (!tour.hasNextStep()) {
-              writeBusinessPortalPrefs(businessId, {
-                onboardingTourCompletedAt: new Date().toISOString(),
-                welcomeOfferDismissed: true,
-              });
-            } else {
-              writeBusinessPortalPrefs(businessId, {
-                onboardingTourSkippedAt: new Date().toISOString(),
-                welcomeOfferDismissed: true,
-              });
-            }
-            tour.destroy();
-            setRunning(false);
-          },
-          steps,
+      }
+      suppressPersistRef.current = false;
+      if (!businessId || mode === "silent") return;
+      if (mode === "complete") {
+        writeBusinessPortalPrefs(businessId, {
+          onboardingTourCompletedAt: new Date().toISOString(),
+          welcomeOfferDismissed: true,
         });
-        tour.drive();
-      }, 80);
-    });
-  }, [businessId, releaseGate, running]);
+      } else if (mode === "skip") {
+        writeBusinessPortalPrefs(businessId, {
+          onboardingTourSkippedAt: new Date().toISOString(),
+          welcomeOfferDismissed: true,
+        });
+      }
+    },
+    [businessId],
+  );
+
+  const startTourAt = useCallback(
+    (startIndex: number) => {
+      if (!businessId || running) return;
+      setHelpOpen(false);
+      releaseGate();
+      setRunning(true);
+
+      window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
+          const navigate = (href: string) => router.replace(href);
+          const steps = MAIN_TOUR.filter(
+            (step) =>
+              Boolean(step.href) || Boolean(document.querySelector(step.element)),
+          );
+
+          if (!steps.length) {
+            setRunning(false);
+            return;
+          }
+
+          const safeIndex = Math.min(
+            Math.max(startIndex, 0),
+            Math.max(steps.length - 1, 0),
+          );
+
+          const goTo = async (index: number) => {
+            if (advancingRef.current) return;
+            advancingRef.current = true;
+            try {
+              const step = steps[index];
+              writeResume(businessId, index);
+              await prepareTourStep(step, navigate);
+              const active = tourRef.current;
+              if (!active) return;
+              active.refresh();
+              active.drive(index);
+            } finally {
+              advancingRef.current = false;
+            }
+          };
+
+          const tour = driver({
+            showProgress: true,
+            animate: !window.matchMedia("(prefers-reduced-motion: reduce)")
+              .matches,
+            allowClose: true,
+            overlayOpacity: 0.55,
+            stagePadding: 8,
+            stageRadius: 12,
+            popoverClass: "ateno-driver-popover",
+            nextBtnText: `<span class="ateno-driver-btn-label">Далее${TOUR_ICON_NEXT}</span>`,
+            prevBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_PREV}Назад</span>`,
+            doneBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_DONE}Готово</span>`,
+            progressText: "Шаг {{current}} из {{total}}",
+            onNextClick: (_element, _step, { driver: active }) => {
+              const current = active.getActiveIndex() ?? 0;
+              if (current >= steps.length - 1) {
+                stopTour("complete");
+                return;
+              }
+              void goTo(current + 1);
+            },
+            onPrevClick: (_element, _step, { driver: active }) => {
+              const current = active.getActiveIndex() ?? 0;
+              if (current <= 0) return;
+              void goTo(current - 1);
+            },
+            onHighlightStarted: (element) => {
+              if (element instanceof HTMLElement) {
+                element.scrollIntoView({
+                  block: "nearest",
+                  inline: "nearest",
+                  behavior: "instant",
+                });
+              }
+            },
+            onDestroyStarted: () => {
+              if (suppressPersistRef.current) {
+                tour.destroy();
+                return;
+              }
+              const finished = !tour.hasNextStep();
+              stopTour(finished ? "complete" : "skip");
+            },
+            steps: steps.map((step) => ({
+              element: step.element,
+              popover: {
+                title: step.title,
+                description: step.description,
+                side: step.element.includes("app-preview")
+                  ? ("left" as const)
+                  : ("right" as const),
+                align: "start" as const,
+              },
+            })),
+          });
+
+          tourRef.current = tour;
+          void goTo(safeIndex);
+        }, 80);
+      });
+    },
+    [businessId, releaseGate, router, running, stopTour],
+  );
+
+  const startTour = useCallback(() => {
+    clearResume();
+    startTourAt(0);
+  }, [startTourAt]);
+
+  // If a mid-tour navigation remounted this host, resume the saved step.
+  useEffect(() => {
+    if (!businessId || running || tourRef.current) return;
+    const resumeAt = readResume(businessId);
+    if (resumeAt == null) return;
+    startTourAt(resumeAt);
+  }, [businessId, running, startTourAt]);
+
+  useEffect(() => {
+    return () => {
+      // Soft cleanup on remount — keep resume index so we can continue.
+      if (tourRef.current) {
+        suppressPersistRef.current = true;
+        try {
+          tourRef.current.destroy();
+        } catch {
+          /* ignore */
+        }
+        tourRef.current = null;
+      }
+    };
+  }, []);
 
   const skipWelcome = () => {
     releaseGate();
+    clearResume();
     if (businessId) {
       writeBusinessPortalPrefs(businessId, {
         welcomeOfferDismissed: true,

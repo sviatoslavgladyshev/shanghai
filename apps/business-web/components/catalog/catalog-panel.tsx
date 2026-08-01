@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Plus, Trash2 } from "lucide-react";
+import { BookOpen, FileSpreadsheet, FileText, Plus, Trash2, Upload } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import {
   EmptyState,
@@ -50,6 +50,13 @@ type CatalogSection = {
   items: CatalogItem[];
 };
 
+type CatalogMedia = {
+  id: string;
+  url: string;
+  mimeType?: string | null;
+  sizeBytes?: number | null;
+};
+
 type Catalog = {
   id: string;
   business_id?: string;
@@ -58,7 +65,7 @@ type Catalog = {
   title: Localized;
   description?: Localized;
   status: "DRAFT" | "PUBLISHED" | "ARCHIVED";
-  photos?: Array<{ id: string; url: string }>;
+  photos?: CatalogMedia[];
   sections: CatalogSection[];
 };
 
@@ -70,24 +77,79 @@ type Capabilities = {
 
 type Mode = "manual" | "ai_photo" | "photos_only";
 
+const CATALOG_ACCEPT =
+  ".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,image/jpeg,image/png,image/webp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+const CATALOG_MIME = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+]);
 
 function itemPrice(item: CatalogItem) {
   return item.price_minor ?? item.priceMinor ?? null;
 }
 
-async function uploadCatalogPhoto(catalogId: string, file: File) {
+function isImageMime(mime?: string | null) {
+  // Legacy catalog media was images-only; treat missing mime as image.
+  if (!mime) return true;
+  return mime.startsWith("image/");
+}
+
+function mediaLabel(mime?: string | null) {
+  if (!mime) return "Файл";
+  if (mime.includes("pdf")) return "PDF";
+  if (mime.includes("sheet") || mime.includes("excel")) return "Excel";
+  if (mime.includes("word") || mime.includes("msword")) return "Word";
+  if (mime.startsWith("image/")) return "Фото";
+  return "Файл";
+}
+
+function guessContentType(file: File) {
+  if (file.type && CATALOG_MIME.has(file.type)) return file.type;
+  const name = file.name.toLowerCase();
+  if (name.endsWith(".pdf")) return "application/pdf";
+  if (name.endsWith(".doc")) return "application/msword";
+  if (name.endsWith(".docx")) {
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  }
+  if (name.endsWith(".xls")) return "application/vnd.ms-excel";
+  if (name.endsWith(".xlsx")) {
+    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  }
+  if (name.endsWith(".png")) return "image/png";
+  if (name.endsWith(".webp")) return "image/webp";
+  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+  return file.type || "application/octet-stream";
+}
+
+async function uploadCatalogFile(catalogId: string, file: File) {
+  const contentType = guessContentType(file);
+  if (!CATALOG_MIME.has(contentType)) {
+    throw new Error(
+      `Неподдерживаемый файл «${file.name}». Можно: фото, PDF, Word, Excel.`,
+    );
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    throw new Error("Файл слишком большой (до 25 МБ).");
+  }
   const prep = await apiFetch<{ key: string; url: string }>("/uploads", {
     method: "POST",
     body: JSON.stringify({
       entityType: "CATALOG_SOURCE",
       entityId: catalogId,
-      contentType: file.type || "image/jpeg",
+      contentType,
       sizeBytes: file.size,
     }),
   });
   const put = await fetch(prep.url, {
     method: "PUT",
-    headers: { "content-type": file.type || "image/jpeg" },
+    headers: { "content-type": contentType },
     body: file,
   });
   if (!put.ok) throw new Error(`Не удалось загрузить файл (${put.status})`);
@@ -97,7 +159,7 @@ async function uploadCatalogPhoto(catalogId: string, file: File) {
       key: prep.key,
       entityType: "CATALOG_SOURCE",
       entityId: catalogId,
-      contentType: file.type || "image/jpeg",
+      contentType,
     }),
   });
 }
@@ -168,8 +230,8 @@ export function CatalogPanel({
 
   const modeOptions = useMemo(() => {
     const options: Array<{ id: Mode; label: string }> = [
-      { id: "manual", label: "Вручную" },
-      { id: "photos_only", label: "Только фото" },
+      { id: "manual", label: "Вручную + файлы" },
+      { id: "photos_only", label: "Только файлы" },
     ];
     if (aiEnabled) {
       options.push({ id: "ai_photo", label: "AI с фото" });
@@ -276,39 +338,53 @@ export function CatalogPanel({
     onError: (e: Error) => setError(e.message),
   });
 
-  const uploadPhotos = useMutation({
+  const uploadFiles = useMutation({
     mutationFn: async (files: FileList) => {
       if (!active) throw new Error("Сначала создайте каталог");
+      const limit = mode === "ai_photo" ? 4 : 12;
       const ids: string[] = [];
-      for (const file of Array.from(files).slice(0, 4)) {
-        const media = await uploadCatalogPhoto(active.id, file);
+      for (const file of Array.from(files).slice(0, limit)) {
+        const media = await uploadCatalogFile(active.id, file);
         ids.push(media.id);
       }
       return ids;
     },
     onSuccess: async (ids) => {
       setSelectedMediaIds((prev) => [...prev, ...ids]);
-      setMessage(`Загружено фото: ${ids.length}`);
+      setMessage(
+        ids.length === 1
+          ? "Файл загружен — гости увидят его после публикации"
+          : `Загружено файлов: ${ids.length}`,
+      );
       await invalidate();
     },
     onError: (e: Error) => setError(e.message),
   });
 
   const analyze = useMutation({
-    mutationFn: () =>
-      apiFetch<{ summary?: { sections: number; items: number } }>(
+    mutationFn: () => {
+      const imageIds = (active?.photos ?? [])
+        .filter((p) => isImageMime(p.mimeType))
+        .map((p) => p.id);
+      const mediaIds = selectedMediaIds.length
+        ? selectedMediaIds.filter((id) =>
+            (active?.photos ?? []).some(
+              (p) => p.id === id && isImageMime(p.mimeType),
+            ),
+          )
+        : imageIds;
+      return apiFetch<{ summary?: { sections: number; items: number } }>(
         `/business/catalogs/${active!.id}/analyze`,
         {
           method: "POST",
           body: JSON.stringify({
             businessId,
-            mediaIds: selectedMediaIds.length
-              ? selectedMediaIds
-              : (active?.photos ?? []).map((p) => p.id),
+            mediaIds: mediaIds.length ? mediaIds : imageIds,
             replace: true,
           }),
         },
-      ),
+      );
+    },
     onSuccess: async (result) => {
       setMessage(
         `Разбор завершён: ${result.summary?.sections ?? 0} разделов, ${result.summary?.items ?? 0} позиций. Проверьте и опубликуйте.`,
@@ -354,8 +430,8 @@ export function CatalogPanel({
             Меню или прайс
           </h2>
           <p className="m-0 text-sm text-muted-foreground">
-            Можно добавить позиции вручную или загрузить фото. Этот шаг можно
-            пропустить.
+            Загрузите PDF, Excel, Word или фото меню — либо добавьте позиции
+            вручную. Этот шаг можно пропустить.
           </p>
         </div>
       )}
@@ -438,49 +514,113 @@ export function CatalogPanel({
               </StatusBadge>
             </div>
 
-            {(mode === "ai_photo" || mode === "photos_only") && canWrite ? (
-              <section className="space-y-3 rounded-xl border border-border p-4">
-                <h3 className="m-0 text-sm font-semibold">
-                  {mode === "ai_photo"
-                    ? "Фото для разбора"
-                    : "Фото меню / прайса"}
-                </h3>
-                <p className="m-0 text-sm text-muted-foreground">
-                  {mode === "ai_photo"
-                    ? "Загрузите до 4 чётких фото. Система извлечёт разделы и цены — потом можно поправить вручную."
-                    : "Гости увидят эти фото в приложении даже без разбора позиций."}
-                </p>
-                <Input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  multiple
-                  className="h-auto py-2"
-                  onChange={(event) => {
-                    if (event.target.files?.length) {
-                      setError("");
-                      uploadPhotos.mutate(event.target.files);
-                    }
-                  }}
-                />
-                {(active.photos ?? []).length > 0 ? (
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {(active.photos ?? []).map((photo) => (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        key={photo.id}
-                        src={photo.url}
-                        alt=""
-                        className="h-24 w-full rounded-lg object-cover"
-                      />
-                    ))}
+            {canWrite ? (
+              <section className="space-y-3 rounded-xl border border-dashed border-border bg-muted/20 p-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <h3 className="m-0 flex items-center gap-2 text-sm font-semibold">
+                      <Upload className="h-4 w-4" aria-hidden />
+                      Загрузить меню / прайс
+                    </h3>
+                    <p className="m-0 text-sm text-muted-foreground">
+                      PDF, Excel, Word или фото. Гости откроют файл в приложении
+                      после публикации
+                      {mode === "ai_photo"
+                        ? ". Для AI нужны чёткие фото (до 4)."
+                        : "."}
+                    </p>
                   </div>
-                ) : null}
+                  <Label
+                    htmlFor="catalog-file-upload"
+                    className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border border-border bg-background px-4 text-sm font-medium text-foreground shadow-sm transition hover:bg-muted"
+                  >
+                    <Upload className="h-4 w-4" aria-hidden />
+                    {uploadFiles.isPending ? "Загрузка…" : "Выбрать файлы"}
+                  </Label>
+                  <input
+                    id="catalog-file-upload"
+                    type="file"
+                    accept={
+                      mode === "ai_photo"
+                        ? "image/jpeg,image/png,image/webp"
+                        : CATALOG_ACCEPT
+                    }
+                    multiple
+                    className="sr-only"
+                    disabled={uploadFiles.isPending}
+                    onChange={(event) => {
+                      if (event.target.files?.length) {
+                        setError("");
+                        uploadFiles.mutate(event.target.files);
+                        event.target.value = "";
+                      }
+                    }}
+                  />
+                </div>
+
+                {(active.photos ?? []).length > 0 ? (
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                    {(active.photos ?? []).map((media) => {
+                      const mime = media.mimeType ?? "";
+                      const label = mediaLabel(mime);
+                      if (isImageMime(mime)) {
+                        return (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <a
+                            key={media.id}
+                            href={media.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block overflow-hidden rounded-lg border border-border"
+                          >
+                            <img
+                              src={media.url}
+                              alt=""
+                              className="h-28 w-full object-cover"
+                            />
+                          </a>
+                        );
+                      }
+                      const Icon =
+                        mime.includes("sheet") || mime.includes("excel")
+                          ? FileSpreadsheet
+                          : FileText;
+                      return (
+                        <a
+                          key={media.id}
+                          href={media.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex min-h-28 flex-col items-start justify-between gap-2 rounded-lg border border-border bg-background p-3 text-sm transition hover:bg-muted/50"
+                        >
+                          <Icon className="h-5 w-5 text-muted-foreground" />
+                          <div>
+                            <div className="font-medium text-foreground">
+                              {label}
+                            </div>
+                            <div className="text-xs text-muted-foreground">
+                              Открыть файл
+                            </div>
+                          </div>
+                        </a>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="m-0 text-sm text-muted-foreground">
+                    Файлов пока нет — загрузите меню одним кликом выше.
+                  </p>
+                )}
+
                 {mode === "ai_photo" && aiEnabled ? (
                   <Button
                     type="button"
                     className="h-10 w-auto"
                     disabled={
-                      analyze.isPending || (active.photos ?? []).length === 0
+                      analyze.isPending ||
+                      !(active.photos ?? []).some((p) =>
+                        isImageMime(p.mimeType),
+                      )
                     }
                     onClick={() => {
                       setError("");
@@ -495,6 +635,15 @@ export function CatalogPanel({
 
             {(mode === "manual" || mode === "ai_photo") && (
               <section className="space-y-4">
+                <div className="space-y-1">
+                  <h3 className="m-0 text-sm font-semibold">
+                    Позиции вручную
+                  </h3>
+                  <p className="m-0 text-sm text-muted-foreground">
+                    Добавьте разделы и блюда/услуги с ценами — можно вместе с
+                    загруженным файлом.
+                  </p>
+                </div>
                 {canWrite ? (
                   <form
                     className="flex flex-col gap-2 sm:flex-row"
@@ -528,7 +677,7 @@ export function CatalogPanel({
                   <EmptyState
                     icon={BookOpen}
                     title="Разделов пока нет"
-                    description="Добавьте раздел и позиции вручную."
+                    description="Загрузите файл меню выше или добавьте раздел и позиции вручную."
                     className="py-8"
                   />
                 ) : (
@@ -554,7 +703,7 @@ export function CatalogPanel({
                           </Button>
                         ) : null}
                       </div>
-                      <ul className="m-0 space-y-2 p-0 list-none">
+                      <ul className="m-0 list-none space-y-2 p-0">
                         {(section.items ?? []).map((item) => (
                           <li
                             key={item.id}
@@ -729,7 +878,7 @@ export function CatalogPanel({
         }
       >
         <p className="m-0 text-sm text-muted-foreground">
-          После создания можно добавить разделы и позиции.
+          После создания загрузите PDF/фото меню или добавьте позиции вручную.
         </p>
       </FormDialog>
 

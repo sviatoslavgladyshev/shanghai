@@ -132,11 +132,7 @@ class DevPreviewPlatformApi implements PlatformApi {
     final segments = normalized.split('/').where((s) => s.isNotEmpty).toList();
 
     if (method == 'GET' && normalized == '/map/config') {
-      return {
-        'enabled': false,
-        'webKey': null,
-        'securityCode': null,
-      };
+      return {'enabled': false, 'webKey': null, 'securityCode': null};
     }
     if (method == 'GET' && normalized == '/bookings/me') {
       return List<Map<String, dynamic>>.from(_bookings);
@@ -355,8 +351,7 @@ class DevPreviewPlatformApi implements PlatformApi {
           'claimed': true,
           'claim_status': 'CLAIMED',
           'claimed_at':
-              claimed['claimed_at'] ??
-              DateTime.now().toUtc().toIso8601String(),
+              claimed['claimed_at'] ?? DateTime.now().toUtc().toIso8601String(),
         });
       }
       return {'ok': true};
@@ -378,7 +373,11 @@ class DevPreviewPlatformApi implements PlatformApi {
     }
 
     if (method == 'GET' && normalized == '/conversations') {
-      return List<Map<String, dynamic>>.from(_conversations);
+      final archived = query?['archived'] == 'true';
+      return _conversations
+          .where((row) => (row['archived'] == true) == archived)
+          .map((row) => Map<String, dynamic>.from(row))
+          .toList();
     }
     if (method == 'GET' &&
         segments.length == 2 &&
@@ -398,6 +397,26 @@ class DevPreviewPlatformApi implements PlatformApi {
         segments[2] == 'read') {
       for (final row in _conversations) {
         if (row['id'] == segments[1]) row['unread_count'] = 0;
+      }
+      return {'ok': true};
+    }
+    if ((method == 'POST' || method == 'DELETE') &&
+        segments.length == 3 &&
+        segments[0] == 'conversations' &&
+        const {'pin', 'archive', 'unarchive', 'hide'}.contains(segments[2])) {
+      final id = segments[1];
+      final action = segments[2];
+      if (action == 'hide') {
+        _conversations.removeWhere((row) => row['id'] == id);
+      } else {
+        for (final row in _conversations) {
+          if (row['id'] != id) continue;
+          if (action == 'pin') {
+            row['pinned'] = method == 'POST';
+          }
+          if (action == 'archive') row['archived'] = true;
+          if (action == 'unarchive') row['archived'] = false;
+        }
       }
       return {'ok': true};
     }
@@ -532,10 +551,8 @@ class DevPreviewPlatformApi implements PlatformApi {
       final map = body is Map
           ? Map<String, dynamic>.from(body)
           : <String, dynamic>{};
-      final startsAt =
-          map['startsAt']?.toString() ?? _soonSlotIso(10);
-      final partySize =
-          int.tryParse(map['partySize']?.toString() ?? '') ?? 2;
+      final startsAt = map['startsAt']?.toString() ?? _soonSlotIso(10);
+      final partySize = int.tryParse(map['partySize']?.toString() ?? '') ?? 2;
       final created = {
         'id':
             '60000000-0000-4000-8000-${DateTime.now().microsecondsSinceEpoch}',
@@ -567,6 +584,51 @@ class DevPreviewPlatformApi implements PlatformApi {
       final events = body is Map ? body['events'] : null;
       final count = events is List ? events.length : 0;
       return {'accepted': count};
+    }
+
+    if (method == 'GET' && normalized == '/directory/posts') {
+      return [
+        {
+          'id': '20000000-0000-4000-8000-000000000001',
+          'businessId': kDemoTeaHouseId,
+          'businessName': 'Чайный дом Юйюань',
+          'kind': 'event',
+          'title': 'Вечер чайной церемонии',
+          'body': 'Каждую пятницу в 19:00 — дегустация улунов.',
+          'locationText': 'Зал у сада',
+        },
+        {
+          'id': '20000000-0000-4000-8000-000000000002',
+          'businessId': kDemoCafeId,
+          'businessName': 'Кафе на набережной',
+          'kind': 'promo',
+          'title': 'Кофе + десерт −20%',
+          'body': 'До конца недели для гостей Ateno.',
+        },
+      ];
+    }
+
+    if (method == 'GET' &&
+        segments.length == 3 &&
+        segments[0] == 'businesses' &&
+        segments[2] == 'posts') {
+      final businessId = segments[1];
+      return [
+        {
+          'id': '20000000-0000-4000-8000-000000000010',
+          'businessId': businessId,
+          'kind': 'announcement',
+          'title': 'Мы открыты для гостей',
+          'body': 'Бронируйте столик в приложении Ateno.',
+        },
+      ];
+    }
+
+    if (method == 'POST' &&
+        segments.length == 3 &&
+        segments[0] == 'conversations' &&
+        segments[2] == 'typing') {
+      return {'typing': body is Map ? body['typing'] == true : false};
     }
 
     if (method == 'GET' && normalized == '/directory/businesses') {

@@ -44,10 +44,28 @@ export type AmapSearchOptions = {
   longitude?: number;
 };
 
+export type AmapNearbyOptions = {
+  latitude: number;
+  longitude: number;
+  /** AMap POI type codes, comma-separated. Default: subway stations. */
+  types?: string;
+  radiusMeters?: number;
+  limit?: number;
+};
+
+/** AMap type code for 地铁站 (subway / metro station). */
+export const AMAP_METRO_STATION_TYPE = "150500";
+
 export interface AmapProvider {
   placeDetails(amapPlaceId: string): Promise<AmapPoiDetail>;
   geocode(address: string, city?: string): Promise<unknown>;
   searchPlaces(query: string, options?: AmapSearchOptions): Promise<AmapPlaceHit[]>;
+  searchNearby(options: AmapNearbyOptions): Promise<AmapPlaceHit[]>;
+  nearestMetro(options: {
+    latitude: number;
+    longitude: number;
+    radiusMeters?: number;
+  }): Promise<AmapPlaceHit | null>;
 }
 
 type AmapPoiRaw = {
@@ -80,6 +98,23 @@ type AmapSearchResponse = {
   info?: string;
   infocode?: string;
   pois?: AmapPoiRaw[];
+};
+
+type AmapTipsResponse = {
+  status?: string;
+  info?: string;
+  infocode?: string;
+  tips?: AmapTipRaw[];
+};
+
+type AmapTipRaw = {
+  id?: string | string[];
+  name?: string;
+  district?: string;
+  address?: string | string[];
+  location?: string | string[];
+  typecode?: string;
+  city?: string | string[];
 };
 
 type AmapDetailResponse = {
@@ -310,27 +345,155 @@ export class HttpAmapProvider implements AmapProvider {
     const pageSize = Math.min(25, Math.max(1, options.pageSize ?? 12));
     const hasLocation =
       Number.isFinite(options.latitude) && Number.isFinite(options.longitude);
-    const payload = (await this.get("/v3/place/text", {
+    const location = hasLocation
+      ? `${options.longitude},${options.latitude}`
+      : undefined;
+
+    const textQuery: Record<string, string> = {
       keywords: query,
       offset: String(pageSize),
       page: String(page),
       extensions: "all",
-      ...(options.city ? { city: options.city, citylimit: "true" } : {}),
-      ...(hasLocation
-        ? {
-            location: `${options.longitude},${options.latitude}`,
-            sortrule: "distance",
-          }
-        : {}),
+    };
+    if (options.city) {
+      textQuery.city = options.city;
+      textQuery.citylimit = "true";
+    }
+    if (location) {
+      textQuery.location = location;
+      textQuery.sortrule = "distance";
+    }
+
+    const textPayload = (await this.get(
+      "/v3/place/text",
+      textQuery,
+    )) as AmapSearchResponse;
+
+    const textHits = collectHits(textPayload.pois);
+
+    // place/text is weak on short Latin prefixes (e.g. "kirill" vs KIRILLITSA).
+    // Input tips is AMap's autocomplete API and fills those gaps.
+    let tipHits: AmapPlaceHit[] = [];
+    try {
+      const tipsQuery: Record<string, string> = {
+        keywords: query,
+        datatype: "poi",
+      };
+      // inputtips accepts `city` but not always `citylimit`.
+      if (options.city) tipsQuery.city = options.city;
+      if (location) tipsQuery.location = location;
+      const tipsPayload = (await this.get(
+        "/v3/assistant/inputtips",
+        tipsQuery,
+      )) as AmapTipsResponse;
+      tipHits = collectTipHits(tipsPayload.tips);
+    } catch {
+      // Tips are best-effort — text results alone still work.
+    }
+
+    return mergeHits(textHits, tipHits, pageSize);
+  }
+
+  async searchNearby(options: AmapNearbyOptions): Promise<AmapPlaceHit[]> {
+    const latitude = options.latitude;
+    const longitude = options.longitude;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      return [];
+    }
+    const radius = Math.min(
+      5000,
+      Math.max(100, Math.floor(options.radiusMeters ?? 1500)),
+    );
+    const limit = Math.min(25, Math.max(1, options.limit ?? 5));
+    const payload = (await this.get("/v3/place/around", {
+      location: `${longitude},${latitude}`,
+      types: options.types?.trim() || AMAP_METRO_STATION_TYPE,
+      radius: String(radius),
+      sortrule: "distance",
+      offset: String(limit),
+      page: "1",
+      extensions: "base",
     })) as AmapSearchResponse;
 
-    const hits: AmapPlaceHit[] = [];
-    for (const poi of payload.pois ?? []) {
-      const hit = normalizePoiHit(poi);
-      if (hit) hits.push(hit);
-    }
-    return hits;
+    return collectHits(payload.pois);
   }
+
+  async nearestMetro(options: {
+    latitude: number;
+    longitude: number;
+    radiusMeters?: number;
+  }): Promise<AmapPlaceHit | null> {
+    const hits = await this.searchNearby({
+      latitude: options.latitude,
+      longitude: options.longitude,
+      types: AMAP_METRO_STATION_TYPE,
+      radiusMeters: options.radiusMeters ?? 2000,
+      limit: 1,
+    });
+    return hits[0] ?? null;
+  }
+}
+
+function collectHits(pois: AmapPoiRaw[] | undefined): AmapPlaceHit[] {
+  const hits: AmapPlaceHit[] = [];
+  for (const poi of pois ?? []) {
+    const hit = normalizePoiHit(poi);
+    if (hit) hits.push(hit);
+  }
+  return hits;
+}
+
+function tipField(value: string | string[] | undefined): string {
+  if (Array.isArray(value)) return "";
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** Map AMap input-tips rows that already resolve to a concrete POI. */
+export function normalizeTipHit(tip: AmapTipRaw): AmapPlaceHit | null {
+  const id = tipField(tip.id);
+  if (!id) return null;
+  const coords = parseLocation(tipField(tip.location));
+  if (!coords) return null;
+  const name = tipField(tip.name);
+  if (!name) return null;
+  const address = tipField(tip.address);
+  const district = tipField(tip.district);
+  return {
+    id,
+    name,
+    nameZh: name,
+    address: address || district || name,
+    district: district || undefined,
+    city: tipField(tip.city) || undefined,
+    categoryName: undefined,
+    latitude: coords.latitude,
+    longitude: coords.longitude,
+  };
+}
+
+function collectTipHits(tips: AmapTipRaw[] | undefined): AmapPlaceHit[] {
+  const hits: AmapPlaceHit[] = [];
+  for (const tip of tips ?? []) {
+    const hit = normalizeTipHit(tip);
+    if (hit) hits.push(hit);
+  }
+  return hits;
+}
+
+function mergeHits(
+  primary: AmapPlaceHit[],
+  secondary: AmapPlaceHit[],
+  limit: number,
+): AmapPlaceHit[] {
+  const seen = new Set<string>();
+  const out: AmapPlaceHit[] = [];
+  for (const hit of [...primary, ...secondary]) {
+    if (seen.has(hit.id)) continue;
+    seen.add(hit.id);
+    out.push(hit);
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 export const amapProvider = new HttpAmapProvider();

@@ -82,6 +82,7 @@ class _MainHostState extends State<MainHost> with WidgetsBindingObserver {
     }
     _pageController = PageController(initialPage: _index);
     PushNotificationService.instance.onForegroundMessage = _onForegroundMessage;
+    PushNotificationService.instance.onNotificationTap = _openNotification;
     ConversationUnreadService.instance.start();
     WidgetsBinding.instance.addPostFrameCallback((_) => _consumePendingTab());
   }
@@ -93,6 +94,10 @@ class _MainHostState extends State<MainHost> with WidgetsBindingObserver {
     if (PushNotificationService.instance.onForegroundMessage ==
         _onForegroundMessage) {
       PushNotificationService.instance.onForegroundMessage = null;
+    }
+    if (PushNotificationService.instance.onNotificationTap ==
+        _openNotification) {
+      PushNotificationService.instance.onNotificationTap = null;
     }
     ConversationUnreadService.instance.stop();
     _pageController.dispose();

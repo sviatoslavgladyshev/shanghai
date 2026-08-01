@@ -6,12 +6,11 @@ import { ApiError } from "../../lib/errors.js";
 import { requireUser } from "../../plugins/auth.js";
 import { CognitoIdentityProviderClient, GetUserCommand } from "@aws-sdk/client-cognito-identity-provider";
 import { config } from "../../config.js";
-import { createDownload, createUpload, verifyUpload } from "../../providers/storage.js";
+import { createDownload, createUpload, assertOwnedPendingUploadKey, PENDING_UPLOAD_KEY_PATTERN, verifyUpload } from "../../providers/storage.js";
 
 const cognito = new CognitoIdentityProviderClient({ region: config.S3_REGION });
 const allowedAvatarTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const maxAvatarBytes = 5 * 1024 * 1024;
-const pendingKeyPattern = /^pending\/[0-9-]+\/[0-9a-f-]+$/;
 
 async function avatarUrlForKey(key: string | null | undefined): Promise<string | null> {
   if (!key) return null;
@@ -214,15 +213,34 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   app.get("/me", async (request) => {
     const auth = requireUser(request);
     const accessToken = request.headers.authorization?.slice(7);
-    const cognitoProfile = accessToken
-      ? await cognito.send(new GetUserCommand({ AccessToken: accessToken }))
-      : undefined;
-    const attributes = Object.fromEntries(
-      (cognitoProfile?.UserAttributes ?? []).map((attribute) => [
-        attribute.Name,
-        attribute.Value,
-      ]),
-    );
+    let attributes: Record<string, string | undefined> = {};
+    if (accessToken) {
+      try {
+        const cognitoProfile = await cognito.send(
+          new GetUserCommand({ AccessToken: accessToken }),
+        );
+        attributes = Object.fromEntries(
+          (cognitoProfile.UserAttributes ?? []).map((attribute) => [
+            attribute.Name,
+            attribute.Value,
+          ]),
+        );
+      } catch (error) {
+        const name = error instanceof Error ? error.name : "";
+        // JWT can still verify after Cognito user deletion; GetUser is authoritative.
+        if (
+          name === "UserNotFoundException" ||
+          name === "NotAuthorizedException"
+        ) {
+          throw new ApiError(
+            401,
+            "AUTH_REQUIRED",
+            "Your session is no longer valid. Please sign in again.",
+          );
+        }
+        throw error;
+      }
+    }
     if (attributes.email) {
       const fromCognito = attributes.name
         ? splitPersonName(attributes.name)
@@ -246,11 +264,19 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       `SELECT b.id AS "businessId",b.public_name AS "businessName",
               bm.business_role AS role,bm.status,
               b.verification_state AS "verificationState",
-              b.claim_status AS "claimStatus"
+              b.claim_status AS "claimStatus",
+              b.logo_key AS "logoKey"
          FROM business_memberships bm JOIN businesses b ON b.id=bm.business_id
         WHERE bm.user_id=$1 AND bm.status='active' AND b.status='ACTIVE'
         ORDER BY b.public_name,b.id`,
       [auth.sub],
+    );
+    const membershipRows = await Promise.all(
+      memberships.rows.map(async (row) => {
+        const logoKey = row.logoKey as string | null;
+        const logoUrl = logoKey ? await avatarUrlForKey(logoKey) : null;
+        return { ...row, logoUrl };
+      }),
     );
     const user = result.rows[0];
     const avatarKey = user?.avatar_key ?? null;
@@ -302,7 +328,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
           interestedCategories: user?.interested_categories ?? [],
           onboardingCompleted: Boolean(user?.onboarding_completed_at),
         },
-        memberships: memberships.rows,
+        memberships: membershipRows,
       },
     };
   });
@@ -371,7 +397,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.post("/me/avatar/presign", async (request, reply) => {
-    requireUser(request);
+    const auth = requireUser(request);
     const body = z
       .object({
         contentType: z.string(),
@@ -381,7 +407,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     if (!allowedAvatarTypes.has(body.contentType)) {
       throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported image type.");
     }
-    const upload = await createUpload(body.contentType, body.sizeBytes);
+    const upload = await createUpload(body.contentType, body.sizeBytes, auth.sub);
     return reply.code(201).send({
       data: {
         key: upload.key,
@@ -395,10 +421,11 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     const auth = requireUser(request);
     const body = z
       .object({
-        key: z.string().regex(pendingKeyPattern),
+        key: z.string().regex(PENDING_UPLOAD_KEY_PATTERN),
         contentType: z.string(),
       })
       .parse(request.body);
+    assertOwnedPendingUploadKey(body.key, auth.sub);
     if (!allowedAvatarTypes.has(body.contentType)) {
       throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported image type.");
     }

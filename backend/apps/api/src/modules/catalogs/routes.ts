@@ -565,8 +565,13 @@ export async function catalogRoutes(app: FastifyInstance) {
     try {
       const images = [];
       for (const row of mediaRows) {
+        const mime = row.mime_type || "";
+        if (!mime.startsWith("image/")) continue;
         const object = await getObjectBytes(row.storage_key);
-        images.push({ mimeType: row.mime_type || object.contentType, bytes: object.bytes });
+        images.push({ mimeType: mime || object.contentType, bytes: object.bytes });
+      }
+      if (images.length === 0) {
+        throw new ApiError(400, "CATALOG_AI_NO_IMAGES", "AI needs JPEG/PNG/WebP photos, not PDF/Word/Excel.");
       }
       const result = await extractCatalogFromImages({ kind: catalog.kind, images });
       if (body.replace) await replaceCatalogContents(catalogId, result.extracted);

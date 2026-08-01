@@ -42,6 +42,35 @@ List<Business> _withDistances(
   return mapped;
 }
 
+/// Distances beyond this are treated as “not near me” (wrong GPS / wrong city).
+const double kDiscoveryNearMeMaxKm = 40;
+
+/// GPS must be within this of the preferred city center to count as local.
+const double kDiscoveryLocalFixMaxKm = 150;
+
+bool _coordsNearPreferredCity(double lat, double lng) {
+  final city = canonicalizeDiscoveryCity(DiscoveryPreferences.instance.city);
+  for (final (name, cLat, cLng) in _kDiscoveryCityCenters) {
+    if (name != city) continue;
+    return _haversineKm(lat, lng, cLat, cLng) <= kDiscoveryLocalFixMaxKm;
+  }
+  return false;
+}
+
+const _kDiscoveryCityCenters = <(String, double, double)>[
+  ('Шанхай', 31.2304, 121.4737),
+  ('Шэньчжэнь', 22.5431, 114.0579),
+  ('Пекин', 39.9042, 116.4074),
+  ('Гуанчжоу', 23.1291, 113.2644),
+  ('Чэнду', 30.5728, 104.0668),
+];
+
+/// Infer a metro station label from a Chinese address; never use POI/business names.
+String _metroFromAddress(String address) {
+  final match = RegExp(r'([\u4e00-\u9fff0-9A-Za-z]+地铁站)').firstMatch(address);
+  return match?.group(1)?.trim() ?? '';
+}
+
 /// Fixed demo UUIDs from backend seed migrations — never treat as real listings.
 bool _isCommerceDemoBusinessId(String? id) =>
     id == kDemoTeaHouseId || id == kDemoWellnessId || id == kDemoCafeId;
@@ -61,6 +90,10 @@ abstract interface class DiscoveryRepository {
   ValueListenable<Set<String>> get savedIds;
   ValueListenable<Set<String>> get likedIds;
   ValueListenable<int> get revision;
+
+  /// True after the first [ensureLoaded] attempt finishes (success or failure).
+  bool get isLoaded;
+
   Future<void> ensureLoaded({bool force = false});
   void toggleSaved(String businessId);
   void toggleLiked(String businessId);
@@ -110,6 +143,9 @@ class DemoDiscoveryRepository implements DiscoveryRepository {
   ValueListenable<int> get revision => _revision;
 
   @override
+  bool get isLoaded => _loaded;
+
+  @override
   List<String> get cities => const ['Шанхай', 'Шэньчжэнь'];
 
   @override
@@ -127,6 +163,12 @@ class DemoDiscoveryRepository implements DiscoveryRepository {
     required double latitude,
     required double longitude,
   }) {
+    if (!_coordsNearPreferredCity(latitude, longitude)) {
+      _userLat = null;
+      _userLng = null;
+      _revision.value++;
+      return;
+    }
     _userLat = latitude;
     _userLng = longitude;
     _items = _withDistances(_items, userLat: latitude, userLng: longitude);
@@ -144,10 +186,9 @@ class DemoDiscoveryRepository implements DiscoveryRepository {
     final filtered = _items.where((item) {
       final cityMatchesFilter =
           city == null ||
-          item.city == city ||
-          item.city.toLowerCase().contains(city.toLowerCase()) ||
-          item.chineseAddress.toLowerCase().contains(city.toLowerCase()) ||
-          item.translatedAddress.toLowerCase().contains(city.toLowerCase());
+          cityMatches(item.city, city) ||
+          cityMatches(item.chineseAddress, city) ||
+          cityMatches(item.translatedAddress, city);
       final haystack = [
         item.name.ru,
         item.name.zhHans,
@@ -166,7 +207,11 @@ class DemoDiscoveryRepository implements DiscoveryRepository {
       preferredCity: city ?? DiscoveryPreferences.instance.city,
       preferredCategories: preferredCategories,
     );
-    if (_userLat == null || _userLng == null || needle.isNotEmpty) {
+    final localFix =
+        _userLat != null &&
+        _userLng != null &&
+        _coordsNearPreferredCity(_userLat!, _userLng!);
+    if (!localFix || needle.isNotEmpty) {
       return ranked;
     }
     return _withDistances(
@@ -260,6 +305,9 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
   ValueListenable<int> get revision => _revision;
 
   @override
+  bool get isLoaded => _loaded;
+
+  @override
   List<String> get cities => _cities;
 
   @override
@@ -304,8 +352,13 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
         _deriveFacetsFromItems();
       }
     }
-    if (_userLat != null && _userLng != null) {
+    if (_userLat != null &&
+        _userLng != null &&
+        _coordsNearPreferredCity(_userLat!, _userLng!)) {
       _items = _withDistances(_items, userLat: _userLat, userLng: _userLng);
+    } else {
+      _userLat = null;
+      _userLng = null;
     }
     _loaded = true;
     _revision.value++;
@@ -375,11 +428,18 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
   }
 
   Business _mapDirectoryRow(Map row) {
-    final name = (row['name'] ?? 'Бизнес').toString();
+    final publicName = (row['name'] ?? 'Бизнес').toString().trim();
+    final nameZh = _optionalString(row['nameZh']) ??
+        _optionalString(row['locationName']);
+    final nameEn = _optionalString(row['nameEn']);
     final description = (row['description'] ?? '').toString();
     final address = (row['address'] ?? '').toString();
-    final city = (row['city'] ?? 'Шанхай').toString();
+    final addressZh = _optionalString(row['addressZh']) ?? address;
+    final cityRaw = (row['city'] ?? 'Шанхай').toString();
+    final canonicalCity = canonicalizeDiscoveryCity(cityRaw);
+    final city = canonicalCity.isEmpty ? cityRaw : canonicalCity;
     final category = (row['category'] ?? 'Бизнес').toString();
+    final district = (row['district'] ?? '').toString().trim();
     final services = row['servicesCount'] is num
         ? (row['servicesCount'] as num).toInt()
         : 0;
@@ -393,16 +453,29 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       if (services > 0) 'Можно забронировать',
       if (catalogs > 0) 'Есть меню / каталог',
       if (coupons > 0) 'Есть купоны',
-      'Принимают иностранцев',
     ];
     final verification = switch ((row['verificationState'] ?? '').toString()) {
       'APPROVED' => VerificationStatus.verified,
       'PENDING' => VerificationStatus.pending,
       _ => VerificationStatus.unverified,
     };
+    final zh = nameZh ?? publicName;
+    final en = nameEn ?? publicName;
+    final paymentRaw = row['paymentMethods'];
+    final paymentMethods = paymentRaw is List
+        ? paymentRaw
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : const <String>['Alipay', 'WeChat Pay'];
+    final metroStored = _optionalString(row['metro']);
+    final metro = (metroStored != null && metroStored.isNotEmpty)
+        ? metroStored
+        : _metroFromAddress(addressZh);
+    final priceRange = _optionalString(row['priceRange']) ?? '¥¥';
     return Business(
       id: row['id'].toString(),
-      name: LocalizedText(ru: name, zhHans: name, en: name),
+      name: LocalizedText(ru: publicName, zhHans: zh, en: en),
       description: LocalizedText(
         ru: description.isEmpty ? 'Бизнес на платформе Ateno' : description,
         zhHans: description,
@@ -410,10 +483,10 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       ),
       category: category,
       city: city,
-      district: '',
-      chineseAddress: address,
+      district: district,
+      chineseAddress: addressZh,
       translatedAddress: address,
-      metro: row['locationName']?.toString() ?? '',
+      metro: metro,
       rating: (row['rating'] as num?)?.toDouble() ?? 0,
       reviewCount: (row['reviewCount'] as num?)?.toInt() ?? 0,
       likeCount: (row['likeCount'] as num?)?.toInt() ?? 0,
@@ -425,18 +498,35 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       clicks7d: (row['clicks7d'] as num?)?.toInt() ?? 0,
       converts7d: (row['converts7d'] as num?)?.toInt() ?? 0,
       velocity7d: (row['velocity7d'] as num?)?.toDouble() ?? 0,
-      priceRange: '¥¥',
+      priceRange: priceRange,
       distanceKm: 0,
       latitude: (row['latitude'] as num?)?.toDouble() ?? 31.2304,
       longitude: (row['longitude'] as num?)?.toDouble() ?? 121.4737,
-      openNow: true,
-      russianSpeaking: false,
-      englishSpeaking: true,
-      paymentMethods: const ['Alipay', 'WeChat Pay'],
+      openNow: row['openNow'] == true,
+      russianSpeaking: row['russianSpeaking'] == true,
+      englishSpeaking: row['englishSpeaking'] == true,
+      paymentMethods: paymentMethods.isEmpty
+          ? const ['Alipay', 'WeChat Pay']
+          : paymentMethods,
       tags: tags,
-      requirements: const BusinessRequirement(foreignersAccepted: true),
+      requirements: BusinessRequirement(
+        foreignersAccepted: true,
+        passportRequired: row['passportRequired'] == true,
+        chinesePhoneRequired: row['chinesePhoneRequired'] == true,
+        chineseIdRequired: row['chineseIdRequired'] == true,
+        reservationRequired: row['reservationRequired'] == true,
+      ),
       verification: verification,
+      phone: _optionalString(row['phone']),
+      telegramHandle: _optionalString(row['telegramHandle']),
+      whatsappNumber: _optionalString(row['whatsappNumber']),
+      wechatId: _optionalString(row['wechatId']),
     );
+  }
+
+  String? _optionalString(Object? value) {
+    final text = value?.toString().trim() ?? '';
+    return text.isEmpty ? null : text;
   }
 
   void _patchLikeCount(String businessId, int delta) {
@@ -460,10 +550,9 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
     final filtered = _items.where((item) {
       final cityMatchesFilter =
           city == null ||
-          item.city == city ||
-          item.city.toLowerCase().contains(city.toLowerCase()) ||
-          item.chineseAddress.toLowerCase().contains(city.toLowerCase()) ||
-          item.translatedAddress.toLowerCase().contains(city.toLowerCase());
+          cityMatches(item.city, city) ||
+          cityMatches(item.chineseAddress, city) ||
+          cityMatches(item.translatedAddress, city);
       final haystack = [
         item.name.ru,
         item.name.zhHans,
@@ -482,7 +571,11 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       preferredCity: city ?? DiscoveryPreferences.instance.city,
       preferredCategories: preferredCategories,
     );
-    if (_userLat == null || _userLng == null || needle.isNotEmpty) {
+    final localFix =
+        _userLat != null &&
+        _userLng != null &&
+        _coordsNearPreferredCity(_userLat!, _userLng!);
+    if (!localFix || needle.isNotEmpty) {
       return ranked;
     }
     return _withDistances(
@@ -507,8 +600,7 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
         'sort': 'ranked',
         'limit': '30',
       };
-      final cityFilter = (city ?? DiscoveryPreferences.instance.city).trim();
-      if (cityFilter.isNotEmpty) params['city'] = cityFilter;
+      // City is matched locally — API rows may use ZH/EN forms (e.g. 上海市).
       final categoryFilter = category?.trim();
       if (categoryFilter != null && categoryFilter.isNotEmpty) {
         params['category'] = categoryFilter;
@@ -520,6 +612,17 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
           .where((row) => !_isCommerceDemoBusinessId(row['id']?.toString()))
           .map(_mapDirectoryRow)
           .toList(growable: false);
+      final cityFilter = (city ?? DiscoveryPreferences.instance.city).trim();
+      if (cityFilter.isNotEmpty) {
+        items = items
+            .where(
+              (b) =>
+                  cityMatches(b.city, cityFilter) ||
+                  cityMatches(b.chineseAddress, cityFilter) ||
+                  cityMatches(b.translatedAddress, cityFilter),
+            )
+            .toList(growable: false);
+      }
       if (_userLat != null && _userLng != null) {
         items = _withDistances(items, userLat: _userLat, userLng: _userLng);
       }
@@ -544,6 +647,12 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
     required double latitude,
     required double longitude,
   }) {
+    if (!_coordsNearPreferredCity(latitude, longitude)) {
+      _userLat = null;
+      _userLng = null;
+      _revision.value++;
+      return;
+    }
     _userLat = latitude;
     _userLng = longitude;
     _items = _withDistances(_items, userLat: latitude, userLng: longitude);

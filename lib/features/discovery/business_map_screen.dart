@@ -355,6 +355,15 @@ class _MapPlaceCard extends StatelessWidget {
                           color: const Color(0xFF526666),
                         ),
                       ),
+                      if (business.metro.trim().isNotEmpty)
+                        Text(
+                          business.metro.trim(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.text.caption.copyWith(
+                            color: const Color(0xFF147F77),
+                          ),
+                        ),
                     ],
                   ),
                 ),

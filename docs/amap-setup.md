@@ -12,7 +12,8 @@ The app loads them at runtime from the AWS-hosted API:
 
 Those values come from the API task, which injects
 `AMAP_WEB_KEY` / `AMAP_SECURITY_CODE` from AWS Secrets Manager at container
-start. The server key (`AMAP_SERVER_KEY`) is never returned to clients.
+start. The Flutter app never talks to Secrets Manager itself — only to
+`/map/config`. The server key (`AMAP_SERVER_KEY`) is never returned to clients.
 
 Debug / `dev_preview` only: if the API is unavailable or returns `enabled:
 false`, the map may fall back to local `AMAP_WEB_KEY` / `AMAP_SECURITY_CODE`
@@ -41,16 +42,26 @@ Interactive map preview uses the JS API when `AMAP_WEB_KEY` (and optional
 searches via the server and can continue with textual address + coordinates.
 
 **Onboarding import:** `/onboarding/business` offers “Find your business on
-the map”. Flow: search → confirm/adjust marker → review profile → claim
-(pending admin review). Endpoints:
+the map”. Flow: search → confirm/adjust marker → review profile (claim
+checkbox inline). Endpoints:
 
 - `GET /api/v1/business/amap/poi/:poiId`
 - `POST /api/v1/business/amap/import`
 - `POST /api/v1/businesses/:id/confirm-import`
 - `POST /api/v1/businesses/:id/claim`
+- `POST /api/v1/businesses/:id/resolve-metro` — nearest subway via
+  `place/around` (`types=150500`)
 
 Import stores `amap_poi_id`, source metadata, and `claim_status` (default
-pending after submit). Profiles stay `verification_state=PENDING` until an
+pending after submit). On import the API also:
+
+- resolves `businesses.metro` from the nearest subway station
+- parses AMap `opentime` into `business_schedules` (defaults to 09:00–21:00
+  daily when hours are missing)
+- creates a default bookable service on the imported location
+- creates an active 10% first-booking welcome coupon
+
+Profiles stay `verification_state=PENDING` until an
 admin verifies them. Do not import AMap photos.
 
 **Product copy:** do not name AMap in end-user UI labels/descriptions. Keep

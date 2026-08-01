@@ -110,6 +110,10 @@ export type MockConversation = {
   last_message: string;
   peer_online: boolean;
   peer_last_seen_at: string;
+  pinned?: boolean;
+  pinned_at?: string | null;
+  archived?: boolean;
+  archived_at?: string | null;
 };
 
 export type MockNotification = {

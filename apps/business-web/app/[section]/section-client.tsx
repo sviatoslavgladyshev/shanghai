@@ -33,6 +33,7 @@ import { NotificationsPanel } from "@/components/notifications/notifications-pan
 import { ServicesPanel } from "@/components/services/services-panel";
 import { LocationsPanel } from "@/components/locations/locations-panel";
 import { CouponsPanel } from "@/components/coupons/coupons-panel";
+import { PostsPanel } from "@/components/posts/posts-panel";
 import { StaffPanel } from "@/components/staff/staff-panel";
 import { SettingsPanel } from "@/components/settings/settings-panel";
 import { SetupChecklistCard } from "@/components/onboarding/setup-checklist";
@@ -51,6 +52,7 @@ const REDESIGNED = new Set([
   "services",
   "locations",
   "coupons",
+  "posts",
   "catalog",
   "staff",
   "settings",
@@ -101,6 +103,7 @@ export function SectionClient({ section: sectionProp }: { section?: string }) {
       {section === "catalog" && <CatalogPanel enabled={authenticated} />}
       {section === "messages" && <MessagesPanel enabled={authenticated} />}
       {section === "coupons" && <CouponsPanel enabled={authenticated} />}
+      {section === "posts" && <PostsPanel enabled={authenticated} />}
       {section === "notifications" && (
         <NotificationsPanel enabled={authenticated} />
       )}

@@ -1,8 +1,10 @@
 import {describe,expect,it} from "vitest";
 import {platformAdminPermissions} from "./permissions.js";
 describe("platform administrator permissions",()=>{
- it("does not grant reviewer mutation access",()=>{
-  expect([...platformAdminPermissions.reviewer]).toEqual(["read"]);
+ it("allows reviewers to write verification but not platform admin management",()=>{
+  expect([...platformAdminPermissions.reviewer].sort()).toEqual(
+    ["business.verification.write", "read"].sort(),
+  );
  });
  it("limits support and reserves business suspension for super admin",()=>{
   expect(platformAdminPermissions.support.has("membership.write")).toBe(true);

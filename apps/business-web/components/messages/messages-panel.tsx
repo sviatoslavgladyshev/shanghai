@@ -25,6 +25,7 @@ import {
 } from "@/lib/api";
 import { useBusiness } from "@/lib/business-context";
 import { conversationDisplayName } from "@/lib/business-entities";
+import { messageTypeFromMime, normalizeChatMime } from "@/lib/chat-mime";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
@@ -48,17 +49,22 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
   const [uploadError, setUploadError] = useState("");
   const [attachOpen, setAttachOpen] = useState(false);
   const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const mediaInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const apiKind = kind === "UNREAD" ? "ALL" : kind;
 
   const conversations = useQuery({
-    queryKey: ["business", businessId, "conversations", apiKind],
+    queryKey: ["business", businessId, "conversations", apiKind, showArchived],
     queryFn: () =>
       apiFetch<Conversation[]>(
-        `/business/conversations?businessId=${businessId}&kind=${apiKind}`,
+        `/business/conversations?businessId=${businessId}&kind=${apiKind}&archived=${showArchived}`,
       ),
     enabled: enabled && !!businessId,
     refetchInterval: enabled && businessId ? 4000 : false,
@@ -130,6 +136,68 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
     refetchInterval: enabled ? 2500 : false,
   });
 
+  const conversationDetail = useQuery({
+    queryKey: ["business", businessId, "conversation", selected],
+    queryFn: () =>
+      apiFetch<Conversation>(`/business/conversations/${selected}`),
+    enabled: enabled && !!selected,
+    refetchInterval: enabled && selected ? 2000 : false,
+  });
+
+  const peerTyping = Boolean(conversationDetail.data?.peer_typing);
+  const typingSignalRef = useRef<{
+    debounce?: ReturnType<typeof setTimeout>;
+    idle?: ReturnType<typeof setTimeout>;
+    refresh?: ReturnType<typeof setInterval>;
+    active: boolean;
+  }>({ active: false });
+
+  useEffect(() => {
+    return () => {
+      const state = typingSignalRef.current;
+      if (state.debounce) clearTimeout(state.debounce);
+      if (state.idle) clearTimeout(state.idle);
+      if (state.refresh) clearInterval(state.refresh);
+      if (selected && state.active) {
+        void apiFetch(`/business/conversations/${selected}/typing`, {
+          method: "POST",
+          body: JSON.stringify({ typing: false }),
+        }).catch(() => undefined);
+      }
+    };
+  }, [selected]);
+
+  function signalTyping(typing: boolean) {
+    if (!selected) return;
+    typingSignalRef.current.active = typing;
+    void apiFetch(`/business/conversations/${selected}/typing`, {
+      method: "POST",
+      body: JSON.stringify({ typing }),
+    }).catch(() => undefined);
+  }
+
+  function handleDraftChange(value: string) {
+    setDraft(value);
+    const state = typingSignalRef.current;
+    if (state.debounce) clearTimeout(state.debounce);
+    if (state.idle) clearTimeout(state.idle);
+    const trimmed = value.trim();
+    if (!trimmed || editingId) {
+      if (state.refresh) clearInterval(state.refresh);
+      signalTyping(false);
+      return;
+    }
+    state.debounce = setTimeout(() => {
+      signalTyping(true);
+      if (state.refresh) clearInterval(state.refresh);
+      state.refresh = setInterval(() => signalTyping(true), 3000);
+    }, 400);
+    state.idle = setTimeout(() => {
+      if (state.refresh) clearInterval(state.refresh);
+      signalTyping(false);
+    }, 2000);
+  }
+
   const orderedMessages = useMemo(() => {
     return (messages.data ?? [])
       .slice()
@@ -142,6 +210,12 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
 
   const send = useMutation({
     mutationFn: async () => {
+      if (selected) {
+        void apiFetch(`/business/conversations/${selected}/typing`, {
+          method: "POST",
+          body: JSON.stringify({ typing: false }),
+        }).catch(() => undefined);
+      }
       if (editingId) {
         return apiFetch(
           `/business/conversations/${selected}/messages/${editingId}`,
@@ -205,7 +279,7 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
     setUploadError("");
     setAttachOpen(false);
     try {
-      const mimeType = file.type || "application/pdf";
+      const mimeType = normalizeChatMime(file);
       const presign = await apiFetch<{
         attachmentId: string;
         uploadUrl: string;
@@ -214,25 +288,20 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
         {
           method: "POST",
           body: JSON.stringify({
-            fileName: file.name,
+            fileName: file.name || `file.${mimeType.split("/")[1] || "bin"}`,
             mimeType,
             sizeBytes: file.size,
           }),
         },
       );
-      const put = await fetch(presign.uploadUrl, {
-        method: "PUT",
-        headers: { "content-type": mimeType },
-        body: file,
-      });
-      if (!put.ok) throw new Error("Не удалось загрузить файл");
-      const messageType = mimeType.startsWith("image/")
-        ? "IMAGE"
-        : mimeType.startsWith("video/")
-          ? "VIDEO"
-          : mimeType.startsWith("audio/")
-            ? "VOICE"
-            : "FILE";
+      if (!presign.uploadUrl.startsWith("mock://")) {
+        const put = await fetch(presign.uploadUrl, {
+          method: "PUT",
+          headers: { "content-type": mimeType },
+          body: file,
+        });
+        if (!put.ok) throw new Error("Не удалось загрузить файл");
+      }
       await apiFetch(
         `/business/conversations/${selected}/messages?businessId=${businessId}`,
         {
@@ -241,7 +310,7 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
             body: "",
             clientMessageId: crypto.randomUUID(),
             attachmentIds: [presign.attachmentId],
-            messageType,
+            messageType: messageTypeFromMime(mimeType),
           }),
         },
       );
@@ -262,6 +331,110 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
     const file = event.target.files?.[0];
     if (file) void uploadAttachment(file);
     event.currentTarget.value = "";
+  }
+
+  async function sendLocation() {
+    if (!selected || !businessId) return;
+    setAttachOpen(false);
+    setUploadError("");
+    try {
+      const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error("Геолокация недоступна в этом браузере"));
+          return;
+        }
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 12000,
+        });
+      });
+      await apiFetch(
+        `/business/conversations/${selected}/messages?businessId=${businessId}`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            body: JSON.stringify({
+              lat: position.coords.latitude,
+              lng: position.coords.longitude,
+              accuracy: position.coords.accuracy,
+              label: "Моя геолокация",
+            }),
+            clientMessageId: crypto.randomUUID(),
+            messageType: "LOCATION",
+          }),
+        },
+      );
+      void qc.invalidateQueries({ queryKey: ["messages", selected] });
+    } catch (error) {
+      setUploadError(
+        error instanceof Error ? error.message : "Не удалось отправить геолокацию",
+      );
+    }
+  }
+
+  async function toggleVoiceRecord() {
+    if (recording) {
+      mediaRecorderRef.current?.stop();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "audio/mp4";
+      const recorder = new MediaRecorder(stream, { mimeType });
+      mediaChunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) mediaChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+        setRecording(false);
+        setRecordingSeconds(0);
+        const blob = new Blob(mediaChunksRef.current, { type: mimeType });
+        const ext = mimeType.includes("webm") ? "webm" : "m4a";
+        const file = new File([blob], `voice-${Date.now()}.${ext}`, {
+          type: mimeType,
+        });
+        void uploadAttachment(file);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setRecordingSeconds(0);
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingSeconds((value) => value + 1);
+      }, 1000);
+    } catch (error) {
+      setUploadError(
+        error instanceof Error ? error.message : "Не удалось начать запись",
+      );
+    }
+  }
+
+  async function mutateInbox(
+    conversationId: string,
+    action: "pin" | "unpin" | "archive" | "unarchive" | "hide",
+  ) {
+    if (!businessId) return;
+    const method = action === "unpin" ? "DELETE" : "POST";
+    const path =
+      action === "unpin" || action === "pin"
+        ? `/business/conversations/${conversationId}/pin?businessId=${businessId}`
+        : action === "archive"
+          ? `/business/conversations/${conversationId}/archive?businessId=${businessId}`
+          : action === "unarchive"
+            ? `/business/conversations/${conversationId}/unarchive?businessId=${businessId}`
+            : `/business/conversations/${conversationId}/hide?businessId=${businessId}`;
+    await apiFetch(path, { method });
+    if (action === "hide" && selected === conversationId) {
+      setSelected(undefined);
+      setMobileShowThread(false);
+    }
+    void qc.invalidateQueries({
+      queryKey: ["business", businessId, "conversations"],
+    });
   }
 
   const selectedConversation = (conversations.data ?? []).find(
@@ -390,11 +563,24 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
               : undefined
           }
           mobileShowThread={mobileShowThread}
+          showArchived={showArchived}
           onKindChange={setKind}
           onSearchChange={setListSearch}
+          onShowArchivedChange={setShowArchived}
           onSelect={(id) => {
             setSelected(id);
             setMobileShowThread(true);
+          }}
+          onPin={(id, pinned) =>
+            void mutateInbox(id, pinned ? "unpin" : "pin")
+          }
+          onArchive={(id) =>
+            void mutateInbox(id, showArchived ? "unarchive" : "archive")
+          }
+          onHide={(id) => {
+            if (window.confirm("Удалить диалог из списка? Собеседник его сохранит.")) {
+              void mutateInbox(id, "hide");
+            }
           }}
           onRetry={() => void conversations.refetch()}
         />
@@ -418,9 +604,12 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
           uploadError={uploadError}
           attachOpen={attachOpen}
           sendPending={send.isPending}
+          peerTyping={peerTyping}
+          recording={recording}
+          recordingSeconds={recordingSeconds}
           mobileShowThread={mobileShowThread}
           onBack={() => setMobileShowThread(false)}
-          onDraftChange={setDraft}
+          onDraftChange={handleDraftChange}
           onCancelEdit={() => {
             setEditingId(undefined);
             setDraft("");
@@ -442,9 +631,10 @@ export function MessagesPanel({ enabled }: { enabled: boolean }) {
           }}
           onAttachOpenChange={setAttachOpen}
           onFileChange={onFileChange}
+          onPickLocation={() => void sendLocation()}
+          onToggleVoiceRecord={() => void toggleVoiceRecord()}
           mediaInputRef={mediaInputRef}
           fileInputRef={fileInputRef}
-          audioInputRef={audioInputRef}
         />
       </Card>
     </div>

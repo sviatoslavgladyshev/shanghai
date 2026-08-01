@@ -123,15 +123,65 @@ const Map<String, String> _kCityLabelsZh = {
   'Чэнду': '成都',
 };
 
+/// Aliases (any script/casing) → canonical Russian city id used in prefs.
+const Map<String, String> _kCityAliases = {
+  'шанхай': 'Шанхай',
+  'shanghai': 'Шанхай',
+  '上海': 'Шанхай',
+  '上海市': 'Шанхай',
+  'шэньчжэнь': 'Шэньчжэнь',
+  'shenzhen': 'Шэньчжэнь',
+  '深圳': 'Шэньчжэнь',
+  '深圳市': 'Шэньчжэнь',
+  'пекин': 'Пекин',
+  'beijing': 'Пекин',
+  '北京': 'Пекин',
+  '北京市': 'Пекин',
+  'гуанчжоу': 'Гуанчжоу',
+  'guangzhou': 'Гуанчжоу',
+  '广州': 'Гуанчжоу',
+  '广州市': 'Гуанчжоу',
+  'чэнду': 'Чэнду',
+  'chengdu': 'Чэнду',
+  '成都': 'Чэнду',
+  '成都市': 'Чэнду',
+};
+
 AppLanguage _activeLanguage([AppLanguage? language]) =>
     language ?? DiscoveryPreferences.instance.language;
 
+/// Maps API/prefs city strings (RU/EN/ZH, with or without 市) to a canonical id.
+String canonicalizeDiscoveryCity(String? raw) {
+  final trimmed = (raw ?? '').trim();
+  if (trimmed.isEmpty) return '';
+  final direct = _kCityAliases[trimmed.toLowerCase()] ?? _kCityAliases[trimmed];
+  if (direct != null) return direct;
+  for (final entry in _kCityAliases.entries) {
+    if (trimmed.contains(entry.key) ||
+        trimmed.toLowerCase().contains(entry.key)) {
+      return entry.value;
+    }
+  }
+  return trimmed;
+}
+
+bool discoveryCitiesMatch(String? a, String? b) {
+  final left = canonicalizeDiscoveryCity(a);
+  final right = canonicalizeDiscoveryCity(b);
+  if (left.isEmpty || right.isEmpty) return false;
+  if (left == right) return true;
+  final leftLower = left.toLowerCase();
+  final rightLower = right.toLowerCase();
+  return leftLower.contains(rightLower) || rightLower.contains(leftLower);
+}
+
 String discoveryCityLabel(String city, [AppLanguage? language]) {
+  final canonical = canonicalizeDiscoveryCity(city);
   final lang = _activeLanguage(language);
   return switch (lang) {
-    AppLanguage.en => _kCityLabelsEn[city] ?? city,
-    AppLanguage.zh => _kCityLabelsZh[city] ?? city,
-    AppLanguage.ru => city,
+    AppLanguage.en => _kCityLabelsEn[canonical] ?? canonical,
+    AppLanguage.zh => _kCityLabelsZh[canonical] ?? canonical,
+    AppLanguage.ru => canonical,
   };
 }
 

@@ -39,7 +39,8 @@ const NEARBY_KEYWORDS = "附近"; // Used only for initial suggestions when the 
 export function AmapBusinessSearch({ onSelect }: { onSelect: (result: MapSearchResult) => void }) {
   const t = useT();
   const [query, setQuery] = useState("");
-  const [cityId, setCityId] = useState<ChinaCityId | "">("");
+  // Default to Shanghai so Latin prefixes like "kirill" resolve via city-scoped AMap tips.
+  const [cityId, setCityId] = useState<ChinaCityId | "">("shanghai");
   const [position, setPosition] = useState<{ latitude: number; longitude: number }>();
   const [results, setResults] = useState<MapSearchResult[]>([]);
   const [loading, setLoading] = useState(false);

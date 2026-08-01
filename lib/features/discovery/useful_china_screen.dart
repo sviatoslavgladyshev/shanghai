@@ -6,14 +6,15 @@ class UsefulChinaScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
+    final strings = AppStrings.of(context);
     return ColoredBox(
       color: theme.background,
       child: SafeArea(
         bottom: false,
         child: Column(
           children: [
-            DiscoveryGlassHeader(
-              title: 'Полезно в Китае',
+            AppNavHeader(
+              title: strings.usefulChinaGuidesTitle,
               onBack: () => Navigator.pop(context),
             ),
             Expanded(
@@ -26,80 +27,91 @@ class UsefulChinaScreen extends StatelessWidget {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        HugeIcon(
-                          icon: HugeIcons.strokeRoundedBook02,
-                          color: theme.accent,
-                          size: 34,
+                        Container(
+                          width: 52,
+                          height: 52,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: theme.accent.withValues(
+                              alpha: theme.isDark ? 0.18 : 0.12,
+                            ),
+                          ),
+                          child: HugeIcon(
+                            icon: HugeIcons.strokeRoundedBook02,
+                            color: theme.accent,
+                            size: 26,
+                          ),
                         ),
                         const SizedBox(width: 14),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Практический гид',
-                                style: theme.text.sectionTitle,
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                'Короткие инструкции для оплаты, транспорта, '
-                                'связи, быта и сложных ситуаций.',
-                                style: theme.text.body,
-                              ),
-                            ],
+                          child: Text(
+                            strings.usefulChinaIntroBody,
+                            style: theme.text.body,
                           ),
                         ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 24),
-                  ..._guideGroups.map((group) {
-                    final articles = _guides
-                        .where(
-                          (article) =>
-                              group.articleTitles.contains(article.title),
-                        )
-                        .toList();
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 24),
-                      child: Column(
+                  Builder(
+                    builder: (context) {
+                      final guides = discoveryGuides(strings);
+                      return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              HugeIcon(
-                                icon: group.icon,
-                                color: theme.accent,
-                                size: 22,
-                              ),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Text(
-                                  group.title,
-                                  style: theme.text.title,
+                        children: discoveryGuideGroups(strings).map((group) {
+                          final articles = guides
+                              .where(
+                                (article) =>
+                                    group.articleIds.contains(article.id),
+                              )
+                              .toList();
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 24),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    HugeIcon(
+                                      icon: group.icon,
+                                      color: theme.accent,
+                                      size: 22,
+                                    ),
+                                    const SizedBox(width: 9),
+                                    Expanded(
+                                      child: Text(
+                                        group.title,
+                                        style: theme.text.title,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(group.description, style: theme.text.caption),
-                          const SizedBox(height: 10),
-                          ...articles.map(
-                            (article) => DiscoveryGlassListRow(
-                              icon: article.icon,
-                              label: article.title,
-                              onTap: () => Navigator.push(
-                                context,
-                                discoveryGlassPageRoute(
-                                  _GuideArticleScreen(article: article),
+                                const SizedBox(height: 4),
+                                Text(
+                                  group.description,
+                                  style: theme.text.caption,
                                 ),
-                              ),
+                                const SizedBox(height: 10),
+                                ...articles.map(
+                                  (article) => DiscoveryGlassListRow(
+                                    icon: article.icon,
+                                    label: article.title,
+                                    onTap: () => Navigator.push(
+                                      context,
+                                      discoveryGlassPageRoute(
+                                        _GuideArticleScreen(article: article),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
+                          );
+                        }).toList(),
+                      );
+                    },
+                  ),
                 ],
               ),
             ),
@@ -117,14 +129,15 @@ class _GuideArticleScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
+    final strings = AppStrings.of(context);
     return ColoredBox(
       color: theme.background,
       child: SafeArea(
         bottom: false,
         child: Column(
           children: [
-            DiscoveryGlassHeader(
-              title: 'Полезно в Китае',
+            AppNavHeader(
+              title: article.title,
               onBack: () => Navigator.pop(context),
             ),
             Expanded(
@@ -137,12 +150,19 @@ class _GuideArticleScreen extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        DiscoveryGlassSurface(
-                          radius: AppDimens.radiusFull,
-                          padding: const EdgeInsets.all(14),
+                        Container(
+                          width: 56,
+                          height: 56,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: theme.accent.withValues(
+                              alpha: theme.isDark ? 0.18 : 0.12,
+                            ),
+                          ),
                           child: HugeIcon(
                             icon: article.icon,
-                            size: 30,
+                            size: 28,
                             color: theme.accent,
                           ),
                         ),
@@ -219,7 +239,7 @@ class _GuideArticleScreen extends StatelessWidget {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Интерфейсы сервисов и требования могут меняться. Проверяйте условия непосредственно в официальном приложении или у поставщика услуги.',
+                            strings.usefulChinaDisclaimer,
                             style: theme.text.caption,
                           ),
                         ),
@@ -248,22 +268,36 @@ class _Tag extends StatelessWidget {
   final String text;
   const _Tag(this.text);
   @override
-  Widget build(BuildContext context) => DiscoveryGlassSurface(
-    radius: AppDimens.radiusFull,
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        HugeIcon(
-          icon: _tagIcon(text),
-          size: 13,
-          color: context.appTheme.textSecondary,
+  Widget build(BuildContext context) {
+    final theme = context.appTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.surfaceAlt.withValues(alpha: theme.isDark ? 0.72 : 0.92),
+        borderRadius: BorderRadius.circular(AppDimens.radiusFull),
+        border: Border.all(
+          color: theme.border.withValues(alpha: theme.isDark ? 0.55 : 0.7),
         ),
-        const SizedBox(width: 5),
-        Text(text, style: context.appTheme.text.caption.copyWith(fontSize: 10)),
-      ],
-    ),
-  );
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            HugeIcon(
+              icon: _tagIcon(text),
+              size: 13,
+              color: theme.textSecondary,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              text,
+              style: theme.text.caption.copyWith(fontSize: 10),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _InfoPanel extends StatelessWidget {
@@ -286,23 +320,31 @@ class _Requirement extends StatelessWidget {
   final bool value;
   const _Requirement(this.label, this.value);
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 5),
-    child: Row(
-      children: [
-        HugeIcon(
-          icon: value
-              ? HugeIcons.strokeRoundedCheckmarkCircle02
-              : HugeIcons.strokeRoundedCancel01,
-          size: 19,
-          color: value ? context.appTheme.success : context.appTheme.textMuted,
-        ),
-        const SizedBox(width: 8),
-        Expanded(child: Text(label)),
-        Text(value ? 'Да' : 'Нет', style: context.appTheme.text.label),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final strings = AppStrings.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          HugeIcon(
+            icon: value
+                ? HugeIcons.strokeRoundedCheckmarkCircle02
+                : HugeIcons.strokeRoundedCancel01,
+            size: 19,
+            color: value
+                ? context.appTheme.success
+                : context.appTheme.textMuted,
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label)),
+          Text(
+            value ? strings.yesLabel : strings.noLabel,
+            style: context.appTheme.text.label,
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _PaymentMethods extends StatelessWidget {
@@ -315,16 +357,26 @@ class _PaymentMethods extends StatelessWidget {
     runSpacing: 8,
     children: methods
         .map(
-          (method) => DiscoveryGlassSurface(
-            radius: AppDimens.radiusFull,
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _PaymentIcon(method: method),
-                const SizedBox(width: 7),
-                Text(method, style: context.appTheme.text.caption),
-              ],
+          (method) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: context.appTheme.surfaceAlt.withValues(
+                alpha: context.appTheme.isDark ? 0.72 : 0.92,
+              ),
+              borderRadius: BorderRadius.circular(AppDimens.radiusFull),
+              border: Border.all(
+                color: context.appTheme.border.withValues(alpha: 0.65),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _PaymentIcon(method: method),
+                  const SizedBox(width: 7),
+                  Text(method, style: context.appTheme.text.caption),
+                ],
+              ),
             ),
           ),
         )

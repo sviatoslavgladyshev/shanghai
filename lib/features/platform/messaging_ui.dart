@@ -201,6 +201,14 @@ class _ConversationListCardState extends State<ConversationListCard> {
                             ),
                           ),
                         ),
+                        if (c.pinned) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                            CupertinoIcons.pin,
+                            size: 15,
+                            color: t.textSecondary,
+                          ),
+                        ],
                         if (c.timeLabel.isNotEmpty) ...[
                           const SizedBox(width: 8),
                           Text(
@@ -497,6 +505,9 @@ class CompactChatComposer extends StatelessWidget {
   final VoidCallback onToggleAttach;
   final VoidCallback? onDismissAttach;
   final VoidCallback onSend;
+  final VoidCallback? onVoiceHoldStart;
+  final VoidCallback? onVoiceHoldEnd;
+  final bool recording;
   final Widget? attachTray;
   final Widget? pendingPreview;
 
@@ -510,6 +521,9 @@ class CompactChatComposer extends StatelessWidget {
     required this.showAttachTray,
     required this.onToggleAttach,
     required this.onSend,
+    this.onVoiceHoldStart,
+    this.onVoiceHoldEnd,
+    this.recording = false,
     this.editingLabel,
     this.onCancelEdit,
     this.onDismissAttach,
@@ -643,16 +657,26 @@ class CompactChatComposer extends StatelessWidget {
                     ),
                   ),
                 ),
-                _ComposerSendButton(
-                  semanticLabel: editing ? s.chatSaveEdit : s.chatSend,
-                  enabled: canSend && !sending,
-                  onTap: canSend && !sending
-                      ? () {
-                          if (showAttachTray) onDismissAttach?.call();
-                          onSend();
-                        }
-                      : null,
-                ),
+                if (controller.text.trim().isEmpty &&
+                    !canSend &&
+                    !editing &&
+                    onVoiceHoldStart != null)
+                  _ComposerMicButton(
+                    recording: recording,
+                    onLongPressStart: onVoiceHoldStart!,
+                    onLongPressEnd: onVoiceHoldEnd,
+                  )
+                else
+                  _ComposerSendButton(
+                    semanticLabel: editing ? s.chatSaveEdit : s.chatSend,
+                    enabled: canSend && !sending,
+                    onTap: canSend && !sending
+                        ? () {
+                            if (showAttachTray) onDismissAttach?.call();
+                            onSend();
+                          }
+                        : null,
+                  ),
               ],
             ),
           ),
@@ -851,6 +875,57 @@ class _ComposerSendButton extends StatelessWidget {
                       ? (t.isDark ? const Color(0xFF0B1220) : AppColors.white)
                       : t.textSecondary,
                 ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ComposerMicButton extends StatelessWidget {
+  const _ComposerMicButton({
+    required this.recording,
+    required this.onLongPressStart,
+    this.onLongPressEnd,
+  });
+
+  final bool recording;
+  final VoidCallback onLongPressStart;
+  final VoidCallback? onLongPressEnd;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.appTheme;
+    return Semantics(
+      button: true,
+      label: 'Удерживайте для записи',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPressStart: (_) {
+          HapticFeedback.mediumImpact();
+          onLongPressStart();
+        },
+        onLongPressEnd: (_) => onLongPressEnd?.call(),
+        onLongPressCancel: onLongPressEnd,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: recording ? t.destructive : t.glassControlOverlay,
+                border: Border.all(color: t.glassControlBorder, width: .75),
+              ),
+              child: HugeIcon(
+                icon: HugeIcons.strokeRoundedMic01,
+                size: 18,
+                color: recording ? AppColors.white : t.textPrimary,
               ),
             ),
           ),

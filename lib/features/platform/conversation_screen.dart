@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:hugeicons/hugeicons.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/theme/theme.dart';
@@ -221,10 +222,12 @@ class _ConversationScreenState extends State<ConversationScreen> {
                             child: BusinessChatTitlePill(
                               title: c.title,
                               initials: _titleInitials(c.title),
-                              presenceLabel: c.peerOnline
+                              presenceLabel: c.peerTyping
+                                  ? 'печатает…'
+                                  : c.peerOnline
                                   ? strings.chatOnline
                                   : c.presenceLabel,
-                              online: c.peerOnline,
+                              online: c.peerOnline || c.peerTyping,
                               onSecurityTap: () =>
                                   showEncryptionInfoSheet(context),
                               onTitleTap:
@@ -254,6 +257,7 @@ class _ConversationScreenState extends State<ConversationScreen> {
                         error: c.error,
                         messages: c.messages,
                         peerLastReadAt: c.peerLastReadAt,
+                        peerTyping: c.peerTyping,
                         onRetry: c.beginRetry,
                         onMessageLongPress: _onMessageLongPress,
                         onOpenLocation: _openLocation,
@@ -272,13 +276,104 @@ class _ConversationScreenState extends State<ConversationScreen> {
                     onToggleAttach: c.toggleAttachTray,
                     onDismissAttach: () => c.setShowAttachTray(false),
                     onSend: c.send,
+                    onVoiceHoldStart: c.startVoiceRecording,
+                    onVoiceHoldEnd: c.stopVoiceRecording,
+                    recording: c.recording,
                     pendingPreview: c.pending.isEmpty
                         ? null
-                        : Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'Вложений: ${c.pending.length}${c.recording ? ' · запись…' : ''}',
-                              style: t.text.caption,
+                        : SizedBox(
+                            height: 74,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: c.pending.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 8),
+                              itemBuilder: (context, index) {
+                                final attachment = c.pending[index];
+                                final image = attachment.mimeType.startsWith(
+                                  'image/',
+                                );
+                                return Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Container(
+                                      width: 74,
+                                      height: 74,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: t.muted,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: image
+                                          ? ClipRRect(
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                              child: Image.memory(
+                                                Uint8List.fromList(
+                                                  attachment.bytes,
+                                                ),
+                                                width: 74,
+                                                height: 74,
+                                                fit: BoxFit.cover,
+                                              ),
+                                            )
+                                          : Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                HugeIcon(
+                                                  icon:
+                                                      attachment.mimeType
+                                                          .startsWith('audio/')
+                                                      ? HugeIcons
+                                                            .strokeRoundedMic01
+                                                      : attachment.mimeType
+                                                            .startsWith(
+                                                              'video/',
+                                                            )
+                                                      ? HugeIcons
+                                                            .strokeRoundedVideo01
+                                                      : HugeIcons
+                                                            .strokeRoundedFile01,
+                                                  size: 22,
+                                                  color: t.textPrimary,
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Text(
+                                                  attachment.fileName,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: t.text.caption
+                                                      .copyWith(fontSize: 9),
+                                                ),
+                                              ],
+                                            ),
+                                    ),
+                                    Positioned(
+                                      right: -5,
+                                      top: -5,
+                                      child: GestureDetector(
+                                        onTap: () => c.removePending(index),
+                                        child: Container(
+                                          width: 22,
+                                          height: 22,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            color: t.destructive,
+                                          ),
+                                          child: const HugeIcon(
+                                            icon:
+                                                HugeIcons.strokeRoundedCancel01,
+                                            size: 14,
+                                            color: Color(0xFFFFFFFF),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
                     attachTray: AttachmentTray(

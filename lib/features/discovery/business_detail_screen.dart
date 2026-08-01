@@ -63,17 +63,21 @@ class _BusinessCardState extends State<BusinessCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    business.name.ru,
+                    business.name.resolve(),
                     style: theme.text.sectionTitle,
                     maxLines: 2,
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    business.name.zhHans,
-                    style: theme.text.caption.copyWith(
-                      color: theme.textPrimary,
+                  if (business.name.secondaryOriginal() != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      business.name.secondaryOriginal()!,
+                      style: theme.text.caption.copyWith(
+                        color: theme.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
+                  ],
                   const SizedBox(height: 7),
                   Text(
                     '★ ${business.rating} (${business.reviewCount})  ·  ♥ ${business.likeCount}  ·  ${business.priceRange}',
@@ -81,7 +85,13 @@ class _BusinessCardState extends State<BusinessCard> {
                   ),
                   const SizedBox(height: 5),
                   Text(
-                    '${business.district} · ${_formatDistanceKm(business.distanceKm)} · ${business.metro.split('·').first}',
+                    [
+                      if (business.district.trim().isNotEmpty) business.district,
+                      if (_formatDistanceKm(business.distanceKm).isNotEmpty)
+                        _formatDistanceKm(business.distanceKm),
+                      if (business.metro.trim().isNotEmpty)
+                        business.metro.split('·').first.trim(),
+                    ].join(' · '),
                     style: theme.text.caption,
                     maxLines: 1,
                   ),
@@ -116,7 +126,7 @@ class _BusinessReviewsSection extends StatefulWidget {
 class _BusinessReviewsSectionState extends State<_BusinessReviewsSection> {
   final _api = PlatformApi();
   late Future<List<Map<String, dynamic>>> _future;
-  int _draftRating = 5;
+  int _draftRating = 0;
   final _bodyController = TextEditingController();
   final _focusNode = FocusNode();
   bool _submitting = false;
@@ -126,6 +136,9 @@ class _BusinessReviewsSectionState extends State<_BusinessReviewsSection> {
   void initState() {
     super.initState();
     _future = _load();
+    _bodyController.addListener(() {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -148,6 +161,10 @@ class _BusinessReviewsSectionState extends State<_BusinessReviewsSection> {
 
   Future<void> _submit() async {
     if (_submitting) return;
+    if (_draftRating < 1) {
+      setState(() => _message = 'Выберите оценку');
+      return;
+    }
     setState(() {
       _submitting = true;
       _message = null;
@@ -165,6 +182,7 @@ class _BusinessReviewsSectionState extends State<_BusinessReviewsSection> {
       );
       _bodyController.clear();
       setState(() {
+        _draftRating = 0;
         _message = 'Отзыв сохранён';
         _future = _load();
       });
@@ -179,6 +197,7 @@ class _BusinessReviewsSectionState extends State<_BusinessReviewsSection> {
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
+    final hasReviewText = _bodyController.text.trim().isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -193,44 +212,137 @@ class _BusinessReviewsSectionState extends State<_BusinessReviewsSection> {
               Row(
                 children: List.generate(5, (index) {
                   final value = index + 1;
+                  final selected = value <= _draftRating;
                   return GestureDetector(
+                    behavior: HitTestBehavior.opaque,
                     onTap: () => setState(() => _draftRating = value),
                     child: Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: Text(
-                        value <= _draftRating ? '★' : '☆',
-                        style: theme.text.title.copyWith(color: theme.accent),
+                        selected ? '★' : '☆',
+                        style: TextStyle(
+                          fontSize: 30,
+                          height: 1,
+                          color: selected
+                              ? const Color(0xFFFBBF24)
+                              : theme.textMuted.withValues(alpha: 0.45),
+                        ),
                       ),
                     ),
                   );
                 }),
               ),
               const SizedBox(height: 10),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: theme.surfaceAlt,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: theme.surfaceAlt,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [
+                            if (!hasReviewText)
+                              IgnorePointer(
+                                child: Text(
+                                  'Write your review',
+                                  style: theme.text.body.copyWith(
+                                    color: theme.textMuted,
+                                  ),
+                                ),
+                              ),
+                            EditableText(
+                              controller: _bodyController,
+                              focusNode: _focusNode,
+                              style: theme.text.body,
+                              cursorColor: theme.accent,
+                              backgroundCursorColor: theme.surfaceAlt,
+                              maxLines: null,
+                              minLines: 1,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                  child: EditableText(
-                    controller: _bodyController,
-                    focusNode: _focusNode,
-                    style: theme.text.body,
-                    cursorColor: theme.accent,
-                    backgroundCursorColor: theme.surfaceAlt,
-                    maxLines: null,
+                  const SizedBox(width: 4),
+                  Builder(
+                    builder: (context) {
+                      final canSend = _draftRating >= 1 && !_submitting;
+                      return Semantics(
+                        button: true,
+                        label: 'Send review',
+                        enabled: canSend,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: canSend
+                              ? () {
+                                  HapticFeedback.lightImpact();
+                                  _submit();
+                                }
+                              : null,
+                          child: SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: Center(
+                              child: AnimatedOpacity(
+                                duration: const Duration(milliseconds: 120),
+                                opacity: canSend || _submitting ? 1 : 0.4,
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: canSend || _submitting
+                                        ? theme.textPrimary
+                                        : theme.textMuted
+                                            .withValues(alpha: 0.22),
+                                    boxShadow: canSend
+                                        ? [
+                                            BoxShadow(
+                                              color: theme.shadow
+                                                  .withValues(alpha: 0.18),
+                                              blurRadius: 8,
+                                              offset: const Offset(0, 3),
+                                            ),
+                                          ]
+                                        : null,
+                                  ),
+                                  child: _submitting
+                                      ? CustomLoader(
+                                          size: 16,
+                                          strokeWidth: 2,
+                                          color: theme.isDark
+                                              ? const Color(0xFF0B1220)
+                                              : AppColors.white,
+                                        )
+                                      : HugeIcon(
+                                          icon: HugeIcons.strokeRoundedSent,
+                                          size: 18,
+                                          color: canSend
+                                              ? (theme.isDark
+                                                  ? const Color(0xFF0B1220)
+                                                  : AppColors.white)
+                                              : theme.textSecondary,
+                                        ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              DiscoveryGlassButton(
-                label: _submitting ? 'Сохранение…' : 'Оставить отзыв',
-                icon: HugeIcons.strokeRoundedStar,
-                onTap: _submitting ? () {} : _submit,
+                ],
               ),
               if (_message != null) ...[
                 const SizedBox(height: 8),
@@ -340,9 +452,17 @@ class _BusinessCatalogSectionState extends State<_BusinessCatalogSection> {
     return '¥$formatted';
   }
 
+  String _catalogFileLabel(String mime) {
+    if (mime.contains('pdf')) return 'PDF';
+    if (mime.contains('sheet') || mime.contains('excel')) return 'Excel';
+    if (mime.contains('word') || mime.contains('msword')) return 'Word';
+    return 'Файл';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.appTheme;
+    final strings = AppStrings.of(context);
     return FutureBuilder<List<dynamic>>(
       future: _future,
       builder: (context, snapshot) {
@@ -388,10 +508,10 @@ class _BusinessCatalogSectionState extends State<_BusinessCatalogSection> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Меню пока не опубликовано', style: theme.text.title),
+                Text(strings.menuNotPublishedTitle, style: theme.text.title),
                 const SizedBox(height: 6),
                 Text(
-                  'Когда заведение добавит меню или прайс, он появится здесь.',
+                  strings.menuNotPublishedBody,
                   style: theme.text.caption,
                 ),
               ],
@@ -426,16 +546,65 @@ class _BusinessCatalogSectionState extends State<_BusinessCatalogSection> {
                       if (url == null || url.isEmpty) {
                         return const SizedBox.shrink();
                       }
-                      return ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: Image.network(
-                          url,
-                          width: 110,
-                          height: 110,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => ColoredBox(
-                            color: theme.surface,
-                            child: const SizedBox(width: 110, height: 110),
+                      final mime = photo is Map
+                          ? photo['mimeType']?.toString() ??
+                              photo['mime_type']?.toString() ??
+                              ''
+                          : '';
+                      final isImage =
+                          mime.isEmpty || mime.startsWith('image/');
+                      if (!isImage) {
+                        final label = _catalogFileLabel(mime);
+                        return GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => launchUrl(
+                            Uri.parse(url),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                          child: Container(
+                            width: 140,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: theme.surface,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: theme.border.withValues(alpha: 0.5),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(label, style: theme.text.label),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Открыть',
+                                  style: theme.text.caption.copyWith(
+                                    color: theme.accent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => launchUrl(
+                          Uri.parse(url),
+                          mode: LaunchMode.externalApplication,
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: Image.network(
+                            url,
+                            width: 110,
+                            height: 110,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => ColoredBox(
+                              color: theme.surface,
+                              child: const SizedBox(width: 110, height: 110),
+                            ),
                           ),
                         ),
                       );
@@ -570,13 +739,22 @@ class BusinessDetailScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 20),
-                      Text(business.name.ru, style: theme.text.screenTitle),
-                      const SizedBox(height: 5),
-                      Text(business.name.zhHans, style: theme.text.title),
-                      Text(business.name.en, style: theme.text.caption),
+                      Text(
+                        business.name.resolve(),
+                        style: theme.text.screenTitle,
+                      ),
+                      if (business.name.secondaryOriginal() != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          business.name.secondaryOriginal()!,
+                          style: theme.text.caption.copyWith(
+                            color: theme.textSecondary,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       Text(
-                        '★ ${business.rating} · ${business.reviewCount} отзывов · ♥ ${business.likeCount}${business.peerReviewCount > 0 ? ' · B2B ★ ${business.peerRating} (${business.peerReviewCount})' : ''} · ${business.openNow ? 'Открыто' : 'Закрыто'}',
+                        '★ ${business.rating} · ${strings.chatBusinessReviews(business.reviewCount)} · ♥ ${business.likeCount}${business.peerReviewCount > 0 ? ' · B2B ★ ${business.peerRating} (${business.peerReviewCount})' : ''} · ${business.openNow ? strings.openNowLabel : strings.closedNowLabel}',
                         style: theme.text.label.copyWith(
                           color: business.openNow
                               ? theme.success
@@ -584,20 +762,23 @@ class BusinessDetailScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 18),
-                      Text(business.description.ru, style: theme.text.body),
-                      const SizedBox(height: 16),
+                      Text(
+                        business.description.resolve(),
+                        style: theme.text.body,
+                      ),
+                      const SizedBox(height: 20),
                       Row(
                         children: [
                           Expanded(
                             child: DiscoveryGlassButton(
-                              label: 'Забронировать',
+                              label: strings.chatBusinessBook,
                               icon: HugeIcons.strokeRoundedCalendar01,
                               onTap: () => Navigator.push(
                                 context,
                                 platformRoute(
                                   BookingFlowScreen(
                                     businessId: business.id,
-                                    businessName: business.name.ru,
+                                    businessName: business.name.resolve(),
                                   ),
                                 ),
                               ),
@@ -606,14 +787,14 @@ class BusinessDetailScreen extends StatelessWidget {
                           const SizedBox(width: 8),
                           Expanded(
                             child: DiscoveryGlassButton(
-                              label: 'Написать бизнесу',
+                              label: strings.messageAction,
                               icon: HugeIcons.strokeRoundedMessageMultiple01,
                               onTap: () => Navigator.push(
                                 context,
                                 platformRoute(
                                   ConversationsScreen(
                                     businessId: business.id,
-                                    businessName: business.name.ru,
+                                    businessName: business.name.resolve(),
                                   ),
                                 ),
                               ),
@@ -622,20 +803,90 @@ class BusinessDetailScreen extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      DiscoveryGlassButton(
-                        label: 'Купоны заведения',
-                        icon: HugeIcons.strokeRoundedCoupon01,
-                        onTap: () => Navigator.push(
-                          context,
-                          platformRoute(
-                            CouponDiscoveryScreen(
-                              businessId: business.id,
-                              businessName: business.name.resolve(),
+                      Row(
+                        children: [
+                          if (business.phone != null) ...[
+                            Expanded(
+                              child: DiscoveryGlassButton(
+                                label: strings.callAction,
+                                icon: HugeIcons.strokeRoundedCall,
+                                onTap: () => launchUrl(
+                                  Uri(scheme: 'tel', path: business.phone!),
+                                  mode: LaunchMode.externalApplication,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Expanded(
+                            child: DiscoveryGlassButton(
+                              label: strings.couponsVenueTitle,
+                              icon: HugeIcons.strokeRoundedCoupon01,
+                              onTap: () => Navigator.push(
+                                context,
+                                platformRoute(
+                                  CouponDiscoveryScreen(
+                                    businessId: business.id,
+                                    businessName: business.name.resolve(),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
+                      if (_hasMessengerContacts(business)) ...[
+                        const SizedBox(height: 18),
+                        Text(strings.contactSection, style: theme.text.title),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (business.whatsappNumber != null)
+                              DiscoveryGlassButton(
+                                label: 'WhatsApp',
+                                icon: HugeIcons.strokeRoundedWhatsapp,
+                                onTap: () {
+                                  final digits = business.whatsappNumber!
+                                      .replaceAll(RegExp(r'[^\d+]'), '')
+                                      .replaceFirst('+', '');
+                                  ExternalLinkLauncher.open(
+                                    'https://wa.me/$digits',
+                                  );
+                                },
+                              ),
+                            if (business.telegramHandle != null)
+                              DiscoveryGlassButton(
+                                label: 'Telegram',
+                                icon: HugeIcons.strokeRoundedTelegram,
+                                onTap: () {
+                                  final raw = business.telegramHandle!.trim();
+                                  final uri = raw.startsWith('http')
+                                      ? raw
+                                      : 'https://t.me/${raw.replaceFirst(RegExp(r'^@'), '')}';
+                                  ExternalLinkLauncher.open(uri);
+                                },
+                              ),
+                            if (business.wechatId != null)
+                              DiscoveryGlassButton(
+                                label: 'WeChat',
+                                icon: HugeIcons.strokeRoundedWechat,
+                                onTap: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: business.wechatId!),
+                                  );
+                                  showDiscoveryMessage(
+                                    context,
+                                    'WeChat ID скопирован. Откройте WeChat и найдите контакт.',
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 22),
+                      _BusinessPostsSection(businessId: business.id),
                       _BusinessReviewsSection(business: business),
                       const SizedBox(height: 22),
                       _BusinessCatalogSection(businessId: business.id),
@@ -649,7 +900,7 @@ class BusinessDetailScreen extends StatelessWidget {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    'Адрес на китайском',
+                                    strings.chineseAddressLabel,
                                     style: theme.text.caption,
                                   ),
                                 ),
@@ -665,22 +916,28 @@ class BusinessDetailScreen extends StatelessWidget {
                               business.chineseAddress,
                               style: theme.text.title,
                             ),
-                            const SizedBox(height: 5),
-                            Text(
-                              business.translatedAddress,
-                              style: theme.text.body,
-                            ),
-                            const SizedBox(height: 10),
-                            Text(
-                              'Метро: ${business.metro}',
-                              style: theme.text.caption,
-                            ),
+                            if (business.translatedAddress.trim().isNotEmpty &&
+                                business.translatedAddress.trim() !=
+                                    business.chineseAddress.trim()) ...[
+                              const SizedBox(height: 5),
+                              Text(
+                                business.translatedAddress,
+                                style: theme.text.body,
+                              ),
+                            ],
+                            if (business.metro.trim().isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Text(
+                                '${strings.metroLabel}: ${business.metro}',
+                                style: theme.text.caption,
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             Row(
                               children: [
                                 Expanded(
                                   child: DiscoveryGlassButton(
-                                    label: 'Копировать',
+                                    label: strings.chatCopy,
                                     icon: HugeIcons.strokeRoundedCopy01,
                                     onTap: () {
                                       Clipboard.setData(
@@ -690,7 +947,7 @@ class BusinessDetailScreen extends StatelessWidget {
                                       );
                                       showDiscoveryMessage(
                                         context,
-                                        'Китайский адрес скопирован',
+                                        strings.chineseAddressCopied,
                                       );
                                     },
                                   ),
@@ -723,35 +980,31 @@ class BusinessDetailScreen extends StatelessWidget {
                       _InfoPanel(
                         children: [
                           _Requirement(
-                            'Принимают иностранцев',
-                            business.requirements.foreignersAccepted,
-                          ),
-                          _Requirement(
-                            'Нужен паспорт',
+                            strings.passportRequired,
                             business.requirements.passportRequired,
                           ),
                           _Requirement(
-                            'Нужен китайский номер',
+                            strings.chinesePhoneRequired,
                             business.requirements.chinesePhoneRequired,
                           ),
                           _Requirement(
-                            'Нужен китайский ID',
+                            strings.chineseIdRequired,
                             business.requirements.chineseIdRequired,
                           ),
                           _Requirement(
-                            'Говорят по-русски',
+                            strings.speaksRussian,
                             business.russianSpeaking,
                           ),
                           _Requirement(
-                            'Говорят по-английски',
+                            strings.speaksEnglish,
                             business.englishSpeaking,
                           ),
                           _Requirement(
-                            'Нужна предварительная бронь',
+                            strings.reservationRequired,
                             business.requirements.reservationRequired,
                           ),
                           const SizedBox(height: 8),
-                          Text('Способы оплаты', style: theme.text.label),
+                          Text(strings.paymentMethodsLabel, style: theme.text.label),
                           const SizedBox(height: 10),
                           _PaymentMethods(methods: business.paymentMethods),
                         ],
@@ -846,3 +1099,10 @@ class BusinessDetailScreen extends StatelessWidget {
     );
   }
 }
+
+bool _hasMessengerContacts(Business business) =>
+    (business.whatsappNumber != null &&
+        business.whatsappNumber!.trim().isNotEmpty) ||
+    (business.telegramHandle != null &&
+        business.telegramHandle!.trim().isNotEmpty) ||
+    (business.wechatId != null && business.wechatId!.trim().isNotEmpty);

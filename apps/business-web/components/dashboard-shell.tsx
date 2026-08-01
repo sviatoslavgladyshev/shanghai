@@ -2,14 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppSidebar } from "@/components/dashboard/app-sidebar";
 import { DashboardHeader } from "@/components/dashboard/dashboard-header";
 import { AppBootLoader } from "@/components/loading/app-boot-loader";
-import {
-  AppShellSkeleton,
-  type ShellSkeletonVariant,
-} from "@/components/loading/app-shell-skeleton";
 import { useAuth } from "@/lib/auth-context";
 import { isNetworkError, isUnrecoverableAuthError } from "@/lib/auth-utils";
 import { useBusiness } from "@/lib/business-context";
@@ -17,27 +13,9 @@ import { apiFetch, type Conversation, type Notification } from "@/lib/api";
 import { needsOwnerPersonName } from "@/lib/display-name";
 import { useT } from "@/lib/i18n";
 import { notificationDestination } from "@/lib/notification-destination";
+import { subscribeToWebPush } from "@/lib/web-push";
 import { cn } from "@/lib/utils";
-
-function skeletonVariantForPath(pathname: string): ShellSkeletonVariant {
-  const path = pathname.replace(/\/$/, "") || "/";
-  if (path.startsWith("/scan")) return "scanner";
-  if (path === "/" || path.startsWith("/overview")) return "overview";
-  if (path.startsWith("/messages")) return "generic";
-  if (
-    path.startsWith("/bookings") ||
-    path.startsWith("/calendar") ||
-    path.startsWith("/customers") ||
-    path.startsWith("/notifications") ||
-    path.startsWith("/availability")
-  ) {
-    return "table";
-  }
-  if (path.startsWith("/settings") || path.startsWith("/onboarding")) {
-    return "form";
-  }
-  return "generic";
-}
+import { Button } from "@/components/ui";
 
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const auth = useAuth();
@@ -45,9 +23,11 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const business = useBusiness();
   const t = useT();
+  const qc = useQueryClient();
   const id = business.activeBusinessId;
   const [toast, setToast] = useState<Notification | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [pushPrompt, setPushPrompt] = useState(false);
   const toastSeeded = useRef(false);
   const seenToastIds = useRef(new Set<string>());
   const toastBusinessId = useRef<string | undefined>(undefined);
@@ -55,6 +35,12 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [online, setOnline] = useState(
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
+  const [tabVisible, setTabVisible] = useState(
+    typeof document === "undefined"
+      ? true
+      : document.visibilityState !== "hidden",
+  );
+  const live = online && tabVisible;
 
   useEffect(() => {
     function onOnline() {
@@ -63,11 +49,16 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     function onOffline() {
       setOnline(false);
     }
+    function onVisibility() {
+      setTabVisible(document.visibilityState !== "hidden");
+    }
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
 
@@ -98,9 +89,14 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     queryKey: ["identity"],
     queryFn: () =>
       apiFetch<{
-        user: { email: string; displayName: string; lastName?: string | null };
+        user: {
+          email: string;
+          displayName: string;
+          lastName?: string | null;
+          avatarUrl?: string | null;
+        };
       }>("/me"),
-    enabled: auth.isAuthenticated && !auth.isLoading && online,
+    enabled: auth.isAuthenticated && !auth.isLoading && live,
     retry: (failureCount, error) => {
       if (failureCount >= 1) return false;
       if (isNetworkError(error) || isUnrecoverableAuthError(error)) return false;
@@ -110,22 +106,35 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     placeholderData: (previous) => previous,
   });
 
+  const needsPersonName =
+    Boolean(identity.data?.user) &&
+    needsOwnerPersonName({
+      displayName: identity.data!.user.displayName,
+      lastName: identity.data!.user.lastName,
+      email: identity.data!.user.email,
+    });
+
   useEffect(() => {
     if (!identity.data?.user || identity.isFetching) return;
-    const user = identity.data.user;
-    if (
-      !needsOwnerPersonName({
-        displayName: user.displayName,
-        lastName: user.lastName,
-        email: user.email,
-      })
-    ) {
-      return;
-    }
+    if (!needsPersonName) return;
+    // After name, send people without a business into business onboarding —
+    // never bounce through /settings or /overview (that flashes the shell).
+    const returnTo =
+      business.isLoading || business.businesses.length > 0
+        ? pathname || "/overview"
+        : "/onboarding/business";
     router.replace(
-      `/onboarding/name?returnTo=${encodeURIComponent(pathname || "/overview")}`,
+      `/onboarding/name?returnTo=${encodeURIComponent(returnTo)}`,
     );
-  }, [identity.data, identity.isFetching, router, pathname]);
+  }, [
+    identity.data,
+    identity.isFetching,
+    needsPersonName,
+    business.isLoading,
+    business.businesses.length,
+    router,
+    pathname,
+  ]);
 
   // Never auto-sign-out on a single failed /me — that kicked users out on refresh
   // during token races. Show the error screen with Retry / Sign in instead.
@@ -136,8 +145,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       apiFetch<{ count: number }>(
         `/business/notifications/unread-count?businessId=${id}`,
       ),
-    enabled: auth.isAuthenticated && !!id && online,
-    refetchInterval: auth.isAuthenticated && id && online ? 4000 : false,
+    enabled: auth.isAuthenticated && !!id && live,
+    refetchInterval: auth.isAuthenticated && id && live ? 4000 : false,
   });
 
   const latest = useQuery({
@@ -146,20 +155,20 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       apiFetch<Notification[]>(
         `/business/notifications?businessId=${id}&unread=true`,
       ),
-    enabled: auth.isAuthenticated && !!id && online,
-    refetchInterval: auth.isAuthenticated && id && online ? 5000 : false,
+    enabled: auth.isAuthenticated && !!id && live,
+    refetchInterval: auth.isAuthenticated && id && live ? 5000 : false,
   });
 
   const conversations = useQuery({
     queryKey: ["business", id, "conversations", "badge"],
     queryFn: () =>
       apiFetch<Conversation[]>(`/business/conversations?businessId=${id}`),
-    enabled: auth.isAuthenticated && !!id && online,
-    refetchInterval: auth.isAuthenticated && id && online ? 8000 : false,
+    enabled: auth.isAuthenticated && !!id && live,
+    refetchInterval: auth.isAuthenticated && id && live ? 8000 : false,
   });
 
   useEffect(() => {
-    if (!auth.isAuthenticated || !online) return;
+    if (!auth.isAuthenticated || !live) return;
     void apiFetch("/presence/heartbeat", {
       method: "POST",
       body: JSON.stringify({}),
@@ -171,7 +180,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       }).catch(() => undefined);
     }, 45000);
     return () => window.clearInterval(timer);
-  }, [auth.isAuthenticated, online]);
+  }, [auth.isAuthenticated, live]);
 
   useEffect(() => {
     if (toastBusinessId.current !== id) {
@@ -198,9 +207,19 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     seenToastIds.current.add(newest.id);
 
     const destination = notificationDestination(newest);
-    const destPath = destination.split("?")[0] ?? destination;
+    const conversationId =
+      typeof newest.data_json?.conversationId === "string"
+        ? newest.data_json.conversationId
+        : undefined;
+    const onOpenThread =
+      pathname.startsWith("/messages") &&
+      conversationId &&
+      (typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("conversationId") ===
+          conversationId
+        : false);
     if (
-      pathname.startsWith(destPath) ||
+      onOpenThread ||
       pathname.startsWith("/notifications") ||
       pathname.startsWith("/scan")
     ) {
@@ -208,29 +227,36 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     }
 
     setToast(newest);
+    void qc.invalidateQueries({ queryKey: ["business", id, "conversations"] });
     window.setTimeout(
       () =>
         setToast((current) => (current?.id === newest.id ? null : current)),
       7000,
     );
-  }, [latest.data, unread.data, pathname]);
+  }, [latest.data, unread.data, pathname, id, qc]);
+
+  useEffect(() => {
+    if (!auth.isAuthenticated || !live) return;
+    try {
+      if (window.localStorage.getItem("ateno.webPushPromptDismissed") === "1") return;
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") return;
+      setPushPrompt(true);
+    } catch {
+      // ignore storage failures
+    }
+  }, [auth.isAuthenticated, live]);
 
   // Keep the full-page shell skeleton until identity + active business are
   // ready. Do not paint the real dashboard with empty/zero placeholders.
   // Cached identity counts as ready even if a background refetch is failing
   // (e.g. offline) — that used to kick users to a fatal error screen.
   const identityReady = Boolean(identity.data);
-  const shellBootstrapping =
+  const awaitingGate =
     business.isLoading ||
-    (!identityReady &&
-      (identity.isLoading || identity.isPending || !identity.isSuccess)) ||
-    !business.activeBusiness ||
-    // First wave of shell badge data — wait so counts don't flash as 0.
-    // Offline: skip waiting on badge queries that never enable.
-    (Boolean(id) &&
-      online &&
-      ((unread.isLoading && unread.data === undefined) ||
-        (conversations.isLoading && conversations.data === undefined)));
+    !identityReady ||
+    needsPersonName ||
+    business.businesses.length === 0 ||
+    !business.activeBusinessId;
 
   if (auth.isLoading) {
     return (
@@ -275,15 +301,13 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (shellBootstrapping) {
-    return (
-      <AppShellSkeleton
-        variant={skeletonVariantForPath(pathname)}
-        message={t("shell.loadingBusiness")}
-      />
-    );
+  // Onboarding / business pick: never flash the dashboard chrome or skeleton.
+  if (awaitingGate) {
+    return <AppBootLoader active label={t("shell.loadingBusiness")} />;
   }
 
+  // Never replace the whole shell (sidebar/header/tour) with a skeleton while
+  // badge queries load — that remount wiped driver.js mid-tour and reset to step 1.
   const activeBusiness = business.activeBusiness!;
   const unreadCount = unread.data?.count ?? 0;
   const unreadMessages = (conversations.data ?? []).reduce(
@@ -300,6 +324,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         unreadMessages={unreadMessages}
         userEmail={identity.data?.user.email}
         userName={identity.data?.user.displayName}
+        userAvatarUrl={identity.data?.user.avatarUrl}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -329,6 +354,47 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
           {children}
         </main>
       </div>
+
+      {pushPrompt && !pathname.startsWith("/scan") ? (
+        <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-4 right-4 z-30 w-auto max-w-[22rem] rounded-xl border border-border bg-card p-4 shadow-lg sm:left-auto sm:right-5 sm:w-[min(100%-2rem,22rem)]">
+          <p className="m-0 text-sm font-semibold text-foreground">
+            Уведомления о сообщениях
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Включите push, чтобы не пропускать новые сообщения от клиентов.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              className="h-9 w-auto"
+              onClick={() => {
+                void subscribeToWebPush()
+                  .then(() => {
+                    window.localStorage.setItem("ateno.webPushPromptDismissed", "1");
+                    setPushPrompt(false);
+                  })
+                  .catch(() => {
+                    window.localStorage.setItem("ateno.webPushPromptDismissed", "1");
+                    setPushPrompt(false);
+                  });
+              }}
+            >
+              Включить
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-9 w-auto"
+              onClick={() => {
+                window.localStorage.setItem("ateno.webPushPromptDismissed", "1");
+                setPushPrompt(false);
+              }}
+            >
+              Позже
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {toast && !pathname.startsWith("/scan") ? (
         <div

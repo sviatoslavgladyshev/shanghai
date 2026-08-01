@@ -5,6 +5,7 @@ import { pool } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
 import { requireUser } from "../../plugins/auth.js";
 import { config } from "../../config.js";
+import { actorHasBusinessPermission } from "../commerce/support.js";
 
 const uuid = z.string().uuid();
 const shareTokenParam = z
@@ -237,6 +238,89 @@ function formatCouponExpiry(expiresAt: Date): string {
   }
 }
 
+type CouponShareRow = {
+  id: string;
+  business_id: string;
+  share_token: string | null;
+  title: unknown;
+  code: string | null;
+  status: string;
+  active: boolean;
+  discount_percentage: number | null;
+  discount_minor: number | null;
+  currency: string | null;
+  starts_at: Date | string;
+  expires_at: Date | string;
+  business_name: string;
+  business_status: string;
+};
+
+function couponNotFound(): never {
+  throw new ApiError(404, "COUPON_NOT_FOUND", "Coupon was not found.");
+}
+
+function isCouponPubliclyShareable(
+  coupon: {
+    active: boolean;
+    status: string;
+    business_status: string;
+    starts_at: Date | string;
+    expires_at: Date | string;
+  },
+  now = new Date(),
+): boolean {
+  const starts = toDate(coupon.starts_at);
+  const expires = toDate(coupon.expires_at);
+  return (
+    coupon.active === true &&
+    coupon.status === "ACTIVE" &&
+    coupon.business_status === "ACTIVE" &&
+    now >= starts &&
+    now < expires
+  );
+}
+
+async function loadCouponForShare(couponId: string): Promise<CouponShareRow | null> {
+  const existing = await pool.query<CouponShareRow>(
+    `SELECT c.id, c.business_id, c.share_token, c.title, c.code, c.status, c.active,
+            c.discount_percentage, c.discount_minor, c.currency, c.starts_at, c.expires_at,
+            biz.public_name AS business_name,
+            biz.status::text AS business_status
+       FROM coupons c
+       JOIN businesses biz ON biz.id = c.business_id
+      WHERE c.id = $1 AND c.deleted_at IS NULL`,
+    [couponId],
+  );
+  return existing.rows[0] ?? null;
+}
+
+/**
+ * Minting a share link requires authentication.
+ * Allowed when the actor manages the coupon's business, or the coupon is
+ * currently publicly active (same eligibility as the public coupon catalog).
+ * Codes are returned only to managers or for publicly active coupons.
+ */
+async function authorizeCouponShare(
+  request: Parameters<typeof requireUser>[0],
+  coupon: CouponShareRow,
+): Promise<{ canSeeCode: boolean }> {
+  const auth = requireUser(request);
+  const manages = await actorHasBusinessPermission(
+    pool,
+    auth.sub,
+    coupon.business_id,
+    "coupons.manage",
+  );
+  const publiclyShareable = isCouponPubliclyShareable(coupon);
+  if (!manages && !publiclyShareable) {
+    couponNotFound();
+  }
+  if (manages) {
+    return { canSeeCode: true };
+  }
+  return { canSeeCode: publiclyShareable };
+}
+
 export async function publicShareRoutes(app: FastifyInstance) {
   app.post("/bookings/:bookingId/share", async (request) => {
     const auth = requireUser(request);
@@ -313,74 +397,65 @@ export async function publicShareRoutes(app: FastifyInstance) {
     );
   });
 
-  app.post("/coupons/:couponId/share", async (request) => {
-    const { couponId } = z.object({ couponId: uuid }).parse(request.params);
-    const existing = await pool.query<{
-      id: string;
-      share_token: string | null;
-      title: unknown;
-      code: string | null;
-      discount_percentage: number | null;
-      discount_minor: number | null;
-      currency: string | null;
-      expires_at: Date | string;
-      business_name: string;
-    }>(
-      `SELECT c.id, c.share_token, c.title, c.code,
-              c.discount_percentage, c.discount_minor, c.currency, c.expires_at,
-              biz.public_name AS business_name
-         FROM coupons c
-         JOIN businesses biz ON biz.id = c.business_id
-        WHERE c.id = $1 AND c.deleted_at IS NULL`,
-      [couponId],
-    );
-    const coupon = existing.rows[0];
-    if (!coupon) {
-      throw new ApiError(404, "COUPON_NOT_FOUND", "Coupon was not found.");
-    }
-    let token = coupon.share_token;
-    if (!token) {
-      token = mintShareToken();
-      const updated = await pool.query<{ share_token: string }>(
-        `UPDATE coupons
-            SET share_token = $2,
-                share_token_created_at = now(),
-                updated_at = now()
-          WHERE id = $1 AND share_token IS NULL
-      RETURNING share_token`,
-        [couponId, token],
-      );
-      token = updated.rows[0]?.share_token ?? token;
-      if (!updated.rows[0]) {
-        const again = await pool.query<{ share_token: string | null }>(
-          `SELECT share_token FROM coupons WHERE id = $1`,
-          [couponId],
-        );
-        token = again.rows[0]?.share_token ?? token;
+  app.post(
+    "/coupons/:couponId/share",
+    {
+      // Abuse hook for share-token minting (tighter than the global budget).
+      config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+    },
+    async (request) => {
+      requireUser(request);
+      const { couponId } = z.object({ couponId: uuid }).parse(request.params);
+      const coupon = await loadCouponForShare(couponId);
+      if (!coupon) {
+        couponNotFound();
       }
-    }
-    const title = localizedText(coupon.title, "Купон Ateno");
-    const shareUrl = couponShareUrl(token);
-    const discountLabel = couponDiscountLabel(
-      coupon.discount_percentage,
-      coupon.discount_minor,
-      coupon.currency,
-    );
-    return {
-      data: {
-        token,
-        shareUrl,
-        shareText: couponShareText({
-          title,
-          businessName: coupon.business_name,
-          discountLabel,
-          code: coupon.code,
-          expiresLabel: formatCouponExpiry(toDate(coupon.expires_at)),
+      const { canSeeCode } = await authorizeCouponShare(request, coupon);
+      let token = coupon.share_token;
+      if (!token) {
+        token = mintShareToken();
+        const updated = await pool.query<{ share_token: string }>(
+          `UPDATE coupons
+              SET share_token = $2,
+                  share_token_created_at = now(),
+                  updated_at = now()
+            WHERE id = $1 AND share_token IS NULL
+        RETURNING share_token`,
+          [couponId, token],
+        );
+        token = updated.rows[0]?.share_token ?? token;
+        if (!updated.rows[0]) {
+          const again = await pool.query<{ share_token: string | null }>(
+            `SELECT share_token FROM coupons WHERE id = $1 AND deleted_at IS NULL`,
+            [couponId],
+          );
+          token = again.rows[0]?.share_token ?? token;
+        }
+      }
+      const title = localizedText(coupon.title, "Купон Ateno");
+      const shareUrl = couponShareUrl(token);
+      const discountLabel = couponDiscountLabel(
+        coupon.discount_percentage,
+        coupon.discount_minor,
+        coupon.currency,
+      );
+      const codeForShare = canSeeCode ? coupon.code : null;
+      return {
+        data: {
+          token,
           shareUrl,
-        }),
-      },
-    };
-  });
+          shareText: couponShareText({
+            title,
+            businessName: coupon.business_name,
+            discountLabel,
+            code: codeForShare,
+            expiresLabel: formatCouponExpiry(toDate(coupon.expires_at)),
+            shareUrl,
+          }),
+        },
+      };
+    },
+  );
 
   app.get("/public/coupons/:token", async (request) => {
     const { token } = z.object({ token: shareTokenParam }).parse(request.params);
@@ -390,6 +465,7 @@ export async function publicShareRoutes(app: FastifyInstance) {
       terms: unknown;
       type: string;
       status: string;
+      active: boolean;
       code: string | null;
       discount_percentage: number | null;
       discount_minor: number | null;
@@ -397,18 +473,20 @@ export async function publicShareRoutes(app: FastifyInstance) {
       starts_at: Date | string;
       expires_at: Date | string;
       business_name: string;
+      business_status: string;
     }>(
-      `SELECT c.title, c.description, c.terms, c.type, c.status, c.code,
+      `SELECT c.title, c.description, c.terms, c.type, c.status, c.active, c.code,
               c.discount_percentage, c.discount_minor, c.currency,
               c.starts_at, c.expires_at,
-              biz.public_name AS business_name
+              biz.public_name AS business_name,
+              biz.status::text AS business_status
          FROM coupons c
          JOIN businesses biz ON biz.id = c.business_id
         WHERE c.share_token = $1 AND c.deleted_at IS NULL`,
       [token],
     );
     const row = result.rows[0];
-    if (!row) {
+    if (!row || !isCouponPubliclyShareable(row)) {
       throw new ApiError(404, "SHARE_NOT_FOUND", "Shared coupon was not found.");
     }
     const title = localizedText(row.title, "Купон Ateno");
@@ -444,4 +522,6 @@ export const __testables = {
   couponDiscountLabel,
   mintShareToken,
   icsStamp,
+  isCouponPubliclyShareable,
+  authorizeCouponShare,
 };

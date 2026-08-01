@@ -20,12 +20,15 @@ async function processBatch(){
       try{
         const preference=(await client.query<any>("SELECT * FROM notification_preferences WHERE user_id=$1 AND notification_type IN ($2,'*') ORDER BY notification_type=$2 DESC LIMIT 1",[e.recipient_id,e.event_type])).rows[0];
         const tokens=await client.query<any>("SELECT * FROM device_tokens WHERE user_id=$1 AND active",[e.recipient_id]);
+        const subscriptions=await client.query<any>("SELECT * FROM web_push_subscriptions WHERE user_id=$1 AND active",[e.recipient_id]);
+        let deliveryAttempts=0;
         for(const token of tokens.rows){
           // Android beta delivery is deliberately polling-only. Never imply
           // background delivery by publishing Android tokens through SNS.
           if(token.platform!=="IOS")continue;
           const allowed=preference?.ios_push_enabled!==false;
           if(!allowed||!String(token.token).startsWith("arn:aws:sns:"))continue;
+          deliveryAttempts+=1;
           const d=await client.query<any>("INSERT INTO notification_deliveries(notification_id,channel,provider,device_token_id) VALUES($1,'IOS_PUSH','AWS_SNS',$2) ON CONFLICT DO NOTHING RETURNING id",[e.notification_id,token.id]);
           if(!d.rowCount)continue;
           try{
@@ -41,8 +44,8 @@ async function processBatch(){
             if(invalid)await client.query("UPDATE device_tokens SET active=false,updated_at=now() WHERE id=$1",[token.id]);
           }
         }
-        const subscriptions=await client.query<any>("SELECT * FROM web_push_subscriptions WHERE user_id=$1 AND active",[e.recipient_id]);
         if(preference?.web_push_enabled!==false&&process.env.VAPID_PRIVATE_KEY)for(const sub of subscriptions.rows){
+          deliveryAttempts+=1;
           const d=await client.query<any>("INSERT INTO notification_deliveries(notification_id,channel,provider,web_push_subscription_id) VALUES($1,'WEB_PUSH','VAPID',$2) ON CONFLICT DO NOTHING RETURNING id",[e.notification_id,sub.id]);
           if(!d.rowCount)continue;
           try{
@@ -53,6 +56,18 @@ async function processBatch(){
             await client.query("UPDATE notification_deliveries SET status=$2,attempt_count=1,last_attempt_at=now(),failed_at=now(),failure_code=$3,failure_reason=$4 WHERE id=$1",[d.rows[0].id,invalid?"PERMANENT_FAILURE":"RETRY",String(error?.statusCode??"WEB_PUSH_ERROR"),String(error?.message??error).slice(0,1000)]);
             if(invalid)await client.query("UPDATE web_push_subscriptions SET active=false,updated_at=now() WHERE id=$1",[sub.id]);
           }
+        }
+        if(deliveryAttempts===0){
+          console.warn(JSON.stringify({
+            level:"warn",
+            service:"notification-worker",
+            message:"notification_event_zero_deliveries",
+            eventId:e.id,
+            eventType:e.event_type,
+            recipientId:e.recipient_id,
+            iosTokens:tokens.rowCount,
+            webPushSubscriptions:subscriptions.rowCount,
+          }));
         }
         await client.query("UPDATE notification_events SET status='PROCESSED',processed_at=now(),attempt_count=attempt_count+1 WHERE id=$1",[e.id]);
       }catch(error:any){

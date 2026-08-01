@@ -31,6 +31,9 @@ class AppStrings {
     _ => ru,
   };
 
+  /// Shared triple for feature copy that lives outside [AppStrings] getters.
+  String tr(String ru, String en, String zh) => _t(ru, en, zh);
+
   String get home => _t('Главная', 'Home', '首页');
   String get places => _t('Места', 'Places', '地点');
   String get map => _t('Карта', 'Map', '地图');
@@ -44,12 +47,76 @@ class AppStrings {
   );
   String get nearby => _t('Рядом с вами', 'Near you', '附近');
   String get recommended => _t('Рекомендуем', 'Recommended', '推荐');
-  String get usefulInChina => _t('Полезно в Китае', 'Useful in China', '在中国实用');
+  String get usefulInChina =>
+      _t('Полезно в Китае', 'Useful in China', '在中国实用');
+  String get usefulChinaGuidesTitle =>
+      _t('Практические советы', 'Practical tips', '实用指南');
+  String get usefulChinaGuidesSubtitle => _t(
+    'Оплата, транспорт, связь и быт',
+    'Payments, transport, connectivity, and daily life',
+    '支付、出行、通讯与日常',
+  );
+  String usefulChinaGuidesCount(int count) => _t(
+    '$count коротких инструкций',
+    '$count short how-tos',
+    '$count 条实用说明',
+  );
+  String get usefulChinaIntroBody => _t(
+    'Короткие инструкции для оплаты, транспорта, связи, быта и сложных ситуаций.',
+    'Short how-tos for payments, transport, connectivity, daily life, and tricky situations.',
+    '支付、出行、通讯、日常与紧急情况的短指南。',
+  );
+  String get usefulChinaDisclaimer => _t(
+    'Интерфейсы сервисов и требования могут меняться. Проверяйте условия непосредственно в официальном приложении или у поставщика услуги.',
+    'App interfaces and requirements can change. Always confirm details in the official app or with the service provider.',
+    '服务界面和要求可能会变化。请以官方应用或服务提供方的说明为准。',
+  );
   String get foreignerInfo =>
-      _t('Важно для иностранцев', 'Important for visitors', '外籍人士须知');
-  String get route => _t('Построить маршрут', 'Get directions', '规划路线');
+      _t('Важно для посетителей', 'Important for visitors', '访客须知');
+  String get route => _t('Маршрут', 'Directions', '路线');
   String get showDriver =>
-      _t('Показать адрес водителю', 'Show address to driver', '给司机看地址');
+      _t('Водителю', 'For driver', '给司机');
+  String get chineseAddressLabel =>
+      _t('Адрес на китайском', 'Chinese address', '中文地址');
+  String get chineseAddressCopied =>
+      _t('Китайский адрес скопирован', 'Chinese address copied', '中文地址已复制');
+  String get tapAddressForMap => _t(
+    'Нажмите на адрес, чтобы открыть карту',
+    'Tap the address to open the map',
+    '点击地址打开地图',
+  );
+  String get metroLabel => _t('Метро', 'Metro', '地铁');
+  String get contactSection => _t('Связаться', 'Contact', '联系');
+  String get callAction => _t('Позвонить', 'Call', '电话');
+  String get messageAction => _t('Написать', 'Message', '发消息');
+  String get openNowLabel => _t('Открыто', 'Open', '营业中');
+  String get closedNowLabel => _t('Закрыто', 'Closed', '已打烊');
+  String get paymentMethodsLabel =>
+      _t('Способы оплаты', 'Payment methods', '支付方式');
+  String get speaksRussian =>
+      _t('Говорят по-русски', 'Russian spoken', '会说俄语');
+  String get speaksEnglish =>
+      _t('Говорят по-английски', 'English spoken', '会说英语');
+  String get passportRequired =>
+      _t('Нужен паспорт', 'Passport required', '需要护照');
+  String get chinesePhoneRequired =>
+      _t('Нужен китайский номер', 'Chinese phone required', '需要中国手机号');
+  String get chineseIdRequired =>
+      _t('Нужен китайский ID', 'Chinese ID required', '需要中国身份证');
+  String get reservationRequired => _t(
+    'Нужна предварительная бронь',
+    'Reservation required',
+    '需要预约',
+  );
+  String get menuNotPublishedTitle =>
+      _t('Меню пока не опубликовано', 'Menu not published yet', '菜单尚未发布');
+  String get menuNotPublishedBody => _t(
+    'Когда заведение добавит меню или прайс, он появится здесь.',
+    'When the venue adds a menu or price list, it will show up here.',
+    '商家添加菜单或价目表后将显示在这里。',
+  );
+  String get yesLabel => _t('Да', 'Yes', '是');
+  String get noLabel => _t('Нет', 'No', '否');
   String get save => _t('Сохранить', 'Save', '保存');
   String get savedAction => _t('Сохранено', 'Saved', '已保存');
 
@@ -328,6 +395,26 @@ class AppStrings {
   String get messagesRefresh => _t('Обновить', 'Refresh', '刷新');
   String get messagesExplorePlaces =>
       _t('Смотреть места', 'Browse places', '浏览地点');
+  String get messagesGuestTitle => _t(
+    'Войдите, чтобы писать бизнесам',
+    'Sign in to message businesses',
+    '登录后联系商家',
+  );
+  String get messagesGuestBody => _t(
+    'Переписка и уведомления доступны после входа. В гостевом режиме сообщения не синхронизируются.',
+    'Chats and notifications need an account. Guest mode can’t sync messages.',
+    '登录后可使用聊天与通知。游客模式无法同步消息。',
+  );
+  String get bookingsGuestTitle => _t(
+    'Войдите, чтобы видеть бронирования',
+    'Sign in to see your bookings',
+    '登录后查看预订',
+  );
+  String get bookingsGuestBody => _t(
+    'Подтверждения, QR и статус записей хранятся в аккаунте.',
+    'Confirmations, QR codes, and booking status live in your account.',
+    '确认信息、二维码和预订状态保存在账户中。',
+  );
   String get chatOnline => _t('в сети', 'online', '在线');
   String get chatOffline => _t('не в сети', 'offline', '离线');
   String get chatEmpty => _t(

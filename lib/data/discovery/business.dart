@@ -17,11 +17,27 @@ class LocalizedText {
   /// Resolves copy for the active (or provided) app language.
   String resolve([AppLanguage? language]) {
     final lang = language ?? DiscoveryPreferences.instance.language;
-    return switch (lang) {
+    final primary = switch (lang) {
       AppLanguage.en => en,
       AppLanguage.zh => zhHans,
       AppLanguage.ru => ru,
     };
+    final trimmed = primary.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    if (ru.trim().isNotEmpty) return ru.trim();
+    if (en.trim().isNotEmpty) return en.trim();
+    return zhHans.trim();
+  }
+
+  /// Original / map name under the preferred title when it differs (AMap-style).
+  String? secondaryOriginal([AppLanguage? language]) {
+    final primary = resolve(language);
+    if (primary.isEmpty) return null;
+    for (final candidate in [zhHans, en, ru]) {
+      final value = candidate.trim();
+      if (value.isNotEmpty && value != primary) return value;
+    }
+    return null;
   }
 }
 
@@ -73,6 +89,10 @@ class Business {
   final List<String> tags;
   final BusinessRequirement requirements;
   final VerificationStatus verification;
+  final String? phone;
+  final String? telegramHandle;
+  final String? whatsappNumber;
+  final String? wechatId;
 
   const Business({
     required this.id,
@@ -106,7 +126,17 @@ class Business {
     required this.tags,
     required this.requirements,
     this.verification = VerificationStatus.unverified,
+    this.phone,
+    this.telegramHandle,
+    this.whatsappNumber,
+    this.wechatId,
   });
+
+  bool get hasExternalContacts =>
+      (phone != null && phone!.trim().isNotEmpty) ||
+      (telegramHandle != null && telegramHandle!.trim().isNotEmpty) ||
+      (whatsappNumber != null && whatsappNumber!.trim().isNotEmpty) ||
+      (wechatId != null && wechatId!.trim().isNotEmpty);
 
   Business copyWith({
     double? rating,
@@ -121,6 +151,10 @@ class Business {
     int? converts7d,
     double? velocity7d,
     double? distanceKm,
+    String? phone,
+    String? telegramHandle,
+    String? whatsappNumber,
+    String? wechatId,
   }) {
     return Business(
       id: id,
@@ -154,6 +188,10 @@ class Business {
       tags: tags,
       requirements: requirements,
       verification: verification,
+      phone: phone ?? this.phone,
+      telegramHandle: telegramHandle ?? this.telegramHandle,
+      whatsappNumber: whatsappNumber ?? this.whatsappNumber,
+      wechatId: wechatId ?? this.wechatId,
     );
   }
 }

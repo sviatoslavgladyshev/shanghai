@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { pool, inTransaction } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
+import { resolveNearestMetroName } from "../../lib/business-metro.js";
 import { config } from "../../config.js";
 import {
   requireBusinessPermission,
@@ -10,6 +11,32 @@ import { requireUser } from "../../plugins/auth.js";
 
 const uuid = z.string().uuid();
 const localized = z.record(z.string(), z.string());
+
+async function syncBusinessMetroFromCoords(
+  businessId: string,
+  latitude: number | null | undefined,
+  longitude: number | null | undefined,
+) {
+  if (
+    latitude == null ||
+    longitude == null ||
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude)
+  ) {
+    return;
+  }
+  const metro = await resolveNearestMetroName(latitude, longitude);
+  if (!metro) return;
+  await pool.query(
+    `UPDATE businesses SET
+       metro=$2,
+       latitude=COALESCE(latitude,$3),
+       longitude=COALESCE(longitude,$4),
+       updated_at=now()
+     WHERE id=$1`,
+    [businessId, metro, latitude, longitude],
+  );
+}
 
 const serviceBody = z.object({
   businessId: uuid,
@@ -385,6 +412,11 @@ export async function businessInventoryRoutes(app: FastifyInstance) {
         ],
       )
     ).rows[0];
+    await syncBusinessMetroFromCoords(
+      body.businessId,
+      body.latitude,
+      body.longitude,
+    );
     return reply.code(201).send({ data: mapLocation(row) });
   });
 
@@ -433,6 +465,15 @@ export async function businessInventoryRoutes(app: FastifyInstance) {
     ).rows[0];
     if (!row) {
       throw new ApiError(404, "LOCATION_NOT_FOUND", "Location was not found.");
+    }
+    const lat =
+      body.latitude ??
+      (row.latitude == null ? null : Number(row.latitude));
+    const lng =
+      body.longitude ??
+      (row.longitude == null ? null : Number(row.longitude));
+    if (body.latitude != null || body.longitude != null) {
+      await syncBusinessMetroFromCoords(body.businessId, lat, lng);
     }
     return { data: mapLocation(row) };
   });

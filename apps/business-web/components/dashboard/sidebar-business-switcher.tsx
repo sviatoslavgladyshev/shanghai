@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
-import { Avatar, AvatarFallback, Separator } from "@/components/ui";
+import { Avatar, AvatarFallback, AvatarImage, Separator } from "@/components/ui";
 import { VerificationBadge } from "@/components/shared/verification-badge";
 import { useBusiness } from "@/lib/business-context";
 import { businessInitials, roleLabel } from "@/components/workspace/role-labels";
@@ -57,12 +57,20 @@ export function SidebarBusinessSwitcher({
       )}
     >
       {collapsed ? (
-        <span className="flex h-full w-full items-center justify-center text-xs font-semibold tracking-tight text-foreground">
-          {businessInitials(active.businessName)}
-        </span>
+        <Avatar className="h-10 w-10 rounded-xl border-0">
+          {active.logoUrl ? (
+            <AvatarImage src={active.logoUrl} alt="" className="rounded-xl" />
+          ) : null}
+          <AvatarFallback className="rounded-xl text-xs font-semibold tracking-tight">
+            {businessInitials(active.businessName)}
+          </AvatarFallback>
+        </Avatar>
       ) : (
         <>
           <Avatar className="h-9 w-9 rounded-lg">
+            {active.logoUrl ? (
+              <AvatarImage src={active.logoUrl} alt="" className="rounded-lg" />
+            ) : null}
             <AvatarFallback className="rounded-lg text-xs">
               {businessInitials(active.businessName)}
             </AvatarFallback>
@@ -127,6 +135,13 @@ export function SidebarBusinessSwitcher({
                 }}
               >
                 <Avatar className="h-8 w-8 rounded-lg">
+                  {item.logoUrl ? (
+                    <AvatarImage
+                      src={item.logoUrl}
+                      alt=""
+                      className="rounded-lg"
+                    />
+                  ) : null}
                   <AvatarFallback className="rounded-lg text-[11px]">
                     {businessInitials(item.businessName)}
                   </AvatarFallback>

@@ -79,16 +79,21 @@ export function isUnrecoverableAuthError(error: unknown): boolean {
   const haystack = `${name} ${code} ${message}`.toLowerCase();
   // Do NOT treat bare HTTP 401 or "token is unavailable" as instantly fatal —
   // offline / refresh races can produce those while the user is still logged in.
+  // AUTH_REQUIRED / INVALID_ACCESS_TOKEN from /me after Cognito wipe are fatal.
   return (
     name === "UserNotFoundException" ||
     name === "NotAuthorizedException" ||
     name === "UserUnAuthenticatedException" ||
+    code === "AUTH_REQUIRED" ||
+    code === "INVALID_ACCESS_TOKEN" ||
     haystack.includes("user does not exist") ||
     haystack.includes("auth_required") ||
+    haystack.includes("invalid_access_token") ||
     haystack.includes("no current user") ||
     haystack.includes("notauthorizedexception") ||
     haystack.includes("usernotfoundexception") ||
-    haystack.includes("invalid_grant")
+    haystack.includes("invalid_grant") ||
+    haystack.includes("session is no longer valid")
   );
 }
 

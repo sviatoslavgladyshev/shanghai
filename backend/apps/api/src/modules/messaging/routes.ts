@@ -15,24 +15,30 @@ import { scoreB2bPeer, sortByScoreDesc } from "../../lib/business-ranking.js";
 
 const uuid = z.string().uuid();
 const ONLINE_WINDOW_MS = 2 * 60 * 1000;
+const TYPING_TTL_MS = 6000;
 const MAX_ATTACHMENT_BYTES = 40 * 1024 * 1024;
+
+const ALLOWED_ATTACHMENT_MIMES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/mpeg",
+  "audio/aac",
+  "audio/x-m4a",
+  "audio/webm",
+  "audio/ogg",
+  "application/pdf",
+] as const;
 
 const attachmentInput = z.object({
   fileName: z.string().min(1).max(240),
-  mimeType: z.enum([
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "image/gif",
-    "video/mp4",
-    "video/quicktime",
-    "audio/mp4",
-    "audio/m4a",
-    "audio/mpeg",
-    "audio/aac",
-    "audio/x-m4a",
-    "application/pdf",
-  ]),
+  mimeType: z.enum(ALLOWED_ATTACHMENT_MIMES),
   sizeBytes: z.number().int().positive().max(MAX_ATTACHMENT_BYTES),
 });
 
@@ -43,6 +49,46 @@ function messageTypeFromMime(mime?: string | null) {
   if (mime.startsWith("audio/")) return "VOICE";
   if (mime === "application/pdf") return "FILE";
   return "TEXT";
+}
+
+function customerOwnerKey(userId: string) {
+  return `customer:${userId}`;
+}
+
+function businessOwnerKey(businessId: string) {
+  return `business:${businessId}`;
+}
+
+async function upsertInboxField(
+  conversationId: string,
+  ownerKey: string,
+  field: "pinned_at" | "archived_at" | "hidden_at",
+  value: Date | null,
+) {
+  const columns = {
+    pinned_at: field === "pinned_at" ? value : undefined,
+    archived_at: field === "archived_at" ? value : undefined,
+    hidden_at: field === "hidden_at" ? value : undefined,
+  };
+  await pool.query(
+    `INSERT INTO conversation_inbox_state(conversation_id, owner_key, pinned_at, archived_at, hidden_at, updated_at)
+     VALUES($1,$2,$3,$4,$5,now())
+     ON CONFLICT(conversation_id, owner_key) DO UPDATE SET
+       pinned_at=CASE WHEN $6 THEN excluded.pinned_at ELSE conversation_inbox_state.pinned_at END,
+       archived_at=CASE WHEN $7 THEN excluded.archived_at ELSE conversation_inbox_state.archived_at END,
+       hidden_at=CASE WHEN $8 THEN excluded.hidden_at ELSE conversation_inbox_state.hidden_at END,
+       updated_at=now()`,
+    [
+      conversationId,
+      ownerKey,
+      columns.pinned_at ?? null,
+      columns.archived_at ?? null,
+      columns.hidden_at ?? null,
+      field === "pinned_at",
+      field === "archived_at",
+      field === "hidden_at",
+    ],
+  );
 }
 
 async function customerConversation(id: string, userId: string) {
@@ -91,6 +137,36 @@ async function userPresence(userId: string) {
   return presencePayload(row);
 }
 
+async function isPeerTyping(conversationId: string, excludeUserId: string) {
+  const row = (
+    await pool.query(
+      `SELECT 1 FROM conversation_typing
+        WHERE conversation_id=$1
+          AND user_id<>$2
+          AND updated_at > now() - interval '6 seconds'
+        LIMIT 1`,
+      [conversationId, excludeUserId],
+    )
+  ).rows[0];
+  return Boolean(row);
+}
+
+async function setTyping(conversationId: string, userId: string, typing: boolean) {
+  if (typing) {
+    await pool.query(
+      `INSERT INTO conversation_typing(conversation_id, user_id, updated_at)
+       VALUES($1,$2,now())
+       ON CONFLICT(conversation_id, user_id) DO UPDATE SET updated_at=now()`,
+      [conversationId, userId],
+    );
+  } else {
+    await pool.query(
+      `DELETE FROM conversation_typing WHERE conversation_id=$1 AND user_id=$2`,
+      [conversationId, userId],
+    );
+  }
+}
+
 async function markMessagesRead(conversationId: string, readerId: string, peerReadAtColumn: "customer_last_read_at" | "business_last_read_at" | "peer_business_last_read_at") {
   await pool.query(`UPDATE conversations SET ${peerReadAtColumn}=now() WHERE id=$1`, [conversationId]);
   await pool.query(
@@ -121,18 +197,30 @@ export async function messagingRoutes(app: FastifyInstance) {
   app.get("/conversations", async (request) => {
     const auth = requireUser(request);
     await upsertPresence(auth.sub, true);
+    const q = z.object({
+      archived: z.coerce.boolean().optional().default(false),
+    }).parse(request.query ?? {});
+    const ownerKey = customerOwnerKey(auth.sub);
     const result = await pool.query(
       `SELECT c.*,
               b.public_name AS business_name,
               coalesce((SELECT count(*) FROM messages m WHERE m.conversation_id=c.id AND m.sender_id<>$1 AND m.deleted_at IS NULL AND m.sent_at>coalesce(c.customer_last_read_at,'epoch')),0)::int unread_count,
               (SELECT CASE WHEN m.deleted_at IS NOT NULL THEN 'Сообщение удалено' ELSE m.body END
                  FROM messages m WHERE m.conversation_id=c.id ORDER BY sequence_number DESC LIMIT 1) last_message,
-              c.business_last_read_at AS peer_last_read_at
+              c.business_last_read_at AS peer_last_read_at,
+              inbox.pinned_at,
+              inbox.archived_at,
+              inbox.hidden_at
          FROM conversations c
          JOIN businesses b ON b.id=c.business_id
+         LEFT JOIN conversation_inbox_state inbox
+           ON inbox.conversation_id=c.id AND inbox.owner_key=$2
         WHERE c.customer_id=$1 AND c.kind='CUSTOMER'
-        ORDER BY c.last_message_at DESC NULLS LAST`,
-      [auth.sub]
+          AND inbox.hidden_at IS NULL
+          AND (($3::boolean = true AND inbox.archived_at IS NOT NULL)
+            OR ($3::boolean = false AND inbox.archived_at IS NULL))
+        ORDER BY inbox.pinned_at DESC NULLS LAST, c.last_message_at DESC NULLS LAST`,
+      [auth.sub, ownerKey, q.archived]
     );
     const data = [];
     for (const row of result.rows) {
@@ -142,6 +230,8 @@ export async function messagingRoutes(app: FastifyInstance) {
         last_message: messagePreview(row.last_message),
         peer_online: presence.online,
         peer_last_seen_at: presence.lastSeenAt,
+        pinned: Boolean(row.pinned_at),
+        archived: Boolean(row.archived_at),
       });
     }
     return { data };
@@ -157,9 +247,10 @@ export async function messagingRoutes(app: FastifyInstance) {
       couponId: uuid.optional(),
       subject: z.string().max(200).optional(),
       category: z.string().max(60).default("GENERAL_INQUIRY"),
-      message: z.string().min(1).max(4000),
+      message: z.string().max(4000).optional().default(""),
       clientMessageId: z.string().min(8).max(100),
     }).parse(request.body);
+    const trimmed = body.message.trim();
     const row = await inTransaction(async (client) => {
       const existing = (await client.query<any>(
         `SELECT * FROM conversations
@@ -187,7 +278,7 @@ export async function messagingRoutes(app: FastifyInstance) {
                   coupon_id=coalesce($4, coupon_id),
                   subject=coalesce($5, subject),
                   status='AWAITING_BUSINESS',
-                  last_message_at=now(),
+                  last_message_at=coalesce(last_message_at, now()),
                   updated_at=now(),
                   closed_at=NULL
             WHERE id=$1`,
@@ -196,21 +287,27 @@ export async function messagingRoutes(app: FastifyInstance) {
         c = (await client.query<any>("SELECT * FROM conversations WHERE id=$1", [c.id])).rows[0];
       }
 
-      const message = (await client.query<any>(
-        "INSERT INTO messages(conversation_id,sender_id,sender_role,body,client_message_id,encryption_version) VALUES($1,$2,'CUSTOMER',$3,$4,1) RETURNING *",
-        [c.id, auth.sub, encryptMessageBody(body.message), body.clientMessageId]
-      )).rows[0];
-      await notifyBusinessMembers(client, {
-        type: "UNREAD_CUSTOMER_MESSAGE",
-        aggregateType: "CONVERSATION",
-        aggregateId: c.id,
-        actorId: auth.sub,
-        businessId: body.businessId,
-        locationId: body.locationId ?? c.location_id,
-        deduplicationKeyPrefix: `customer-message:${message.id}`,
-        deepLink: `/messages`,
-        payload: { conversationId: c.id, preview: body.message.slice(0, 120) },
-      });
+      if (trimmed.length > 0) {
+        const message = (await client.query<any>(
+          "INSERT INTO messages(conversation_id,sender_id,sender_role,body,client_message_id,encryption_version) VALUES($1,$2,'CUSTOMER',$3,$4,1) RETURNING *",
+          [c.id, auth.sub, encryptMessageBody(trimmed), body.clientMessageId]
+        )).rows[0];
+        await client.query(
+          "UPDATE conversations SET last_message_at=now(), updated_at=now() WHERE id=$1",
+          [c.id],
+        );
+        await notifyBusinessMembers(client, {
+          type: "UNREAD_CUSTOMER_MESSAGE",
+          aggregateType: "CONVERSATION",
+          aggregateId: c.id,
+          actorId: auth.sub,
+          businessId: body.businessId,
+          locationId: body.locationId ?? c.location_id,
+          deduplicationKeyPrefix: `customer-message:${message.id}`,
+          deepLink: `/messages?conversationId=${c.id}`,
+          payload: { conversationId: c.id, preview: trimmed.slice(0, 120) },
+        });
+      }
       return c;
     });
     return reply.code(201).send({ data: row });
@@ -227,7 +324,14 @@ export async function messagingRoutes(app: FastifyInstance) {
     await customerConversation(conversationId, auth.sub);
     await upsertPresence(auth.sub, true);
     const result = await messageRows(conversationId, query.afterSequence, query.beforeSequence, query.limit);
-    return { data: result.rows, meta: { nextCursor: result.rows.at(-1)?.sequence_number ?? null } };
+    const peerTyping = await isPeerTyping(conversationId, auth.sub);
+    return {
+      data: result.rows,
+      meta: {
+        nextCursor: result.rows.at(-1)?.sequence_number ?? null,
+        peer_typing: peerTyping,
+      },
+    };
   });
 
   app.get("/conversations/:conversationId/presence", async (request) => {
@@ -236,12 +340,24 @@ export async function messagingRoutes(app: FastifyInstance) {
     const c = await customerConversation(conversationId, auth.sub);
     await upsertPresence(auth.sub, true);
     const presence = await businessPresence(c.business_id);
+    const peerTyping = await isPeerTyping(conversationId, auth.sub);
     return {
       data: {
         ...presence,
+        peer_typing: peerTyping,
         peerLastReadAt: c.business_last_read_at,
       },
     };
+  });
+
+  app.post("/conversations/:conversationId/typing", async (request) => {
+    const auth = requireUser(request);
+    const { conversationId } = z.object({ conversationId: uuid }).parse(request.params);
+    const body = z.object({ typing: z.boolean() }).parse(request.body);
+    await customerConversation(conversationId, auth.sub);
+    await upsertPresence(auth.sub, true);
+    await setTyping(conversationId, auth.sub, body.typing);
+    return { data: { typing: body.typing } };
   });
 
   app.post("/conversations/:conversationId/messages", async (request, reply) => {
@@ -259,6 +375,7 @@ export async function messagingRoutes(app: FastifyInstance) {
       throw new ApiError(409, "CONVERSATION_NOT_WRITABLE", "Conversation cannot receive messages.");
     }
     await upsertPresence(auth.sub, true);
+    await setTyping(conversationId, auth.sub, false);
     const inferredType = body.messageType ?? (body.attachmentIds.length ? "IMAGE" : "TEXT");
     const encryptedBody = encryptMessageBody(body.body);
     const result = await inTransaction(async (client) => {
@@ -288,7 +405,7 @@ export async function messagingRoutes(app: FastifyInstance) {
         businessId: c.business_id,
         locationId: c.location_id,
         deduplicationKeyPrefix: `customer-message:${message.rows[0].id}`,
-        deepLink: `/messages`,
+        deepLink: `/messages?conversationId=${conversationId}`,
         payload: { conversationId, preview: messagePreview(body.body || "Вложение") },
       });
       return message;
@@ -344,6 +461,46 @@ export async function messagingRoutes(app: FastifyInstance) {
   app.post("/conversations/:conversationId/close", async (request) => customerState(request, "CLOSED"));
   app.post("/conversations/:conversationId/reopen", async (request) => customerState(request, "OPEN"));
 
+  app.post("/conversations/:conversationId/pin", async (request) => {
+    const auth = requireUser(request);
+    const { conversationId } = z.object({ conversationId: uuid }).parse(request.params);
+    await customerConversation(conversationId, auth.sub);
+    await upsertInboxField(conversationId, customerOwnerKey(auth.sub), "pinned_at", new Date());
+    return { data: { id: conversationId, pinned: true } };
+  });
+
+  app.delete("/conversations/:conversationId/pin", async (request) => {
+    const auth = requireUser(request);
+    const { conversationId } = z.object({ conversationId: uuid }).parse(request.params);
+    await customerConversation(conversationId, auth.sub);
+    await upsertInboxField(conversationId, customerOwnerKey(auth.sub), "pinned_at", null);
+    return { data: { id: conversationId, pinned: false } };
+  });
+
+  app.post("/conversations/:conversationId/archive", async (request) => {
+    const auth = requireUser(request);
+    const { conversationId } = z.object({ conversationId: uuid }).parse(request.params);
+    await customerConversation(conversationId, auth.sub);
+    await upsertInboxField(conversationId, customerOwnerKey(auth.sub), "archived_at", new Date());
+    return { data: { id: conversationId, archived: true } };
+  });
+
+  app.post("/conversations/:conversationId/unarchive", async (request) => {
+    const auth = requireUser(request);
+    const { conversationId } = z.object({ conversationId: uuid }).parse(request.params);
+    await customerConversation(conversationId, auth.sub);
+    await upsertInboxField(conversationId, customerOwnerKey(auth.sub), "archived_at", null);
+    return { data: { id: conversationId, archived: false } };
+  });
+
+  app.post("/conversations/:conversationId/hide", async (request) => {
+    const auth = requireUser(request);
+    const { conversationId } = z.object({ conversationId: uuid }).parse(request.params);
+    await customerConversation(conversationId, auth.sub);
+    await upsertInboxField(conversationId, customerOwnerKey(auth.sub), "hidden_at", new Date());
+    return { data: { id: conversationId, hidden: true } };
+  });
+
   app.get("/conversations/:conversationId", async (request) => {
     const auth = requireUser(request);
     const { conversationId } = z.object({ conversationId: uuid }).parse(request.params);
@@ -356,11 +513,13 @@ export async function messagingRoutes(app: FastifyInstance) {
       [conversationId]
     )).rows[0];
     const presence = await businessPresence(c.business_id);
+    const peerTyping = await isPeerTyping(conversationId, auth.sub);
     return {
       data: {
         ...(named ?? c),
         peer_online: presence.online,
         peer_last_seen_at: presence.lastSeenAt,
+        peer_typing: peerTyping,
       },
     };
   });
@@ -472,8 +631,10 @@ export async function messagingRoutes(app: FastifyInstance) {
       locationId: uuid.optional(),
       unread: z.coerce.boolean().optional(),
       kind: z.enum(["CUSTOMER", "B2B", "ALL"]).default("ALL"),
+      archived: z.coerce.boolean().optional().default(false),
     }).parse(request.query);
     await requireBusinessAccess(pool, request, q.businessId, q.locationId);
+    const ownerKey = businessOwnerKey(q.businessId);
     const result = await pool.query(
       `SELECT c.*,
               b.public_name AS business_name,
@@ -503,17 +664,25 @@ export async function messagingRoutes(app: FastifyInstance) {
                               ELSE c.peer_business_last_read_at END,
                          'epoch'))
                    )
-              ) AS unread_count
+              ) AS unread_count,
+              inbox.pinned_at,
+              inbox.archived_at,
+              inbox.hidden_at
          FROM conversations c
          JOIN businesses b ON b.id=c.business_id
          LEFT JOIN businesses pb ON pb.id=c.peer_business_id
          LEFT JOIN users u ON u.id=c.customer_id
+         LEFT JOIN conversation_inbox_state inbox
+           ON inbox.conversation_id=c.id AND inbox.owner_key=$5
         WHERE (c.business_id=$1 OR c.peer_business_id=$1)
           AND ($2::uuid IS NULL OR c.location_id=$2)
           AND ($3::conversation_status IS NULL OR c.status=$3)
           AND ($4='ALL' OR c.kind=$4)
-        ORDER BY c.last_message_at DESC NULLS LAST`,
-      [q.businessId, q.locationId ?? null, q.status ?? null, q.kind]
+          AND inbox.hidden_at IS NULL
+          AND (($6::boolean = true AND inbox.archived_at IS NOT NULL)
+            OR ($6::boolean = false AND inbox.archived_at IS NULL))
+        ORDER BY inbox.pinned_at DESC NULLS LAST, c.last_message_at DESC NULLS LAST`,
+      [q.businessId, q.locationId ?? null, q.status ?? null, q.kind, ownerKey, q.archived]
     );
     const data = [];
     for (const row of result.rows) {
@@ -529,6 +698,8 @@ export async function messagingRoutes(app: FastifyInstance) {
         last_message: messagePreview(row.last_message),
         peer_online: presence.online,
         peer_last_seen_at: presence.lastSeenAt,
+        pinned: Boolean(row.pinned_at),
+        archived: Boolean(row.archived_at),
       });
     }
     return { data: q.unread ? data.filter((x: any) => x.unread_count > 0) : data };
@@ -600,7 +771,7 @@ export async function messagingRoutes(app: FastifyInstance) {
         actorId: auth.sub,
         businessId: body.peerBusinessId,
         deduplicationKeyPrefix: `b2b-message:${message.id}`,
-        deepLink: `/messages`,
+        deepLink: `/messages?conversationId=${conversation.id}`,
         payload: { conversationId: conversation.id, preview: body.message.slice(0, 120), fromBusinessId: body.businessId },
       });
       return conversation;
@@ -625,6 +796,7 @@ export async function messagingRoutes(app: FastifyInstance) {
       throw new ApiError(409, "CONVERSATION_NOT_WRITABLE", "Conversation cannot receive messages.");
     }
     await upsertPresence(auth.sub, true);
+    await setTyping(conversationId, auth.sub, false);
     const inferredType = body.messageType ?? (body.attachmentIds.length ? "IMAGE" : "TEXT");
     const encryptedBody = encryptMessageBody(body.body);
     const result = await inTransaction(async (client) => {
@@ -659,7 +831,7 @@ export async function messagingRoutes(app: FastifyInstance) {
         actorId: auth.sub,
         businessId: peerId,
         deduplicationKeyPrefix: `b2b-message:${result.rows[0].id}`,
-        deepLink: `/messages`,
+        deepLink: `/messages?conversationId=${conversationId}`,
         payload: { conversationId, preview: messagePreview(body.body || "Вложение"), fromBusinessId: actingBusinessId },
       });
     } else {
@@ -739,11 +911,18 @@ export async function messagingRoutes(app: FastifyInstance) {
     await upsertPresence(auth.sub, true);
     let presence = { online: false, lastSeenAt: null as string | null };
     if (c.kind === "CUSTOMER" && c.customer_id) presence = await userPresence(c.customer_id);
+    else if (c.kind === "B2B") {
+      const acting = await resolveBusinessConversationAccess(request, c);
+      const peerId = c.business_id === acting ? c.peer_business_id : c.business_id;
+      if (peerId) presence = await businessPresence(peerId);
+    }
+    const peerTyping = await isPeerTyping(conversationId, auth.sub);
     return {
       data: {
         ...c,
         peer_online: presence.online,
         peer_last_seen_at: presence.lastSeenAt,
+        peer_typing: peerTyping,
       },
     };
   });
@@ -761,7 +940,26 @@ export async function messagingRoutes(app: FastifyInstance) {
     await resolveBusinessConversationAccess(request, c);
     await upsertPresence(auth.sub, true);
     const result = await messageRows(conversationId, q.afterSequence, q.beforeSequence, q.limit);
-    return { data: result.rows, meta: { nextCursor: result.rows.at(-1)?.sequence_number ?? null } };
+    const peerTyping = await isPeerTyping(conversationId, auth.sub);
+    return {
+      data: result.rows,
+      meta: {
+        nextCursor: result.rows.at(-1)?.sequence_number ?? null,
+        peer_typing: peerTyping,
+      },
+    };
+  });
+
+  app.post("/business/conversations/:conversationId/typing", async (request) => {
+    const auth = requireUser(request);
+    const { conversationId } = z.object({ conversationId: uuid }).parse(request.params);
+    const body = z.object({ typing: z.boolean() }).parse(request.body);
+    const c = (await pool.query<any>("SELECT * FROM conversations WHERE id=$1", [conversationId])).rows[0];
+    if (!c) throw new ApiError(404, "CONVERSATION_NOT_FOUND", "Conversation was not found.");
+    await resolveBusinessConversationAccess(request, c);
+    await upsertPresence(auth.sub, true);
+    await setTyping(conversationId, auth.sub, body.typing);
+    return { data: { typing: body.typing } };
   });
 
   app.post("/business/conversations/:conversationId/read", async (request) => {
@@ -804,6 +1002,38 @@ export async function messagingRoutes(app: FastifyInstance) {
     );
     return reply.code(201).send({ data: r.rows[0] });
   });
+
+  async function businessInboxMutation(
+    request: any,
+    field: "pinned_at" | "archived_at" | "hidden_at",
+    value: Date | null,
+    responseKey: string,
+    responseValue: boolean,
+  ) {
+    const { conversationId } = z.object({ conversationId: uuid }).parse(request.params);
+    const businessId = z.object({ businessId: uuid }).parse(request.query).businessId;
+    const c = (await pool.query<any>("SELECT * FROM conversations WHERE id=$1", [conversationId])).rows[0];
+    if (!c) throw new ApiError(404, "CONVERSATION_NOT_FOUND", "Conversation was not found.");
+    await resolveBusinessConversationAccess(request, c, businessId);
+    await upsertInboxField(conversationId, businessOwnerKey(businessId), field, value);
+    return { data: { id: conversationId, [responseKey]: responseValue } };
+  }
+
+  app.post("/business/conversations/:conversationId/pin", async (request) =>
+    businessInboxMutation(request, "pinned_at", new Date(), "pinned", true),
+  );
+  app.delete("/business/conversations/:conversationId/pin", async (request) =>
+    businessInboxMutation(request, "pinned_at", null, "pinned", false),
+  );
+  app.post("/business/conversations/:conversationId/archive", async (request) =>
+    businessInboxMutation(request, "archived_at", new Date(), "archived", true),
+  );
+  app.post("/business/conversations/:conversationId/unarchive", async (request) =>
+    businessInboxMutation(request, "archived_at", null, "archived", false),
+  );
+  app.post("/business/conversations/:conversationId/hide", async (request) =>
+    businessInboxMutation(request, "hidden_at", new Date(), "hidden", true),
+  );
 }
 
 async function resolveBusinessConversationAccess(
@@ -885,7 +1115,7 @@ async function messageRows(conversationId: string, after?: number, before?: numb
 }
 
 async function presignAttachment(conversationId: string, userId: string, input: z.infer<typeof attachmentInput>) {
-  const upload = await createUpload(input.mimeType, input.sizeBytes);
+  const upload = await createUpload(input.mimeType, input.sizeBytes, userId);
   const row = await pool.query(
     `INSERT INTO message_attachments(conversation_id,uploader_id,storage_key,file_name,mime_type,size_bytes)
      VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
@@ -910,7 +1140,7 @@ async function attachUploads(db: any, ids: string[], conversationId: string, use
     if (
       !head.ContentLength ||
       head.ContentLength > MAX_ATTACHMENT_BYTES ||
-      head.ContentLength !== Number(attachment.size_bytes)
+      Math.abs(head.ContentLength - Number(attachment.size_bytes)) > 1024
     ) {
       throw new ApiError(422, "INVALID_ATTACHMENT", "Attachment upload did not pass validation.");
     }

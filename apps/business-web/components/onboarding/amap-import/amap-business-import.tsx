@@ -9,12 +9,11 @@ import {
 import { useT } from "@/lib/i18n";
 import { AmapBusinessSearch } from "./amap-business-search";
 import { AmapLocationConfirmation } from "./amap-location-confirmation";
-import { BusinessClaimStep } from "./business-claim-step";
 import { BusinessImportReview } from "./business-import-review";
 import type { ImportDraft, MapPoi, MapSearchResult } from "./types";
 import { guessBusinessCategoryFromAmap } from "./amap-category";
 
-type Step = "search" | "confirm" | "review" | "claim";
+type Step = "search" | "confirm" | "review";
 
 type ImportResponse = {
   business: { id: string };
@@ -32,12 +31,30 @@ function errorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
-const IMPORT_DRAFT_STORAGE_KEY = "ateno.businessOnboarding.importDraft.v1";
-const IMPORT_STEP_STORAGE_KEY = "ateno.businessOnboarding.importStep.v1";
-const ALL_IMPORT_STEPS: Step[] = ["search", "confirm", "review", "claim"];
+const IMPORT_DRAFT_STORAGE_KEY = "ateno.businessOnboarding.importDraft.v2";
+const IMPORT_STEP_STORAGE_KEY = "ateno.businessOnboarding.importStep.v2";
+const LEGACY_DRAFT_KEYS = [
+  "ateno.businessOnboarding.importDraft.v1",
+] as const;
+const LEGACY_STEP_KEYS = [
+  "ateno.businessOnboarding.importStep.v1",
+] as const;
+const ALL_IMPORT_STEPS: Step[] = ["search", "confirm", "review"];
 
 function isValidStep(raw: unknown): raw is Step {
   return typeof raw === "string" && ALL_IMPORT_STEPS.includes(raw as Step);
+}
+
+function emptyOptionalFields() {
+  return {
+    nameEn: "",
+    descriptionRu: "",
+    telegramHandle: "",
+    whatsappNumber: "",
+    wechatId: "",
+    submitClaim: true,
+    claimEvidence: "",
+  };
 }
 
 export function AmapBusinessImport({
@@ -58,15 +75,34 @@ export function AmapBusinessImport({
   const [draft, setDraft] = useState<ImportDraft>();
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState("");
+  const [accountEmail, setAccountEmail] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiFetch<{ user: { email?: string } }>("/me")
+      .then((res) => {
+        if (cancelled) return;
+        const email = res.user?.email?.trim() ?? "";
+        if (email) setAccountEmail(email);
+      })
+      .catch(() => {
+        /* optional prefill */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Restore import progress after refresh.
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      const raw = localStorage.getItem(IMPORT_DRAFT_STORAGE_KEY);
+      const raw =
+        localStorage.getItem(IMPORT_DRAFT_STORAGE_KEY) ??
+        LEGACY_DRAFT_KEYS.map((key) => localStorage.getItem(key)).find(Boolean) ??
+        null;
       if (raw) {
         const restored = JSON.parse(raw) as ImportDraft;
-        // Best-effort migration for older drafts / partial restores.
         const restoredPoi = restored.poi ?? ({} as ImportDraft["poi"]);
         const fixedNameZh =
           restored.nameZh ||
@@ -80,10 +116,23 @@ export function AmapBusinessImport({
             restoredPoi.nameZh ?? restoredPoi.name,
           ) ||
           "";
-        setDraft({ ...restored, nameZh: fixedNameZh, category: fixedCategory });
+        setDraft({
+          ...emptyOptionalFields(),
+          ...restored,
+          nameZh: fixedNameZh,
+          nameRu: restored.nameRu || fixedNameZh,
+          category: fixedCategory,
+          contactEmail: restored.contactEmail || "",
+          telegramHandle: restored.telegramHandle || "",
+          whatsappNumber: restored.whatsappNumber || "",
+          wechatId: restored.wechatId || "",
+        });
       }
-      const rawStep = localStorage.getItem(IMPORT_STEP_STORAGE_KEY);
-      if (isValidStep(rawStep)) setStep(rawStep);
+      const rawStep =
+        localStorage.getItem(IMPORT_STEP_STORAGE_KEY) ??
+        LEGACY_STEP_KEYS.map((key) => localStorage.getItem(key)).find(Boolean);
+      if (rawStep === "claim") setStep("review");
+      else if (isValidStep(rawStep)) setStep(rawStep);
     } catch {
       // Ignore corrupted localStorage.
     }
@@ -109,11 +158,22 @@ export function AmapBusinessImport({
     }
   }, [step]);
 
+  useEffect(() => {
+    if (!accountEmail) return;
+    setDraft((current) => {
+      if (!current || current.contactEmail.trim()) return current;
+      return { ...current, contactEmail: accountEmail };
+    });
+  }, [accountEmail]);
+
   const clearStoredImportDraft = () => {
     if (typeof window === "undefined") return;
     try {
       localStorage.removeItem(IMPORT_DRAFT_STORAGE_KEY);
       localStorage.removeItem(IMPORT_STEP_STORAGE_KEY);
+      for (const key of [...LEGACY_DRAFT_KEYS, ...LEGACY_STEP_KEYS]) {
+        localStorage.removeItem(key);
+      }
     } catch {
       /* ignore */
     }
@@ -132,6 +192,7 @@ export function AmapBusinessImport({
           poi.categoryName ?? result.categoryName,
           poi.nameZh ?? result.nameZh ?? result.name,
         ) ?? null;
+      const nameZh = poi.nameZh || result.nameZh || result.name;
       setDraft({
         poi: {
           ...result,
@@ -142,18 +203,16 @@ export function AmapBusinessImport({
           address: poi.addressZh || result.address,
           latitude,
           longitude,
+          openingHours: poi.openingHours ?? null,
         },
         latitude,
         longitude,
         locationAdjustedByOwner: false,
-        nameRu: "",
-        nameZh: poi.nameZh || result.nameZh || result.name,
-        nameEn: "",
+        nameRu: nameZh,
+        nameZh,
         category: guessedCategory ?? "",
-        contactEmail: "",
-        descriptionRu: "",
-        submitClaim: true,
-        claimEvidence: "",
+        contactEmail: accountEmail,
+        ...emptyOptionalFields(),
       });
       setStep("confirm");
     } catch (err) {
@@ -176,7 +235,7 @@ export function AmapBusinessImport({
         method: "POST",
         body: JSON.stringify({
           poiId: draft.poi.amapPoiId || draft.poi.id,
-          nameRu: draft.nameRu.trim(),
+          nameRu: draft.nameRu.trim() || undefined,
           category: categoryValue,
           contactEmail: draft.contactEmail.trim(),
           countryRegion: "China",
@@ -190,6 +249,11 @@ export function AmapBusinessImport({
           claimEvidence: draft.claimEvidence.trim()
             ? { notes: draft.claimEvidence.trim(), method: "manual_review" }
             : undefined,
+          telegramHandle: draft.telegramHandle.trim() || undefined,
+          whatsappNumber: draft.whatsappNumber.trim() || undefined,
+          wechatId: draft.wechatId.trim() || undefined,
+          createWelcomeCoupon: true,
+          createDefaultService: true,
         }),
       });
       clearStoredImportDraft();
@@ -225,6 +289,7 @@ export function AmapBusinessImport({
             categoryName: draft.poi.categoryName,
             city: draft.poi.city,
             district: draft.poi.district,
+            openingHours: draft.poi.openingHours,
           }}
           onSearchAgain={() => setStep("search")}
           onConfirm={(latitude, longitude, adjusted) => {
@@ -243,14 +308,6 @@ export function AmapBusinessImport({
           draft={draft}
           onChange={(patch) => setDraft({ ...draft, ...patch })}
           onBack={() => setStep("confirm")}
-          onNext={() => setStep("claim")}
-        />
-      ) : null}
-      {step === "claim" ? (
-        <BusinessClaimStep
-          draft={draft}
-          onChange={(patch) => setDraft({ ...draft, ...patch })}
-          onBack={() => setStep("review")}
           onFinish={() => void finish()}
           importing={importing}
         />

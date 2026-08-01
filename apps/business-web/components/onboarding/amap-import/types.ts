@@ -45,7 +45,11 @@ export type MapPoi = {
 };
 
 export type ImportDraft = {
-  poi: MapSearchResult & { amapPoiId: string; addressZh?: string | null };
+  poi: MapSearchResult & {
+    amapPoiId: string;
+    addressZh?: string | null;
+    openingHours?: string | null;
+  };
   latitude: number;
   longitude: number;
   locationAdjustedByOwner: boolean;
@@ -55,6 +59,9 @@ export type ImportDraft = {
   category: string;
   contactEmail: string;
   descriptionRu: string;
+  telegramHandle: string;
+  whatsappNumber: string;
+  wechatId: string;
   submitClaim: boolean;
   claimEvidence: string;
 };

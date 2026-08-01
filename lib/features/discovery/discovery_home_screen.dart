@@ -13,6 +13,7 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
   String _query = '';
   List<Business>? _searchResults;
   bool _searchLoading = false;
+  bool _directoryReady = false;
   Timer? _searchDebounce;
   int _searchToken = 0;
 
@@ -25,10 +26,16 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
     _city = preferences.city;
     final repo = DiscoveryRepositories.current;
     repo.revision.addListener(_onDirectoryChanged);
-    repo.ensureLoaded();
     UserLocation.instance.addListener(_onLocationChanged);
     // Soft locate when permission already granted — no prompt on cold start.
     UserLocation.instance.locateIfPermitted();
+    unawaited(_bootstrapDirectory());
+  }
+
+  Future<void> _bootstrapDirectory() async {
+    await DiscoveryRepositories.current.ensureLoaded();
+    if (!mounted) return;
+    setState(() => _directoryReady = true);
   }
 
   void _onDirectoryChanged() {
@@ -125,11 +132,20 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
     final recommended = searching
         ? const <Business>[]
         : results.take(8).toList();
+    final directoryLoading =
+        !_directoryReady && !DiscoveryRepositories.current.isLoaded;
     return ColoredBox(
       color: theme.background,
       child: SafeArea(
         bottom: false,
-        child: ListView(
+        child: directoryLoading
+            ? Center(
+                child: CustomLoader(
+                  size: 36,
+                  color: theme.textPrimary.withValues(alpha: 0.72),
+                ),
+              )
+            : ListView(
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 132),
           children: [
@@ -145,7 +161,10 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
                         onTap: () => _selectCity(context),
                         child: Row(
                           children: [
-                            Text(_city, style: theme.text.screenTitle),
+                            Text(
+                              discoveryCityLabel(_city),
+                              style: theme.text.screenTitle,
+                            ),
                             const SizedBox(width: 6),
                             CompositedTransformTarget(
                               link: _cityMenuLink,
@@ -173,6 +192,7 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
               onChanged: _onQueryChanged,
             ),
             const SizedBox(height: 24),
+            _WhatsOnSection(city: _city),
             _SectionTitle('Популярные категории'),
             const SizedBox(height: 12),
             Builder(
@@ -239,67 +259,89 @@ class _DiscoveryHomeScreenState extends State<DiscoveryHomeScreen> {
             const SizedBox(height: 16),
             _SectionTitle(strings.usefulInChina),
             const SizedBox(height: 12),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => Navigator.push(
-                context,
-                discoveryGlassPageRoute(const UsefulChinaScreen()),
-              ),
-              child: DiscoveryGlassSurface(
-                radius: discoveryGlassCardRadius,
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+            Builder(
+              builder: (context) {
+                final guides = discoveryGuides(strings);
+                final groups = discoveryGuideGroups(strings);
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.push(
+                    context,
+                    discoveryGlassPageRoute(const UsefulChinaScreen()),
+                  ),
+                  child: DiscoveryGlassSurface(
+                    radius: discoveryGlassCardRadius,
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        DiscoveryGlassSurface(
-                          radius: AppDimens.radiusFull,
-                          padding: const EdgeInsets.all(12),
-                          child: HugeIcon(
-                            icon: HugeIcons.strokeRoundedDiscoverCircle,
-                            color: theme.accent,
-                            size: 27,
-                          ),
-                        ),
-                        const SizedBox(width: 13),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Гид по жизни и поездкам',
-                                style: theme.text.title,
+                        Row(
+                          children: [
+                            Container(
+                              width: 52,
+                              height: 52,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: theme.accent.withValues(
+                                  alpha: theme.isDark ? 0.18 : 0.12,
+                                ),
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                '${_guides.length} практических инструкций',
-                                style: theme.text.caption,
+                              child: HugeIcon(
+                                icon: HugeIcons.strokeRoundedBook02,
+                                color: theme.accent,
+                                size: 26,
                               ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(width: 13),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    strings.usefulChinaGuidesTitle,
+                                    style: theme.text.title,
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    strings.usefulChinaGuidesSubtitle,
+                                    style: theme.text.caption,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    strings.usefulChinaGuidesCount(
+                                      guides.length,
+                                    ),
+                                    style: theme.text.caption.copyWith(
+                                      color: theme.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            HugeIcon(
+                              icon: HugeIcons.strokeRoundedArrowRight01,
+                              color: theme.textSecondary,
+                            ),
+                          ],
                         ),
-                        HugeIcon(
-                          icon: HugeIcons.strokeRoundedArrowRight01,
-                          color: theme.textSecondary,
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 7,
+                          runSpacing: 7,
+                          children: groups
+                              .map(
+                                (group) => _Tag(
+                                  '${group.title} · ${group.articleIds.length}',
+                                ),
+                              )
+                              .toList(),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 7,
-                      runSpacing: 7,
-                      children: _guideGroups
-                          .map(
-                            (group) => _Tag(
-                              '${group.title} · ${group.articleTitles.length}',
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
           ],
         ),

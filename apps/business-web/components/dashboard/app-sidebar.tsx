@@ -28,6 +28,7 @@ type AppSidebarProps = {
   unreadMessages: number;
   userEmail?: string;
   userName?: string;
+  userAvatarUrl?: string | null;
 };
 
 export function AppSidebar({
@@ -37,6 +38,7 @@ export function AppSidebar({
   unreadMessages,
   userEmail,
   userName,
+  userAvatarUrl,
 }: AppSidebarProps) {
   const pathname = usePathname();
   const business = useBusiness();
@@ -235,7 +237,11 @@ export function AppSidebar({
               <p className="truncate text-xs text-muted-foreground">{userEmail || "—"}</p>
             </div>
           ) : null}
-          <AccountMenu email={userEmail} displayName={userName} />
+          <AccountMenu
+            email={userEmail}
+            displayName={userName}
+            avatarUrl={userAvatarUrl}
+          />
         </div>
       </div>
     </aside>

@@ -101,7 +101,8 @@ class CouponSummary {
     final percentageRaw = j['discount_percentage'] ?? j['discountPercentage'];
     final minorRaw = j['discount_minor'] ?? j['discountMinor'];
     final minSpend = j['minimum_spend_minor'] ?? j['minimumSpendMinor'];
-    final maxDiscount = j['maximum_discount_minor'] ?? j['maximumDiscountMinor'];
+    final maxDiscount =
+        j['maximum_discount_minor'] ?? j['maximumDiscountMinor'];
     final perCustomer = j['per_customer_limit'] ?? j['perCustomerLimit'];
     final totalLimit = j['total_redemption_limit'] ?? j['totalRedemptionLimit'];
     final startsRaw = j['starts_at'] ?? j['startsAt'];
@@ -113,7 +114,8 @@ class CouponSummary {
       title: j['title'],
       status: (j['status'] ?? 'ACTIVE').toString(),
       expiresAt: DateTime.parse(j['expires_at'].toString()),
-      claimed: j['claimed'] == true ||
+      claimed:
+          j['claimed'] == true ||
           (j['claim_status'] ?? j['claimStatus']) != null,
       discountPercentage: percentageRaw == null
           ? null
@@ -381,6 +383,8 @@ class ConversationSummary {
   final String? businessId, businessName, subject;
   final int unreadCount;
   final bool peerOnline;
+  final bool pinned;
+  final bool archived;
   final DateTime? peerLastSeenAt;
   final DateTime? lastMessageAt;
   const ConversationSummary({
@@ -393,6 +397,8 @@ class ConversationSummary {
     this.businessName,
     this.subject,
     this.peerOnline = false,
+    this.pinned = false,
+    this.archived = false,
     this.peerLastSeenAt,
     this.lastMessageAt,
   });
@@ -407,6 +413,8 @@ class ConversationSummary {
         businessName: j['business_name']?.toString(),
         subject: j['subject']?.toString(),
         peerOnline: j['peer_online'] == true,
+        pinned: j['pinned'] == true || j['is_pinned'] == true,
+        archived: j['archived'] == true || j['is_archived'] == true,
         peerLastSeenAt: j['peer_last_seen_at'] == null
             ? null
             : DateTime.tryParse(j['peer_last_seen_at'].toString()),

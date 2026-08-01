@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { ArrowLeft, ArrowRight, ChevronDown } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown } from "lucide-react";
 import { Button, FormMessage, Input, Label } from "@/components/ui";
 import { BUSINESS_CATEGORY_IDS, type BusinessCategoryId } from "@/lib/china-business-options";
 import { useT } from "@/lib/i18n";
@@ -29,16 +29,19 @@ function FieldMark({ kind }: { kind: "required" | "optional" }) {
 export function BusinessImportReview({
   draft,
   onChange,
-  onNext,
+  onFinish,
   onBack,
+  importing,
 }: {
   draft: ImportDraft;
   onChange: (patch: Partial<ImportDraft>) => void;
-  onNext: () => void;
+  onFinish: () => void;
   onBack: () => void;
+  importing: boolean;
 }) {
   const t = useT();
   const [attempted, setAttempted] = useState(false);
+  const [showMore, setShowMore] = useState(false);
 
   const nameRuMissing = draft.nameRu.trim().length === 0;
   const categoryMissing = !draft.category;
@@ -53,11 +56,15 @@ export function BusinessImportReview({
     draft.poi.categoryName ?? null,
     draft.poi.nameZh ?? draft.poi.name ?? null,
   );
+  const importedAddress =
+    draft.poi.addressZh || draft.poi.address || "";
+  const importedPhone = draft.poi.telephone || "";
+  const importedHours = draft.poi.openingHours || "";
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setAttempted(true);
-    if (canProceed) onNext();
+    if (canProceed) onFinish();
   };
 
   const showNameRuError = attempted && nameRuMissing;
@@ -71,11 +78,34 @@ export function BusinessImportReview({
         <p className="mt-2 text-sm text-muted-foreground">{t("onboarding.import.reviewBody")}</p>
       </div>
 
+      <div className="rounded-xl border border-border bg-muted/30 p-3 text-sm">
+        <p className="m-0 font-medium">{importedNameZh || draft.nameRu}</p>
+        {importedAddress ? (
+          <p className="mt-1 text-muted-foreground">{importedAddress}</p>
+        ) : null}
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
+          {importedPhone ? (
+            <span>
+              {t("onboarding.import.phone")}: {importedPhone}
+            </span>
+          ) : null}
+          {importedHours ? (
+            <span>
+              {t("onboarding.import.hours")}: {importedHours}
+            </span>
+          ) : (
+            <span>{t("onboarding.import.hoursDefault")}</span>
+          )}
+        </div>
+        <p className="mt-2 text-xs text-muted-foreground">
+          {t("onboarding.import.bootstrapHint")}
+        </p>
+      </div>
+
       <div className="grid gap-2">
         <Label htmlFor="name-ru">
           {t("onboarding.import.nameRu")}
           <FieldMark kind="required" />
-          <ImportedFieldBadge visible={false} />
         </Label>
         <Input
           id="name-ru"
@@ -88,13 +118,16 @@ export function BusinessImportReview({
         />
         {showNameRuError ? (
           <FormMessage>{t("onboarding.import.fieldRequired")}</FormMessage>
-        ) : null}
+        ) : (
+          <p className="m-0 text-xs text-muted-foreground">
+            {t("onboarding.import.nameRuHint")}
+          </p>
+        )}
       </div>
 
       <div className="grid gap-2">
         <Label htmlFor="name-zh">
           {t("onboarding.import.nameZh")}
-          <FieldMark kind="optional" />
           <ImportedFieldBadge
             visible={draft.nameZh.trim().length > 0 && draft.nameZh.trim() === importedNameZh}
           />
@@ -103,18 +136,8 @@ export function BusinessImportReview({
           id="name-zh"
           value={draft.nameZh}
           onChange={(e) => onChange({ nameZh: e.target.value })}
-        />
-      </div>
-
-      <div className="grid gap-2">
-        <Label htmlFor="name-en">
-          {t("onboarding.import.nameEn")}
-          <FieldMark kind="optional" />
-        </Label>
-        <Input
-          id="name-en"
-          value={draft.nameEn}
-          onChange={(e) => onChange({ nameEn: e.target.value })}
+          readOnly
+          className="bg-muted/40"
         />
       </div>
 
@@ -185,28 +208,113 @@ export function BusinessImportReview({
         ) : null}
       </div>
 
-      <div className="grid gap-2">
-        <Label htmlFor="description">
-          {t("onboarding.import.descriptionRu")}
-          <FieldMark kind="optional" />
-        </Label>
-        <textarea
-          id="description"
-          className="auth-input min-h-24 rounded-lg border border-border bg-background p-3 text-sm"
-          value={draft.descriptionRu}
-          onChange={(e) => onChange({ descriptionRu: e.target.value })}
+      <button
+        type="button"
+        className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-left text-sm hover:bg-muted/50"
+        onClick={() => setShowMore((value) => !value)}
+        aria-expanded={showMore}
+      >
+        <span>{t("onboarding.import.moreOptional")}</span>
+        <ChevronDown
+          className={cn("h-4 w-4 transition-transform", showMore && "rotate-180")}
+          aria-hidden
         />
-      </div>
+      </button>
+
+      {showMore ? (
+        <div className="grid gap-4 rounded-xl border border-dashed border-border p-3">
+          <div className="grid gap-2">
+            <Label htmlFor="name-en">
+              {t("onboarding.import.nameEn")}
+              <FieldMark kind="optional" />
+            </Label>
+            <Input
+              id="name-en"
+              value={draft.nameEn}
+              onChange={(e) => onChange({ nameEn: e.target.value })}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="description">
+              {t("onboarding.import.descriptionRu")}
+              <FieldMark kind="optional" />
+            </Label>
+            <textarea
+              id="description"
+              className="auth-input min-h-24 rounded-lg border border-border bg-background p-3 text-sm"
+              value={draft.descriptionRu}
+              onChange={(e) => onChange({ descriptionRu: e.target.value })}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="telegram">
+              {t("onboarding.import.telegram")}
+              <FieldMark kind="optional" />
+            </Label>
+            <Input
+              id="telegram"
+              value={draft.telegramHandle}
+              onChange={(e) => onChange({ telegramHandle: e.target.value })}
+              placeholder="@handle"
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="whatsapp">
+              {t("onboarding.import.whatsapp")}
+              <FieldMark kind="optional" />
+            </Label>
+            <Input
+              id="whatsapp"
+              value={draft.whatsappNumber}
+              onChange={(e) => onChange({ whatsappNumber: e.target.value })}
+              placeholder="+86…"
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="wechat">
+              {t("onboarding.import.wechat")}
+              <FieldMark kind="optional" />
+            </Label>
+            <Input
+              id="wechat"
+              value={draft.wechatId}
+              onChange={(e) => onChange({ wechatId: e.target.value })}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="licence">{t("onboarding.import.licenceOptional")}</Label>
+            <textarea
+              id="licence"
+              className="auth-input min-h-20 rounded-lg border border-border bg-background p-3 text-sm"
+              value={draft.claimEvidence}
+              onChange={(e) => onChange({ claimEvidence: e.target.value })}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      <label className="flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={draft.submitClaim}
+          onChange={(e) => onChange({ submitClaim: e.target.checked })}
+        />
+        <span>{t("onboarding.import.submitClaim")}</span>
+      </label>
+      <p className="m-0 text-xs text-muted-foreground">
+        {t("onboarding.import.claimPendingNote")}
+      </p>
 
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
-        <Button type="button" variant="outline" onClick={onBack}>
+        <Button type="button" variant="outline" disabled={importing} onClick={onBack}>
           <ArrowLeft className="h-4 w-4" />
           {t("common.back")}
         </Button>
-        <Button type="submit">
+        <Button type="submit" disabled={importing}>
           <span className="inline-flex items-center gap-2">
-            {t("common.next")}
-            <ArrowRight className="h-4 w-4" />
+            {importing ? t("onboarding.import.importing") : t("onboarding.import.finishImport")}
+            <Check className="h-4 w-4" />
           </span>
         </Button>
       </div>

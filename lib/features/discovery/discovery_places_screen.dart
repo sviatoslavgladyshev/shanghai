@@ -12,6 +12,7 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
   String? _category;
   List<Business>? _searchResults;
   bool _searchLoading = false;
+  bool _directoryReady = false;
   Timer? _searchDebounce;
   int _searchToken = 0;
 
@@ -19,7 +20,14 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
   void initState() {
     super.initState();
     DiscoveryRepositories.current.revision.addListener(_onDirectoryChanged);
-    DiscoveryRepositories.current.ensureLoaded();
+    UserLocation.instance.addListener(_onDirectoryChanged);
+    unawaited(_bootstrap());
+  }
+
+  Future<void> _bootstrap() async {
+    await DiscoveryRepositories.current.ensureLoaded();
+    if (!mounted) return;
+    setState(() => _directoryReady = true);
   }
 
   void _onDirectoryChanged() {
@@ -79,6 +87,7 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
   void dispose() {
     _searchDebounce?.cancel();
     DiscoveryRepositories.current.revision.removeListener(_onDirectoryChanged);
+    UserLocation.instance.removeListener(_onDirectoryChanged);
     super.dispose();
   }
 
@@ -86,14 +95,30 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
   Widget build(BuildContext context) {
     final theme = context.appTheme;
     final searching = _query.trim().isNotEmpty;
+    final city = DiscoveryPreferences.instance.city;
     final List<Business> businesses;
-    if (searching) {
+    if (!_directoryReady && !DiscoveryRepositories.current.isLoaded) {
+      businesses = const [];
+    } else if (searching) {
       businesses = _searchResults ?? const <Business>[];
     } else {
-      final matches = DiscoveryRepositories.current.businesses();
-      businesses = _category == null
+      final matches = DiscoveryRepositories.current.businesses(city: city);
+      var filtered = _category == null
           ? matches
           : matches.where((item) => item.category == _category).toList();
+      // "Near you": only keep reachable places when GPS is local to the city.
+      if (_category == null) {
+        final near = filtered
+            .where(
+              (b) =>
+                  b.distanceKm > 0 && b.distanceKm <= kDiscoveryNearMeMaxKm,
+            )
+            .toList(growable: false);
+        if (near.isNotEmpty) {
+          filtered = near;
+        }
+      }
+      businesses = filtered;
     }
 
     return SafeArea(
@@ -104,6 +129,14 @@ class _DiscoveryPlacesScreenState extends State<DiscoveryPlacesScreen> {
           final strings = AppStrings.forCode(
             DiscoveryPreferences.instance.language.code,
           );
+          if (!_directoryReady && !DiscoveryRepositories.current.isLoaded) {
+            return Center(
+              child: CustomLoader(
+                size: 36,
+                color: theme.textPrimary.withValues(alpha: 0.72),
+              ),
+            );
+          }
           return ListView(
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 120),

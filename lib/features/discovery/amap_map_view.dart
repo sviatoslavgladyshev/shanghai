@@ -220,6 +220,7 @@ class _AmapMapViewState extends State<AmapMapView> {
             'name': business.name.ru,
             'nameZh': business.name.zhHans,
             'address': business.chineseAddress,
+            'metro': business.metro.trim(),
             'city': switch (business.city) {
               'Пекин' => '北京市',
               'Гуанчжоу' => '广州市',
@@ -325,6 +326,8 @@ class _AmapMapViewState extends State<AmapMapView> {
     .destination-copy { min-width:0; }
     .destination-name { font-size:17px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .destination-address { font-size:12px; color:#526b68; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .destination-metro { display:none; margin-top:2px; font-size:11px; color:#147f77; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .destination-metro.visible { display:block; }
     .origin {
       width:100%; border:1px solid rgba(255,255,255,.9); background:rgba(255,255,255,.42);
       border-radius:22px; padding:11px 13px; display:flex; align-items:center; text-align:left; color:#102321;
@@ -421,6 +424,7 @@ class _AmapMapViewState extends State<AmapMapView> {
       <div class="destination-copy">
         <div class="destination-name" id="placeName"></div>
         <div class="destination-address" id="placeAddress"></div>
+        <div class="destination-metro" id="placeMetro"></div>
       </div>
     </div>
     <button class="origin" onclick="enableManualOrigin()">
@@ -468,6 +472,11 @@ class _AmapMapViewState extends State<AmapMapView> {
     document.getElementById('topTitle').textContent = first.name || '';
     document.getElementById('placeName').textContent = first.nameZh || first.name || '';
     document.getElementById('placeAddress').textContent = first.address || '';
+    const metroEl = document.getElementById('placeMetro');
+    if (first.metro) {
+      metroEl.textContent = '地铁 · ' + first.metro;
+      metroEl.classList.add('visible');
+    }
     const destination = new AMap.LngLat(first.lng, first.lat);
     const map = new AMap.Map('map', {
       viewMode: '2D',

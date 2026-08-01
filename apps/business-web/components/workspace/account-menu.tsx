@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { LogOut, User } from "lucide-react";
-import { Avatar, AvatarFallback, Button, Separator } from "@/components/ui";
+import { Avatar, AvatarFallback, AvatarImage, Button, Separator } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 
@@ -16,10 +16,12 @@ function initialsFromLabel(value: string) {
 export function AccountMenu({
   email,
   displayName,
+  avatarUrl,
   className,
 }: {
   email?: string;
   displayName?: string;
+  avatarUrl?: string | null;
   className?: string;
 }) {
   const auth = useAuth();
@@ -71,6 +73,9 @@ export function AccountMenu({
         onClick={() => setOpen((value) => !value)}
       >
         <Avatar className="h-10 w-10 rounded-[calc(var(--radius)-2px)] border-0">
+          {avatarUrl ? (
+            <AvatarImage src={avatarUrl} alt="" className="rounded-none" />
+          ) : null}
           <AvatarFallback className="rounded-none text-xs">{initials}</AvatarFallback>
         </Avatar>
       </Button>
@@ -83,9 +88,14 @@ export function AccountMenu({
           className="absolute right-0 top-[calc(100%+8px)] z-50 min-w-[15rem] overflow-hidden rounded-xl border border-border bg-card p-1 shadow-md"
         >
           <div className="flex items-start gap-2.5 px-2.5 py-2.5">
-            <span className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-              <User className="h-4 w-4" aria-hidden />
-            </span>
+            <Avatar className="mt-0.5 h-8 w-8 rounded-lg border-0">
+              {avatarUrl ? (
+                <AvatarImage src={avatarUrl} alt="" className="rounded-lg" />
+              ) : null}
+              <AvatarFallback className="rounded-lg bg-muted text-muted-foreground">
+                <User className="h-4 w-4" aria-hidden />
+              </AvatarFallback>
+            </Avatar>
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-foreground">
                 {displayName?.trim() || "Пользователь"}
