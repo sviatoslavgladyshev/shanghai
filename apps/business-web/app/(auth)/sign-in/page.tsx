@@ -21,7 +21,12 @@ import {
 } from "@/components/ui";
 import { pendingAuthEmail, rememberAuthEmail, rememberReturnTo, useAuth } from "@/lib/auth-context";
 import { readRememberMePreference } from "@/lib/auth-persistence";
-import { authErrorMessage, normalizeEmail, validEmail } from "@/lib/auth-utils";
+import {
+  authErrorMessageLocalized,
+  normalizeEmail,
+  validEmail,
+} from "@/lib/auth-utils";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 function SocialGlyph({
@@ -51,6 +56,7 @@ function SocialGlyph({
 }
 
 export default function SignInPage() {
+  const t = useT();
   const auth = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -95,11 +101,11 @@ export default function SignInPage() {
 
     let invalid = false;
     if (!validEmail(email)) {
-      setEmailError("Введите корректный email.");
+      setEmailError(t("auth.signInPage.emailInvalid"));
       invalid = true;
     }
     if (!password) {
-      setPasswordError("Введите пароль.");
+      setPasswordError(t("auth.signInPage.passwordRequired"));
       invalid = true;
     }
     if (invalid) return;
@@ -108,7 +114,7 @@ export default function SignInPage() {
     try {
       await auth.signIn(normalizeEmail(email), password, returnTo, rememberMe);
     } catch (e) {
-      setError(authErrorMessage(e));
+      setError(authErrorMessageLocalized(e, t));
     } finally {
       setPending(null);
     }
@@ -122,7 +128,7 @@ export default function SignInPage() {
     try {
       await auth.socialSignIn(provider, returnTo, rememberMe);
     } catch (e) {
-      setError(authErrorMessage(e));
+      setError(authErrorMessageLocalized(e, t));
     } finally {
       setPending(null);
     }
@@ -132,37 +138,37 @@ export default function SignInPage() {
 
   return (
     <AuthCard
-      title="С возвращением"
-      description="Войдите, чтобы управлять своим бизнесом в Ateno."
+      title={t("auth.signInPage.title")}
+      description={t("auth.signInPage.description")}
       footer={
         <>
           <Separator />
           <p className="text-center text-sm text-muted-foreground">
-            Нет аккаунта?{" "}
+            {t("auth.signInPage.noAccount")}{" "}
             <Link
               href="/sign-up"
               scroll={false}
               className="font-semibold text-foreground underline-offset-4 transition-colors duration-150 hover:underline"
             >
-              Создать аккаунт
+              {t("auth.signUpPage.createAccount")}
             </Link>
           </p>
           <p className="text-center text-xs leading-relaxed text-muted-foreground">
-            Продолжая, вы соглашаетесь с{" "}
+            {t("auth.signInPage.legalPrefix")}{" "}
             <Link
               href="/sign-in"
               scroll={false}
               className="underline underline-offset-2 hover:text-foreground"
             >
-              условиями использования
+              {t("auth.signInPage.termsOfUse")}
             </Link>{" "}
-            и{" "}
+            {t("auth.signInPage.legalAnd")}{" "}
             <Link
               href="/sign-in"
               scroll={false}
               className="underline underline-offset-2 hover:text-foreground"
             >
-              политикой конфиденциальности
+              {t("auth.signInPage.privacyPolicy")}
             </Link>
             .
           </p>
@@ -183,7 +189,7 @@ export default function SignInPage() {
               ) : (
                 <SocialGlyph provider="Google" />
               )}
-              Продолжить с Google
+              {t("auth.signInPage.continueGoogle")}
             </Button>
           ) : null}
           {socialProviders.includes("Apple") ? (
@@ -198,7 +204,7 @@ export default function SignInPage() {
               ) : (
                 <SocialGlyph provider="Apple" />
               )}
-              Продолжить с Apple
+              {t("auth.signInPage.continueApple")}
             </Button>
           ) : null}
         </div>
@@ -206,24 +212,20 @@ export default function SignInPage() {
         <div className="relative py-1">
           <Separator />
           <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-card px-3 text-xs text-muted-foreground">
-            или email
+            {t("auth.signInPage.orEmail")}
           </span>
         </div>
 
         {resetNotice ? (
-          <Alert>
-            Пароль обновлён. Войдите с новым паролем.
-          </Alert>
+          <Alert>{t("auth.signInPage.resetNotice")}</Alert>
         ) : null}
         {confirmedNotice ? (
-          <Alert>
-            Email подтверждён. Войдите с паролем, который задали при регистрации.
-          </Alert>
+          <Alert>{t("auth.signInPage.confirmedNotice")}</Alert>
         ) : null}
 
         <FormField>
           <FormItem>
-            <FormLabel htmlFor="email">Email</FormLabel>
+            <FormLabel htmlFor="email">{t("auth.email")}</FormLabel>
             <FormControl>
               <Input
                 id="email"
@@ -248,13 +250,13 @@ export default function SignInPage() {
         <FormField>
           <FormItem>
             <div className="flex items-center justify-between gap-3">
-              <FormLabel htmlFor="password">Пароль</FormLabel>
+              <FormLabel htmlFor="password">{t("auth.password")}</FormLabel>
               <Link
                 href="/forgot-password"
                 scroll={false}
                 className="text-sm font-medium text-foreground underline-offset-4 transition-colors duration-150 hover:underline"
               >
-                Забыли пароль?
+                {t("auth.signInPage.forgotPassword")}
               </Link>
             </div>
             <FormControl>
@@ -285,7 +287,7 @@ export default function SignInPage() {
             className="h-4 w-4 shrink-0 rounded border border-border accent-primary"
           />
           <Label htmlFor="remember-me" className="cursor-pointer font-normal text-muted-foreground">
-            Запомнить меня
+            {t("auth.signInPage.rememberMe")}
           </Label>
         </div>
 
@@ -295,10 +297,10 @@ export default function SignInPage() {
           {pending === "email" ? (
             <>
               <Loader2 size={16} className="auth-spin" />
-              Входим…
+              {t("auth.signInPage.signingIn")}
             </>
           ) : (
-            "Войти"
+            t("auth.signIn")
           )}
         </Button>
       </Form>

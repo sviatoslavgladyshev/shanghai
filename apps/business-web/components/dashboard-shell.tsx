@@ -283,12 +283,12 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
         active={false}
         error={
           authFatal
-            ? "Сессия больше недействительна. Войдите снова."
+            ? t("shell.sessionExpired")
             : identity.error instanceof Error
               ? identity.error.message
               : t("common.checkConnection")
         }
-        retryLabel={authFatal ? "Войти снова" : "Повторить"}
+        retryLabel={authFatal ? t("shell.signInAgain") : t("common.retry")}
         onRetry={() => {
           if (authFatal) {
             void auth.signOut();
@@ -358,10 +358,10 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       {pushPrompt && !pathname.startsWith("/scan") ? (
         <div className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-4 right-4 z-30 w-auto max-w-[22rem] rounded-xl border border-border bg-card p-4 shadow-lg sm:left-auto sm:right-5 sm:w-[min(100%-2rem,22rem)]">
           <p className="m-0 text-sm font-semibold text-foreground">
-            Уведомления о сообщениях
+            {t("shell.pushTitle")}
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Включите push, чтобы не пропускать новые сообщения от клиентов.
+            {t("shell.pushBody")}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button
@@ -379,7 +379,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                   });
               }}
             >
-              Включить
+              {t("shell.pushEnable")}
             </Button>
             <Button
               type="button"
@@ -390,7 +390,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 setPushPrompt(false);
               }}
             >
-              Позже
+              {t("common.later")}
             </Button>
           </div>
         </div>

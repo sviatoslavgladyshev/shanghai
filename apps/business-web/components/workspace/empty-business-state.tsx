@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Building2, LogOut, Plus } from "lucide-react";
 import { Button } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 
 export function EmptyBusinessState({
   canCreate,
@@ -13,16 +14,18 @@ export function EmptyBusinessState({
   onSignOut: () => void;
   signingOut?: boolean;
 }) {
+  const t = useT();
+
   return (
     <div className="flex flex-col items-center px-2 py-6 text-center">
       <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-border bg-muted">
         <Building2 className="h-5 w-5 text-muted-foreground" aria-hidden />
       </span>
       <h2 className="m-0 text-lg font-semibold tracking-tight text-foreground">
-        У вас пока нет бизнеса
+        {t("workspace.emptyTitle")}
       </h2>
       <p className="mt-2 max-w-sm text-sm text-muted-foreground">
-        Создайте бизнес или попросите владельца отправить вам приглашение.
+        {t("workspace.emptyBody")}
       </p>
       <div className="mt-6 flex w-full flex-col gap-2.5">
         {canCreate ? (
@@ -32,7 +35,7 @@ export function EmptyBusinessState({
             data-variant="default"
           >
             <Plus className="h-4 w-4" aria-hidden />
-            Создать бизнес
+            {t("workspace.createBusiness")}
           </Link>
         ) : null}
         <Button
@@ -43,7 +46,7 @@ export function EmptyBusinessState({
           onClick={onSignOut}
         >
           <LogOut className="h-4 w-4" aria-hidden />
-          {signingOut ? "Выходим…" : "Выйти"}
+          {signingOut ? t("common.signingOut") : t("common.signOut")}
         </Button>
       </div>
     </div>

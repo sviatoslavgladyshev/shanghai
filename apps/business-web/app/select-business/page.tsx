@@ -27,6 +27,7 @@ import {
   useBusiness,
   type Membership,
 } from "@/lib/business-context";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 type Identity = {
@@ -59,6 +60,7 @@ function WorkspaceSkeleton() {
 }
 
 export default function SelectBusinessPage() {
+  const t = useT();
   const auth = useAuth();
   const business = useBusiness();
   const router = useRouter();
@@ -93,7 +95,7 @@ export default function SelectBusinessPage() {
   const loadError = identity.isError
     ? identity.error instanceof Error
       ? identity.error.message
-      : "Неизвестная ошибка загрузки."
+      : t("workspace.loadUnknownError")
     : "";
 
   async function handleSelect(id: string) {
@@ -105,7 +107,7 @@ export default function SelectBusinessPage() {
       router.replace("/overview");
     } catch (error) {
       setSelectError(
-        error instanceof Error ? error.message : "Не удалось выбрать бизнес.",
+        error instanceof Error ? error.message : t("workspace.selectFailed"),
       );
       setSelectingId(null);
     }
@@ -139,7 +141,7 @@ export default function SelectBusinessPage() {
           <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card shadow-sm">
             <Building2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
           </span>
-          <span className="text-sm font-semibold tracking-tight">Ateno Business</span>
+          <span className="text-sm font-semibold tracking-tight">{t("common.appName")}</span>
         </Link>
 
         <div className="flex items-center gap-2">
@@ -154,10 +156,10 @@ export default function SelectBusinessPage() {
       <div className="flex flex-1 flex-col items-center px-5 pb-10 pt-14 sm:px-6 sm:pt-16 lg:px-8 lg:pt-[4.5rem]">
         <div className="mb-7 w-full max-w-[560px] text-center sm:mb-8">
           <h1 className="m-0 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            Выберите рабочее пространство
+            {t("workspace.selectTitle")}
           </h1>
           <p className="mt-2 text-sm text-muted-foreground sm:text-base">
-            Выберите бизнес, которым хотите управлять.
+            {t("workspace.selectSubtitle")}
           </p>
         </div>
 
@@ -176,7 +178,7 @@ export default function SelectBusinessPage() {
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
                   <div>
                     <AlertTitle className="text-destructive">
-                      Не удалось загрузить бизнесы
+                      {t("workspace.loadFailed")}
                     </AlertTitle>
                     <AlertDescription className="text-destructive/80">
                       {loadError}
@@ -189,7 +191,7 @@ export default function SelectBusinessPage() {
                   className="w-full sm:w-auto"
                   onClick={() => void handleRetry()}
                 >
-                  Повторить
+                  {t("common.retry")}
                 </Button>
               </Alert>
             ) : null}
@@ -236,7 +238,7 @@ export default function SelectBusinessPage() {
                 data-variant="outline"
               >
                 <Plus className="h-4 w-4" aria-hidden />
-                Создать новый бизнес
+                {t("workspace.createNewBusiness")}
               </Link>
             </CardFooter>
           ) : null}

@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { LogOut, User } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage, Button, Separator } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
+import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 function initialsFromLabel(value: string) {
@@ -25,12 +26,13 @@ export function AccountMenu({
   className?: string;
 }) {
   const auth = useAuth();
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
 
-  const label = displayName?.trim() || email?.trim() || "Аккаунт";
+  const label = displayName?.trim() || email?.trim() || t("common.account");
   const initials = initialsFromLabel(label);
 
   useEffect(() => {
@@ -66,7 +68,7 @@ export function AccountMenu({
         variant="outline"
         size="icon"
         className="w-10 overflow-hidden border-border bg-card p-0 shadow-sm"
-        aria-label="Меню аккаунта"
+        aria-label={t("workspace.accountMenu")}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
@@ -84,7 +86,7 @@ export function AccountMenu({
         <div
           id={menuId}
           role="menu"
-          aria-label="Меню аккаунта"
+          aria-label={t("workspace.accountMenu")}
           className="absolute right-0 top-[calc(100%+8px)] z-50 min-w-[15rem] overflow-hidden rounded-xl border border-border bg-card p-1 shadow-md"
         >
           <div className="flex items-start gap-2.5 px-2.5 py-2.5">
@@ -98,7 +100,7 @@ export function AccountMenu({
             </Avatar>
             <div className="min-w-0">
               <p className="truncate text-sm font-medium text-foreground">
-                {displayName?.trim() || "Пользователь"}
+                {displayName?.trim() || t("common.user")}
               </p>
               <p className="truncate text-xs text-muted-foreground">
                 {email?.trim() || "—"}
@@ -114,7 +116,7 @@ export function AccountMenu({
             onClick={() => void handleSignOut()}
           >
             <LogOut className="h-4 w-4 text-muted-foreground" aria-hidden />
-            {signingOut ? "Выходим…" : "Выйти"}
+            {signingOut ? t("common.signingOut") : t("common.signOut")}
           </button>
         </div>
       ) : null}

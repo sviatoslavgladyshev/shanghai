@@ -29,7 +29,7 @@ export function BusinessListItem({
   disabled?: boolean;
   onSelect: () => void;
 }) {
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const label = roleLabel(business.role, locale);
   const meta = roleAccessDescription(business.role, locale);
 
@@ -58,7 +58,7 @@ export function BusinessListItem({
             {business.businessName}
           </span>
           <VerificationBadge state={business.verificationState} />
-          {isLastUsed ? <Badge className="shrink-0">Last used</Badge> : null}
+          {isLastUsed ? <Badge className="shrink-0">{t("workspace.lastUsed")}</Badge> : null}
         </span>
         <span className="mt-1 block truncate text-sm text-muted-foreground">
           {meta}

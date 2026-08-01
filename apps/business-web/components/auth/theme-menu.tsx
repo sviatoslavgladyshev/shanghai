@@ -3,24 +3,29 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Check, Monitor, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui";
+import { useT } from "@/lib/i18n";
 import { useTheme, type ThemePreference } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-const options: Array<{
-  id: ThemePreference;
-  label: string;
-  icon: typeof Sun;
-}> = [
-  { id: "light", label: "Светлая", icon: Sun },
-  { id: "dark", label: "Тёмная", icon: Moon },
-  { id: "system", label: "Системная", icon: Monitor },
-];
-
 export function ThemeMenu({ className }: { className?: string }) {
+  const t = useT();
   const { preference, resolved, setPreference } = useTheme();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+
+  const options: Array<{
+    id: ThemePreference;
+    labelKey:
+      | "pages.settings.themeLight"
+      | "pages.settings.themeDark"
+      | "pages.settings.themeSystem";
+    icon: typeof Sun;
+  }> = [
+    { id: "light", labelKey: "pages.settings.themeLight", icon: Sun },
+    { id: "dark", labelKey: "pages.settings.themeDark", icon: Moon },
+    { id: "system", labelKey: "pages.settings.themeSystem", icon: Monitor },
+  ];
 
   useEffect(() => {
     if (!open) return;
@@ -39,6 +44,7 @@ export function ThemeMenu({ className }: { className?: string }) {
   }, [open]);
 
   const TriggerIcon = preference === "system" ? Monitor : resolved === "dark" ? Moon : Sun;
+  const themeLabel = t("common.theme");
 
   return (
     <div ref={rootRef} className={cn("relative", className)}>
@@ -47,7 +53,7 @@ export function ThemeMenu({ className }: { className?: string }) {
         variant="outline"
         size="icon"
         className="w-10 border-border bg-card/80 shadow-sm backdrop-blur-sm"
-        aria-label="Тема оформления"
+        aria-label={themeLabel}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
@@ -60,10 +66,10 @@ export function ThemeMenu({ className }: { className?: string }) {
         <div
           id={menuId}
           role="menu"
-          aria-label="Тема оформления"
+          aria-label={themeLabel}
           className="absolute right-0 top-[calc(100%+8px)] z-50 min-w-[11.5rem] overflow-hidden rounded-xl border border-border bg-card p-1 shadow-md"
         >
-          {options.map(({ id, label, icon: Icon }) => {
+          {options.map(({ id, labelKey, icon: Icon }) => {
             const active = preference === id;
             return (
               <button
@@ -83,7 +89,7 @@ export function ThemeMenu({ className }: { className?: string }) {
                 }}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                <span className="flex-1">{label}</span>
+                <span className="flex-1">{t(labelKey)}</span>
                 {active ? <Check className="h-4 w-4" aria-hidden /> : null}
               </button>
             );

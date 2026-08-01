@@ -16,9 +16,14 @@ import {
   Separator,
 } from "@/components/ui";
 import { pendingChallenge, useAuth } from "@/lib/auth-context";
-import { authErrorMessage, passwordError } from "@/lib/auth-utils";
+import {
+  authErrorMessageLocalized,
+  passwordValidationKey,
+} from "@/lib/auth-utils";
+import { useT } from "@/lib/i18n";
 
 export default function ChallengePage() {
+  const t = useT();
   const auth = useAuth();
   const [kind, setKind] = useState<string | null>(null);
   const [value, setValue] = useState("");
@@ -30,15 +35,15 @@ export default function ChallengePage() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (kind === "new-password") {
-      const problem = passwordError(value);
-      if (problem) return setError(problem);
+      const passwordKey = passwordValidationKey(value);
+      if (passwordKey) return setError(t(passwordKey));
     }
     setPending(true);
     setError("");
     try {
       await auth.completeChallenge(value);
     } catch (caught) {
-      setError(authErrorMessage(caught));
+      setError(authErrorMessageLocalized(caught, t));
     } finally {
       setPending(false);
     }
@@ -48,30 +53,36 @@ export default function ChallengePage() {
 
   return (
     <AuthCard
-      title={password ? "Установите новый пароль" : "Дополнительная проверка"}
+      title={
+        password
+          ? t("auth.challengePage.setPasswordTitle")
+          : t("auth.challengePage.verificationTitle")
+      }
       description={
         password
-          ? "Нужно задать новый пароль, прежде чем продолжить."
-          : "Введите код подтверждения из SMS, email или приложения-аутентификатора."
+          ? t("auth.challengePage.setPasswordDescription")
+          : t("auth.challengePage.verificationDescription")
       }
       footer={
         <>
           <Separator />
           <p className="text-center">
-            <AuthBackLink href="/sign-in">Вернуться ко входу</AuthBackLink>
+            <AuthBackLink href="/sign-in">{t("auth.backToSignIn")}</AuthBackLink>
           </p>
         </>
       }
     >
       <Form onSubmit={submit} className="gap-4">
         {!kind ? (
-          <Alert>Сессия проверки не найдена. Повторите вход.</Alert>
+          <Alert>{t("auth.challengePage.sessionNotFound")}</Alert>
         ) : null}
         {error ? <Alert>{error}</Alert> : null}
         <FormField>
           <FormItem>
             <FormLabel htmlFor="challenge">
-              {password ? "Новый пароль" : "Код подтверждения"}
+              {password
+                ? t("auth.passwordField.newPassword")
+                : t("auth.challengePage.confirmationCode")}
             </FormLabel>
             <FormControl>
               {password ? (
@@ -97,7 +108,7 @@ export default function ChallengePage() {
           type="submit"
           disabled={pending || !kind || (!password && value.length !== 6)}
         >
-          {pending ? "Проверяем…" : "Продолжить"}
+          {pending ? t("auth.challengePage.verifying") : t("auth.challengePage.continue")}
         </Button>
       </Form>
     </AuthCard>

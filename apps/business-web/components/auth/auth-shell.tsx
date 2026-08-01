@@ -4,9 +4,11 @@ import { usePathname } from "next/navigation";
 import { Building2 } from "lucide-react";
 import { AppearanceMenu } from "@/components/appearance-menu";
 import { AuthBrandPanel } from "@/components/auth/auth-brand-panel";
+import { useT } from "@/lib/i18n";
 
 export function AuthShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const t = useT();
 
   return (
     <main className="relative min-h-svh bg-background lg:grid lg:grid-cols-2">
@@ -20,9 +22,9 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
             </span>
             <div>
               <p className="text-sm font-semibold tracking-tight text-foreground">
-                Ateno Business
+                {t("common.appName")}
               </p>
-              <p className="text-xs text-muted-foreground">Для партнёров</p>
+              <p className="text-xs text-muted-foreground">{t("auth.forPartners")}</p>
             </div>
           </div>
 

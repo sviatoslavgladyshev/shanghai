@@ -524,6 +524,7 @@ html[data-theme="dark"] .button.secondary{background:#27272a;border-color:#3f3f4
 .ateno-driver-popover .driver-popover-title {
   font-size: 0.95rem !important;
   font-weight: 600 !important;
+  padding-right: 2.25rem !important;
 }
 .ateno-driver-popover .driver-popover-description {
   font-size: 0.875rem !important;
@@ -572,6 +573,7 @@ html[data-theme="dark"] .button.secondary{background:#27272a;border-color:#3f3f4
   position: absolute !important;
   top: 8px !important;
   right: 8px !important;
+  z-index: 2 !important;
   display: grid !important;
   place-items: center !important;
   width: 2rem !important;
@@ -583,6 +585,7 @@ html[data-theme="dark"] .button.secondary{background:#27272a;border-color:#3f3f4
   box-shadow: none !important;
   outline: none !important;
   cursor: pointer !important;
+  pointer-events: auto !important;
   -webkit-appearance: none !important;
   appearance: none !important;
   -webkit-tap-highlight-color: transparent !important;

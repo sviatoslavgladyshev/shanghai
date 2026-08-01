@@ -9,7 +9,7 @@ import { useBusiness } from "@/lib/business-context";
 import { businessInitials, roleLabel } from "@/components/workspace/role-labels";
 import { cn } from "@/lib/utils";
 import { Tooltip } from "@/components/ui/collapsible";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 
 export function SidebarBusinessSwitcher({
   collapsed = false,
@@ -17,6 +17,7 @@ export function SidebarBusinessSwitcher({
   collapsed?: boolean;
 }) {
   const { locale } = useLocale();
+  const t = useT();
   const business = useBusiness();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -47,7 +48,7 @@ export function SidebarBusinessSwitcher({
       aria-haspopup="menu"
       aria-expanded={open}
       aria-controls={menuId}
-      aria-label={`Текущий бизнес: ${active.businessName}`}
+      aria-label={t("workspace.currentBusiness", { name: active.businessName })}
       onClick={() => setOpen((value) => !value)}
       className={cn(
         "flex items-center border border-border bg-card/60 text-left transition-colors duration-150 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30",
@@ -168,7 +169,7 @@ export function SidebarBusinessSwitcher({
             className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-foreground no-underline transition-colors duration-150 hover:bg-muted"
             onClick={() => setOpen(false)}
           >
-            Управление бизнесами
+            {t("workspace.manageBusinesses")}
           </Link>
           <Link
             href="/onboarding/business"
@@ -177,7 +178,7 @@ export function SidebarBusinessSwitcher({
             onClick={() => setOpen(false)}
           >
             <Plus className="h-4 w-4 text-muted-foreground" aria-hidden />
-            Добавить бизнес
+            {t("workspace.addBusiness")}
           </Link>
         </div>
       ) : null}

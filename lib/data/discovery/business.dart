@@ -93,6 +93,8 @@ class Business {
   final String? telegramHandle;
   final String? whatsappNumber;
   final String? wechatId;
+  final String? logoUrl;
+  final String? bannerUrl;
 
   const Business({
     required this.id,
@@ -130,6 +132,8 @@ class Business {
     this.telegramHandle,
     this.whatsappNumber,
     this.wechatId,
+    this.logoUrl,
+    this.bannerUrl,
   });
 
   bool get hasExternalContacts =>
@@ -155,6 +159,8 @@ class Business {
     String? telegramHandle,
     String? whatsappNumber,
     String? wechatId,
+    String? logoUrl,
+    String? bannerUrl,
   }) {
     return Business(
       id: id,
@@ -192,6 +198,8 @@ class Business {
       telegramHandle: telegramHandle ?? this.telegramHandle,
       whatsappNumber: whatsappNumber ?? this.whatsappNumber,
       wechatId: wechatId ?? this.wechatId,
+      logoUrl: logoUrl ?? this.logoUrl,
+      bannerUrl: bannerUrl ?? this.bannerUrl,
     );
   }
 }

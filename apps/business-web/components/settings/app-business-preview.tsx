@@ -27,6 +27,8 @@ export type AppBusinessPreviewModel = {
   chineseIdRequired: boolean;
   reservationRequired: boolean;
   paymentMethods: string[];
+  logoUrl?: string | null;
+  bannerUrl?: string | null;
   locale?: "ru" | "en" | "zh";
 };
 
@@ -110,8 +112,35 @@ export function AppBusinessPreview({
             </p>
           </div>
           <div className="max-h-[560px] space-y-3 overflow-y-auto px-3 pb-16 pt-3">
-            <div className="flex h-28 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-700 to-emerald-500 text-4xl text-white/90">
-              ⌂
+            <div className="relative mb-6">
+              <div className="h-28 overflow-hidden rounded-2xl bg-gradient-to-br from-teal-700 to-emerald-500">
+                {model.bannerUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={model.bannerUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center text-3xl text-white/90">
+                    ⌂
+                  </div>
+                )}
+              </div>
+              <div className="absolute -bottom-5 left-3 h-14 w-14 overflow-hidden rounded-2xl border-2 border-white bg-white shadow-md">
+                {model.logoUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={model.logoUrl}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center bg-gradient-to-br from-teal-600 to-emerald-400 text-sm font-bold text-white">
+                    {(primary.trim().slice(0, 1) || "A").toUpperCase()}
+                  </div>
+                )}
+              </div>
             </div>
             <div>
               <h3 className="m-0 text-[17px] font-bold leading-tight text-neutral-950">

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { AuthBackLink } from "@/components/auth/auth-back-link";
 import { AuthCard } from "@/components/auth/auth-card";
@@ -16,9 +15,15 @@ import {
   Separator,
 } from "@/components/ui";
 import { pendingAuthEmail, rememberAuthEmail, useAuth } from "@/lib/auth-context";
-import { authErrorMessage, normalizeEmail, validEmail } from "@/lib/auth-utils";
+import {
+  authErrorMessageLocalized,
+  normalizeEmail,
+  validEmail,
+} from "@/lib/auth-utils";
+import { useT } from "@/lib/i18n";
 
 export default function ForgotPasswordPage() {
+  const t = useT();
   const auth = useAuth();
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
@@ -31,13 +36,13 @@ export default function ForgotPasswordPage() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!validEmail(email)) return setError("Введите корректный email.");
+    if (!validEmail(email)) return setError(t("auth.signInPage.emailInvalid"));
     setPending(true);
     setError("");
     try {
       await auth.beginPasswordReset(normalizeEmail(email));
     } catch (caught) {
-      setError(authErrorMessage(caught));
+      setError(authErrorMessageLocalized(caught, t));
     } finally {
       setPending(false);
     }
@@ -45,13 +50,13 @@ export default function ForgotPasswordPage() {
 
   return (
     <AuthCard
-      title="Восстановление пароля"
-      description="Если аккаунт с этим email существует, мы отправим код для сброса пароля."
+      title={t("auth.forgotPasswordPage.title")}
+      description={t("auth.forgotPasswordPage.description")}
       footer={
         <>
           <Separator />
           <p className="text-center">
-            <AuthBackLink href="/sign-in">Вернуться ко входу</AuthBackLink>
+            <AuthBackLink href="/sign-in">{t("auth.backToSignIn")}</AuthBackLink>
           </p>
         </>
       }
@@ -60,7 +65,7 @@ export default function ForgotPasswordPage() {
         {error ? <Alert>{error}</Alert> : null}
         <FormField>
           <FormItem>
-            <FormLabel htmlFor="email">Email</FormLabel>
+            <FormLabel htmlFor="email">{t("auth.email")}</FormLabel>
             <FormControl>
               <Input
                 id="email"
@@ -79,7 +84,7 @@ export default function ForgotPasswordPage() {
           </FormItem>
         </FormField>
         <Button type="submit" disabled={pending}>
-          {pending ? "Отправляем…" : "Получить код"}
+          {pending ? t("auth.forgotPasswordPage.sending") : t("auth.forgotPasswordPage.getCode")}
         </Button>
       </Form>
     </AuthCard>

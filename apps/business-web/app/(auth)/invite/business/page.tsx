@@ -10,7 +10,7 @@ import { Alert, Badge, Button, Separator } from "@/components/ui";
 import { PortalApiError, apiFetch, publicApiFetch } from "@/lib/api";
 import { rememberReturnTo, useAuth } from "@/lib/auth-context";
 import { useBusiness, type BusinessRole } from "@/lib/business-context";
-import { useLocale } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 
 const key = "ateno.pendingBusinessInvitation";
 
@@ -23,31 +23,13 @@ type Preview = {
   status: string;
 };
 
-function acceptErrorMessage(error: unknown): string {
-  if (error instanceof PortalApiError) {
-    if (error.code === "INVITATION_EMAIL_MISMATCH") {
-      return "Войдите с тем же email, на который пришло приглашение.";
-    }
-    if (error.code === "INVITATION_ALREADY_USED") {
-      return "Это приглашение уже использовано.";
-    }
-    if (error.code === "INVITATION_EXPIRED") {
-      return "Срок действия приглашения истёк. Попросите новое.";
-    }
-    if (error.code === "INVITATION_NOT_FOUND") {
-      return "Приглашение не найдено. Проверьте ссылку.";
-    }
-    return error.message;
-  }
-  return error instanceof Error ? error.message : String(error);
-}
-
 export default function Invitation() {
   const params = useSearchParams();
   const auth = useAuth();
   const business = useBusiness();
   const router = useRouter();
   const { locale } = useLocale();
+  const t = useT();
   const [token, setToken] = useState("");
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState("");
@@ -63,7 +45,7 @@ export default function Invitation() {
     }
     setToken(value);
     if (!value) {
-      setError("Ссылка приглашения неполная или устарела.");
+      setError(t("auth.invitePage.incompleteLink"));
       return;
     }
     void publicApiFetch<Preview>(
@@ -74,7 +56,7 @@ export default function Invitation() {
         sessionStorage.removeItem(key);
         setError(e instanceof Error ? e.message : String(e));
       });
-  }, [params]);
+  }, [params, t]);
 
   const accept = useCallback(async () => {
     if (!token || accepting) return;
@@ -90,10 +72,24 @@ export default function Invitation() {
       await business.refreshBusinesses();
       router.replace("/overview");
     } catch (e) {
-      setError(acceptErrorMessage(e));
+      if (e instanceof PortalApiError) {
+        if (e.code === "INVITATION_EMAIL_MISMATCH") {
+          setError(t("auth.invitePage.errors.emailMismatch"));
+        } else if (e.code === "INVITATION_ALREADY_USED") {
+          setError(t("auth.invitePage.errors.alreadyUsed"));
+        } else if (e.code === "INVITATION_EXPIRED") {
+          setError(t("auth.invitePage.errors.expired"));
+        } else if (e.code === "INVITATION_NOT_FOUND") {
+          setError(t("auth.invitePage.errors.notFound"));
+        } else {
+          setError(e.message);
+        }
+      } else {
+        setError(e instanceof Error ? e.message : String(e));
+      }
       setAccepting(false);
     }
-  }, [accepting, business, router, token]);
+  }, [accepting, business, router, t, token]);
 
   // After sign-in/sign-up, finish the invitation without an extra click.
   useEffect(() => {
@@ -121,8 +117,8 @@ export default function Invitation() {
 
   const returnTo = "/invite/business";
   const greeting = preview?.firstName?.trim()
-    ? `Здравствуйте, ${preview.firstName.trim()}!`
-    : "Вас пригласили в команду";
+    ? t("auth.invitePage.greeting", { name: preview.firstName.trim() })
+    : t("auth.invitePage.invitedDefault");
   const roleText = preview
     ? roleLabel(preview.role as BusinessRole, locale)
     : "";
@@ -135,11 +131,11 @@ export default function Invitation() {
 
   return (
     <AuthCard
-      title={preview?.businessName ?? "Приглашение в команду"}
+      title={preview?.businessName ?? t("auth.invitePage.title")}
       description={greeting}
       footer={
         <p className="text-center text-xs text-muted-foreground">
-          Ссылка одноразовая. Не пересылайте её другим людям.
+          {t("auth.invitePage.oneTimeLink")}
         </p>
       }
     >
@@ -148,7 +144,7 @@ export default function Invitation() {
       {!preview && !error ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 size={16} className="auth-spin" />
-          Загружаем приглашение…
+          {t("auth.invitePage.loading")}
         </div>
       ) : null}
 
@@ -156,24 +152,27 @@ export default function Invitation() {
         <div className="space-y-5">
           <div className="rounded-xl border border-border bg-muted/40 p-4">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge>Приглашение</Badge>
+              <Badge>{t("auth.invitePage.badge")}</Badge>
               <Badge className="bg-background text-foreground">
                 {roleText || preview.role}
               </Badge>
               {preview.status !== "pending" ? (
                 <Badge className="border-destructive/30 bg-destructive/10 text-destructive">
-                  {preview.status === "expired" ? "Истекло" : preview.status}
+                  {preview.status === "expired"
+                    ? t("auth.invitePage.expired")
+                    : preview.status}
                 </Badge>
               ) : null}
             </div>
             <p className="mt-3 text-sm leading-relaxed text-foreground">
-              <span className="font-medium">{preview.inviterName}</span> приглашает
-              вас присоединиться к{" "}
-              <span className="font-medium">{preview.businessName}</span> с ролью{" "}
-              <span className="font-medium">{roleText || preview.role}</span>.
+              {t("auth.invitePage.inviterMessage", {
+                inviter: preview.inviterName,
+                business: preview.businessName,
+                role: roleText || preview.role,
+              })}
             </p>
             <p className="mt-2 text-xs text-muted-foreground">
-              Действительно до {expiresLabel}
+              {t("auth.invitePage.validUntil", { date: expiresLabel })}
             </p>
           </div>
 
@@ -182,7 +181,9 @@ export default function Invitation() {
           {auth.isLoading || (auth.isAuthenticated && canAccept && accepting) ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 size={16} className="auth-spin" />
-              {auth.isLoading ? "Проверяем сессию…" : "Добавляем в команду…"}
+              {auth.isLoading
+                ? t("auth.invitePage.checkingSession")
+                : t("auth.invitePage.addingToTeam")}
             </div>
           ) : auth.isAuthenticated ? (
             <Button
@@ -193,12 +194,12 @@ export default function Invitation() {
               {accepting ? (
                 <>
                   <Loader2 size={16} className="auth-spin" />
-                  Добавляем…
+                  {t("auth.invitePage.adding")}
                 </>
               ) : canAccept ? (
-                "Принять приглашение"
+                t("auth.invitePage.accept")
               ) : (
-                "Приглашение недоступно"
+                t("auth.invitePage.unavailable")
               )}
             </Button>
           ) : (
@@ -208,14 +209,14 @@ export default function Invitation() {
                 onClick={() => rememberReturnTo(returnTo)}
                 className="auth-button inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium !text-primary-foreground transition-colors hover:bg-primary/90"
               >
-                Войти
+                {t("auth.signIn")}
               </Link>
               <Link
                 href="/sign-up"
                 onClick={() => rememberReturnTo(returnTo)}
                 className="auth-button inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-border bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-muted"
               >
-                Создать аккаунт
+                {t("auth.signUpPage.createAccount")}
               </Link>
             </div>
           )}

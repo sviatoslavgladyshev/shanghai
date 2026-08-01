@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { driver, type Driver } from "driver.js";
 import "driver.js/dist/driver.css";
 import { useRouter } from "next/navigation";
@@ -16,7 +16,7 @@ import {
 import { Button } from "@/components/ui";
 import { FormDialog } from "@/components/shared/form-dialog";
 import { useBusiness } from "@/lib/business-context";
-import { useT } from "@/lib/i18n";
+import { useLocale, useT } from "@/lib/i18n";
 import {
   readBusinessPortalPrefs,
   writeBusinessPortalPrefs,
@@ -24,8 +24,8 @@ import {
 
 type TourStepDef = {
   element: string;
-  title: string;
-  description: string;
+  titleKey: string;
+  bodyKey: string;
   /** Navigate here first so the highlight target is mounted (e.g. Settings preview). */
   href?: string;
 };
@@ -37,54 +37,59 @@ const TOUR_RESUME_KEY = "ateno.productTour.resume";
 const MAIN_TOUR: TourStepDef[] = [
   {
     element: "[data-tour='business-switcher']",
-    title: "Рабочее пространство",
-    description: "Здесь можно переключаться между доступными бизнесами.",
+    titleKey: "help.steps.switcherTitle",
+    bodyKey: "help.steps.switcherBody",
   },
   {
     element: "[data-tour='overview']",
-    title: "Обзор",
-    description: "Главная сводка бронирований, сообщений и задач.",
+    titleKey: "help.steps.overviewTitle",
+    bodyKey: "help.steps.overviewBody",
   },
   {
     element: "[data-tour='bookings']",
-    title: "Бронирования",
-    description: "Управляйте бронированиями и отмечайте прибытие гостей.",
+    titleKey: "help.steps.bookingsTitle",
+    bodyKey: "help.steps.bookingsBody",
   },
   {
     element: "[data-tour='scanner']",
-    title: "Сканер",
-    description: "Сканируйте QR-коды бронирований и купонов.",
+    titleKey: "help.steps.scannerTitle",
+    bodyKey: "help.steps.scannerBody",
   },
   {
     element: "[data-tour='services']",
-    title: "Бизнес-настройки",
-    description: "Настройте услуги, каталог, купоны и локации.",
+    titleKey: "help.steps.servicesTitle",
+    bodyKey: "help.steps.servicesBody",
   },
   {
     element: "[data-tour='settings']",
-    title: "Настройки",
-    description:
-      "Профиль бизнеса, контакты и то, как вас видят гости. Откройте этот раздел, чтобы править карточку.",
+    titleKey: "help.steps.settingsTitle",
+    bodyKey: "help.steps.settingsBody",
     href: "/settings?section=business",
   },
   {
     element: "[data-tour='app-preview']",
-    title: "Превью в приложении",
-    description:
-      "Так ваша страница выглядит у гостей в Ateno. Меняйте данные в настройках — превью обновляется сразу.",
+    titleKey: "help.steps.previewTitle",
+    bodyKey: "help.steps.previewBody",
     href: "/settings?section=business",
   },
   {
     element: "[data-tour='notifications']",
-    title: "Уведомления",
-    description: "Здесь появляются события, требующие внимания.",
+    titleKey: "help.steps.notificationsTitle",
+    bodyKey: "help.steps.notificationsBody",
   },
   {
     element: "[data-tour='help-menu']",
-    title: "Справка",
-    description: "Тур и справку можно открыть снова отсюда.",
+    titleKey: "help.steps.helpTitle",
+    bodyKey: "help.steps.helpBody",
   },
 ];
+
+const WELCOME_BENEFITS = [
+  { icon: CalendarCheck2, textKey: "help.benefits.bookings" },
+  { icon: QrCode, textKey: "help.benefits.scanner" },
+  { icon: Users, textKey: "help.benefits.team" },
+  { icon: BarChart3, textKey: "help.benefits.analytics" },
+] as const;
 
 async function waitForSelector(selector: string, timeoutMs = 8000) {
   const started = Date.now();
@@ -173,25 +178,6 @@ function clearResume() {
   }
 }
 
-const WELCOME_BENEFITS = [
-  {
-    icon: CalendarCheck2,
-    text: "Бронирования под контролем — меньше пропусков и пустых слотов",
-  },
-  {
-    icon: QrCode,
-    text: "Быстрый QR-сканер для check-in и купонов у входа",
-  },
-  {
-    icon: Users,
-    text: "Клиенты и команда в одном месте — все видят одно и то же",
-  },
-  {
-    icon: BarChart3,
-    text: "Аналитика, чтобы понимать, что реально приносит гостей",
-  },
-] as const;
-
 const TOUR_ICON_PREV =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>';
 const TOUR_ICON_NEXT =
@@ -212,6 +198,7 @@ export function ProductTourHost() {
   const businessId = useBusiness().activeBusinessId;
   const router = useRouter();
   const t = useT();
+  const { locale } = useLocale();
   const [gate, setGate] = useState<WelcomeGate>(() =>
     businessId && needsWelcomeOffer(businessId) ? "welcome" : "done",
   );
@@ -220,6 +207,16 @@ export function ProductTourHost() {
   const tourRef = useRef<Driver | null>(null);
   const advancingRef = useRef(false);
   const suppressPersistRef = useRef(false);
+
+  const tourChrome = useMemo(
+    () => ({
+      nextBtnText: `<span class="ateno-driver-btn-label">${t("common.next")}${TOUR_ICON_NEXT}</span>`,
+      prevBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_PREV}${t("common.back")}</span>`,
+      doneBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_DONE}${t("common.done")}</span>`,
+      progressText: t("help.progress"),
+    }),
+    [t, locale],
+  );
 
   useEffect(() => {
     if (!businessId) {
@@ -249,7 +246,7 @@ export function ProductTourHost() {
       advancingRef.current = false;
       setRunning(false);
       if (mode !== "silent") clearResume();
-      // Prevent re-entrant onDestroyStarted while we tear down.
+      // Public driver.destroy() skips onDestroyStarted (calls internal destroy(false)).
       suppressPersistRef.current = true;
       if (active) {
         try {
@@ -325,10 +322,10 @@ export function ProductTourHost() {
             stagePadding: 8,
             stageRadius: 12,
             popoverClass: "ateno-driver-popover",
-            nextBtnText: `<span class="ateno-driver-btn-label">Далее${TOUR_ICON_NEXT}</span>`,
-            prevBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_PREV}Назад</span>`,
-            doneBtnText: `<span class="ateno-driver-btn-label">${TOUR_ICON_DONE}Готово</span>`,
-            progressText: "Шаг {{current}} из {{total}}",
+            nextBtnText: tourChrome.nextBtnText,
+            prevBtnText: tourChrome.prevBtnText,
+            doneBtnText: tourChrome.doneBtnText,
+            progressText: tourChrome.progressText,
             onNextClick: (_element, _step, { driver: active }) => {
               const current = active.getActiveIndex() ?? 0;
               if (current >= steps.length - 1) {
@@ -342,6 +339,9 @@ export function ProductTourHost() {
               if (current <= 0) return;
               void goTo(current - 1);
             },
+            onCloseClick: () => {
+              stopTour("skip");
+            },
             onHighlightStarted: (element) => {
               if (element instanceof HTMLElement) {
                 element.scrollIntoView({
@@ -351,19 +351,17 @@ export function ProductTourHost() {
                 });
               }
             },
-            onDestroyStarted: () => {
-              if (suppressPersistRef.current) {
-                tour.destroy();
-                return;
-              }
-              const finished = !tour.hasNextStep();
+            onDestroyStarted: (_element, _step, { driver: active }) => {
+              // Soft destroy paths (overlay/ESC) land here. Force real teardown.
+              if (suppressPersistRef.current) return;
+              const finished = !active.hasNextStep();
               stopTour(finished ? "complete" : "skip");
             },
             steps: steps.map((step) => ({
               element: step.element,
               popover: {
-                title: step.title,
-                description: step.description,
+                title: t(step.titleKey),
+                description: t(step.bodyKey),
                 side: step.element.includes("app-preview")
                   ? ("left" as const)
                   : ("right" as const),
@@ -377,7 +375,7 @@ export function ProductTourHost() {
         }, 80);
       });
     },
-    [businessId, releaseGate, router, running, stopTour],
+    [businessId, releaseGate, router, running, stopTour, t, tourChrome],
   );
 
   const startTour = useCallback(() => {
@@ -488,9 +486,9 @@ export function ProductTourHost() {
             {t("help.welcomeIntro")}
           </p>
           <ul className="m-0 flex list-none flex-col gap-3 p-0">
-            {WELCOME_BENEFITS.map(({ icon: Icon, text }) => (
+            {WELCOME_BENEFITS.map(({ icon: Icon, textKey }) => (
               <li
-                key={text}
+                key={textKey}
                 className="flex items-center gap-3.5 rounded-2xl border border-border bg-muted/35 px-4 py-3.5"
               >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-card">
@@ -500,7 +498,9 @@ export function ProductTourHost() {
                     aria-hidden
                   />
                 </span>
-                <span className="text-sm leading-snug text-foreground">{text}</span>
+                <span className="text-sm leading-snug text-foreground">
+                  {t(textKey)}
+                </span>
               </li>
             ))}
           </ul>

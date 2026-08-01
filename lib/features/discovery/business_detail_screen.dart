@@ -37,24 +37,21 @@ class _BusinessCardState extends State<BusinessCard> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 92,
-              height: 112,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(22),
-                gradient: LinearGradient(
-                  colors: [
-                    theme.accent.withValues(alpha: .85),
-                    theme.accentAlt.withValues(alpha: .72),
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
-              child: HugeIcon(
-                icon: HugeIcons.strokeRoundedPinLocation01,
-                color: Color(0xFFFFFFFF),
-                size: 34,
+            ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: SizedBox(
+                width: 92,
+                height: 112,
+                child: business.logoUrl != null && business.logoUrl!.isNotEmpty
+                    ? Image.network(
+                        business.logoUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) =>
+                            _BusinessCardPlaceholder(
+                          theme: theme,
+                        ),
+                      )
+                    : _BusinessCardPlaceholder(theme: theme),
               ),
             ),
             const SizedBox(width: 12),
@@ -720,25 +717,70 @@ class BusinessDetailScreen extends StatelessWidget {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
                     children: [
-                      Container(
-                        height: 210,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(
-                            AppDimens.radiusXL,
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              AppDimens.radiusXL,
+                            ),
+                            child: SizedBox(
+                              height: 210,
+                              width: double.infinity,
+                              child:
+                                  business.bannerUrl != null &&
+                                      business.bannerUrl!.isNotEmpty
+                                  ? Image.network(
+                                      business.bannerUrl!,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (context, error, stackTrace) =>
+                                          _BusinessHeroFallback(theme: theme),
+                                    )
+                                  : _BusinessHeroFallback(theme: theme),
+                            ),
                           ),
-                          gradient: LinearGradient(
-                            colors: [theme.accent, theme.accentAlt],
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
+                          Positioned(
+                            left: 16,
+                            bottom: -28,
+                            child: Container(
+                              width: 72,
+                              height: 72,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: theme.background,
+                                  width: 3,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Color(0x33000000),
+                                    blurRadius: 12,
+                                    offset: Offset(0, 4),
+                                  ),
+                                ],
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child:
+                                  business.logoUrl != null &&
+                                      business.logoUrl!.isNotEmpty
+                                  ? Image.network(
+                                      business.logoUrl!,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (context, error, stackTrace) =>
+                                          _BusinessLogoFallback(
+                                            theme: theme,
+                                            label: business.name.resolve(),
+                                          ),
+                                    )
+                                  : _BusinessLogoFallback(
+                                      theme: theme,
+                                      label: business.name.resolve(),
+                                    ),
+                            ),
                           ),
-                        ),
-                        child: HugeIcon(
-                          icon: HugeIcons.strokeRoundedCity01,
-                          size: 72,
-                          color: Color(0xFFFFFFFF),
-                        ),
+                        ],
                       ),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 40),
                       Text(
                         business.name.resolve(),
                         style: theme.text.screenTitle,
@@ -1106,3 +1148,87 @@ bool _hasMessengerContacts(Business business) =>
     (business.telegramHandle != null &&
         business.telegramHandle!.trim().isNotEmpty) ||
     (business.wechatId != null && business.wechatId!.trim().isNotEmpty);
+
+class _BusinessCardPlaceholder extends StatelessWidget {
+  final dynamic theme;
+  const _BusinessCardPlaceholder({required this.theme});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            theme.accent.withValues(alpha: .85),
+            theme.accentAlt.withValues(alpha: .72),
+          ],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: const Center(
+        child: HugeIcon(
+          icon: HugeIcons.strokeRoundedPinLocation01,
+          color: Color(0xFFFFFFFF),
+          size: 34,
+        ),
+      ),
+    );
+  }
+}
+
+class _BusinessHeroFallback extends StatelessWidget {
+  final dynamic theme;
+  const _BusinessHeroFallback({required this.theme});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [theme.accent, theme.accentAlt],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: const Center(
+        child: HugeIcon(
+          icon: HugeIcons.strokeRoundedCity01,
+          size: 72,
+          color: Color(0xFFFFFFFF),
+        ),
+      ),
+    );
+  }
+}
+
+class _BusinessLogoFallback extends StatelessWidget {
+  final dynamic theme;
+  final String label;
+  const _BusinessLogoFallback({required this.theme, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = label.trim();
+    final letter = trimmed.isEmpty ? 'A' : trimmed.substring(0, 1).toUpperCase();
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [theme.accent, theme.accentAlt],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Center(
+        child: Text(
+          letter,
+          style: const TextStyle(
+            color: Color(0xFFFFFFFF),
+            fontSize: 28,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+    );
+  }
+}

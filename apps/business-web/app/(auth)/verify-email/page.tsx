@@ -15,9 +15,11 @@ import {
   Separator,
 } from "@/components/ui";
 import { pendingAuthEmail, useAuth } from "@/lib/auth-context";
-import { authErrorMessage } from "@/lib/auth-utils";
+import { authErrorMessageLocalized } from "@/lib/auth-utils";
+import { useT } from "@/lib/i18n";
 
 export default function VerifyEmailPage() {
+  const t = useT();
   const auth = useAuth();
   const [code, setCode] = useState("");
   const [email, setEmail] = useState("");
@@ -45,7 +47,7 @@ export default function VerifyEmailPage() {
         (caught.message.startsWith("Автоматический") ||
           caught.message.startsWith("Для входа") ||
           caught.message.startsWith("Не удалось"));
-      setError(direct ? caught.message : authErrorMessage(caught));
+      setError(direct ? caught.message : authErrorMessageLocalized(caught, t));
       setPending(false);
     }
   }
@@ -56,28 +58,30 @@ export default function VerifyEmailPage() {
       await auth.resendConfirmationCode();
       setCooldown(60);
     } catch (caught) {
-      setError(authErrorMessage(caught));
+      setError(authErrorMessageLocalized(caught, t));
     }
   }
 
   const status =
     auth.confirmationStage === "signing-in"
-      ? "Входим в аккаунт…"
+      ? t("auth.verifyEmailPage.signingIn")
       : auth.confirmationStage === "loading-workspace"
-        ? "Загружаем рабочее пространство…"
+        ? t("auth.verifyEmailPage.loadingWorkspace")
         : pending
-          ? "Проверяем код…"
-          : "Подтвердить";
+          ? t("auth.verifyEmailPage.verifying")
+          : t("auth.verifyEmailPage.confirm");
 
   return (
     <AuthCard
-      title="Подтвердите email"
-      description={`Введите шестизначный код, отправленный на ${email || "ваш email"}.`}
+      title={t("auth.verifyEmailPage.title")}
+      description={t("auth.verifyEmailPage.description", {
+        email: email || t("auth.verifyEmailPage.emailFallback"),
+      })}
       footer={
         <>
           <Separator />
           <p className="text-center">
-            <AuthBackLink href="/sign-in">Вернуться ко входу</AuthBackLink>
+            <AuthBackLink href="/sign-in">{t("auth.backToSignIn")}</AuthBackLink>
           </p>
         </>
       }
@@ -86,7 +90,7 @@ export default function VerifyEmailPage() {
         {error ? <Alert>{error}</Alert> : null}
         <FormField>
           <FormItem>
-            <FormLabel htmlFor="code">Код подтверждения</FormLabel>
+            <FormLabel htmlFor="code">{t("auth.verifyEmailPage.confirmationCode")}</FormLabel>
             <FormControl>
               <InputOTP
                 id="code"
@@ -109,7 +113,9 @@ export default function VerifyEmailPage() {
           disabled={pending || cooldown > 0}
           onClick={() => void resend()}
         >
-          {cooldown ? `Повторно через ${cooldown}с` : "Отправить новый код"}
+          {cooldown
+            ? t("auth.verifyEmailPage.resendIn", { seconds: cooldown })
+            : t("auth.verifyEmailPage.resendCode")}
         </Button>
       </Form>
     </AuthCard>

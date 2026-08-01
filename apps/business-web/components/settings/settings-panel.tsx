@@ -30,7 +30,7 @@ import { apiFetch } from "@/lib/api";
 import { authErrorMessage } from "@/lib/auth-utils";
 import { useAuth } from "@/lib/auth-context";
 import { useBusiness } from "@/lib/business-context";
-import { uploadViaPresign } from "@/lib/media-upload";
+import { uploadViaPresign, LOGO_IMAGE_SPEC, BANNER_IMAGE_SPEC } from "@/lib/media-upload";
 import { canManageMembers, canWriteOps } from "@/lib/permissions";
 import { COMMON_TIMEZONES } from "@/lib/format-business";
 import { useT, useLocale, LOCALE_LABELS, type AppLocale } from "@/lib/i18n";
@@ -96,6 +96,7 @@ type BusinessProfile = {
   paymentMethods?: string[] | null;
   verificationState?: string | null;
   logoUrl?: string | null;
+  bannerUrl?: string | null;
   latitude?: number | null;
   longitude?: number | null;
 };
@@ -300,7 +301,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
         body: JSON.stringify({ displayName: name }),
       }),
     onSuccess: async () => {
-      setProfileMessage("Профиль сохранён");
+      setProfileMessage(t("pages.settings.profileSaved"));
       await qc.invalidateQueries({ queryKey: ["identity"] });
     },
     onError: (error) =>
@@ -316,7 +317,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
         body: JSON.stringify(body),
       }),
     onSuccess: async () => {
-      setBusinessMessage("Настройки бизнеса сохранены");
+      setBusinessMessage(t("pages.settings.businessSaved"));
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["business", businessId, "profile"] }),
         business.refreshBusinesses(),
@@ -339,7 +340,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
       if (!metro) return;
       setBusinessForm((prev) => ({ ...prev, metro }));
       setBusinessBaseline((prev) => ({ ...prev, metro }));
-      setBusinessMessage("Ближайшее метро определено по карте");
+      setBusinessMessage(t("pages.settings.metroResolved"));
       await qc.invalidateQueries({ queryKey: ["business", businessId, "profile"] });
     },
     onError: (error) =>
@@ -365,6 +366,8 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
 
   const previewModel: AppBusinessPreviewModel = {
     ...businessForm,
+    logoUrl: details.data?.logoUrl ?? null,
+    bannerUrl: details.data?.bannerUrl ?? null,
     locale: locale === "zh-Hans" ? "zh" : locale === "en" ? "en" : "ru",
   };
 
@@ -376,26 +379,104 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
     label: string;
     description: string;
     icon: typeof Sun;
-  }> = [
-    {
-      id: "light",
-      label: t("pages.settings.themeLight"),
-      description: t("pages.settings.themeLight"),
-      icon: Sun,
-    },
-    {
-      id: "dark",
-      label: t("pages.settings.themeDark"),
-      description: t("pages.settings.themeDark"),
-      icon: Moon,
-    },
-    {
-      id: "system",
-      label: t("pages.settings.themeSystem"),
-      description: t("pages.settings.themeSystem"),
-      icon: Monitor,
-    },
-  ];
+  }> = useMemo(
+    () => [
+      {
+        id: "light",
+        label: t("pages.settings.themeLight"),
+        description: t("pages.settings.themeLight"),
+        icon: Sun,
+      },
+      {
+        id: "dark",
+        label: t("pages.settings.themeDark"),
+        description: t("pages.settings.themeDark"),
+        icon: Moon,
+      },
+      {
+        id: "system",
+        label: t("pages.settings.themeSystem"),
+        description: t("pages.settings.themeSystem"),
+        icon: Monitor,
+      },
+    ],
+    [t],
+  );
+
+  const appNameFields = useMemo(
+    () =>
+      [
+        {
+          key: "name" as const,
+          labelKey: "pages.settings.fieldName",
+          hintKey: "pages.settings.fieldNameHint",
+        },
+        {
+          key: "nameZh" as const,
+          labelKey: "pages.settings.fieldNameZh",
+          hintKey: "pages.settings.fieldNameZhHint",
+        },
+        {
+          key: "nameEn" as const,
+          labelKey: "pages.settings.fieldNameEn",
+          hintKey: "pages.settings.fieldNameEnHint",
+        },
+        {
+          key: "category" as const,
+          labelKey: "pages.settings.fieldCategory",
+          hintKey: null,
+        },
+        {
+          key: "priceRange" as const,
+          labelKey: "pages.settings.fieldPriceRange",
+          hintKey: "pages.settings.fieldPriceRangeHint",
+        },
+      ] as const,
+    [],
+  );
+
+  const addressFields = useMemo(
+    () =>
+      [
+        { key: "countryRegion" as const, labelKey: "pages.settings.fieldCountryRegion" },
+        { key: "city" as const, labelKey: "pages.settings.fieldCity" },
+        { key: "district" as const, labelKey: "pages.settings.fieldDistrict" },
+        { key: "addressZh" as const, labelKey: "pages.settings.fieldAddressZh" },
+        { key: "address" as const, labelKey: "pages.settings.fieldAddress" },
+      ] as const,
+    [],
+  );
+
+  const contactFields = useMemo(
+    () =>
+      [
+        { key: "contactEmail" as const, labelKey: "pages.settings.fieldContactEmail" },
+        { key: "phone" as const, labelKey: "pages.settings.fieldPhone" },
+        { key: "telegramHandle" as const, labelKey: "pages.settings.fieldTelegram" },
+        { key: "whatsappNumber" as const, labelKey: "pages.settings.fieldWhatsapp" },
+        { key: "wechatId" as const, labelKey: "pages.settings.fieldWechat" },
+      ] as const,
+    [],
+  );
+
+  const visitorFlags = useMemo(
+    () =>
+      [
+        { key: "russianSpeaking" as const, labelKey: "pages.settings.appPreviewRussian" },
+        { key: "englishSpeaking" as const, labelKey: "pages.settings.appPreviewEnglish" },
+        { key: "passportRequired" as const, labelKey: "pages.settings.appPreviewPassport" },
+        {
+          key: "chinesePhoneRequired" as const,
+          labelKey: "pages.settings.appPreviewChinesePhone",
+        },
+        { key: "chineseIdRequired" as const, labelKey: "pages.settings.appPreviewChineseId" },
+        {
+          key: "reservationRequired" as const,
+          labelKey: "pages.settings.appPreviewReservation",
+        },
+      ] as const,
+    [],
+  );
 
   return (
     <div className="space-y-5">
@@ -417,7 +498,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
         <nav
           className="hidden w-full shrink-0 lg:block lg:w-[240px]"
-          aria-label="Разделы настроек"
+          aria-label={t("pages.settings.sectionsNav")}
         >
           <Card className="overflow-hidden rounded-2xl border-border p-2 shadow-sm">
             {visibleSections.map((item) => {
@@ -445,7 +526,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
 
         <div className="lg:hidden">
           <Label htmlFor="settings-section" className="sr-only">
-            Раздел настроек
+            {t("pages.settings.sectionSelect")}
           </Label>
           <select
             id="settings-section"
@@ -467,9 +548,11 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
           {section === "profile" ? (
             <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
               <div>
-                <h2 className="m-0 text-lg font-semibold">Профиль</h2>
+                <h2 className="m-0 text-lg font-semibold">
+                  {t("pages.settings.profile")}
+                </h2>
                 <p className="m-0 mt-1 text-sm text-muted-foreground">
-                  Имя отображается коллегам в команде и приглашениях.
+                  {t("pages.settings.profileHint")}
                 </p>
               </div>
               {identity.isError ? (
@@ -477,20 +560,20 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   message={
                     identity.error instanceof Error
                       ? identity.error.message
-                      : "Не удалось загрузить профиль."
+                      : t("pages.settings.profileLoadError")
                   }
                   onRetry={() => void identity.refetch()}
                 />
               ) : (
                 <div className="space-y-4">
                   <ImageUploadField
-                    label="Фото профиля"
-                    hint="JPEG, PNG или WebP до 5 МБ."
+                    label={t("pages.settings.profilePhoto")}
+                    hint={t("pages.settings.uploadHint")}
                     imageUrl={identity.data?.user.avatarUrl}
                     initials={initialsFromLabel(
                       displayName.trim() ||
                         identity.data?.user.email ||
-                        "Аккаунт",
+                        t("common.account"),
                     )}
                     disabled={identity.isLoading}
                     onUpload={async (file) => {
@@ -513,7 +596,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                     }
                   />
                   <div className="space-y-2">
-                    <Label htmlFor="profile-name">Имя</Label>
+                    <Label htmlFor="profile-name">{t("pages.settings.displayNameLabel")}</Label>
                     <Input
                       id="profile-name"
                       value={displayName}
@@ -534,11 +617,11 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                       className="h-11 rounded-xl bg-muted/40"
                     />
                     <p className="m-0 text-xs text-muted-foreground">
-                      Email используется для входа.
+                      {t("pages.settings.emailLoginNote")}
                     </p>
                   </div>
                   <div className="space-y-2">
-                    <Label>Роль в бизнесе</Label>
+                    <Label>{t("pages.settings.businessRole")}</Label>
                     <p className="m-0 text-sm text-foreground">
                       {business.role ? roleLabel(business.role, locale) : "—"}
                     </p>
@@ -568,7 +651,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                       saveProfile.mutate(displayName.trim());
                     }}
                   >
-                    {saveProfile.isPending ? "Сохраняем…" : "Сохранить"}
+                    {saveProfile.isPending ? t("common.saving") : t("common.saveShort")}
                   </Button>
                 </div>
               )}
@@ -658,9 +741,11 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
             <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
             <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
               <div>
-                <h2 className="m-0 text-lg font-semibold">Бизнес</h2>
+                <h2 className="m-0 text-lg font-semibold">
+                  {t("pages.settings.business")}
+                </h2>
                 <p className="m-0 mt-1 text-sm text-muted-foreground">
-                  Эти поля показываются гостям на странице заведения в приложении Ateno.
+                  {t("pages.settings.businessHint")}
                 </p>
               </div>
               <VerificationBadge
@@ -673,14 +758,14 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                 className="mt-3"
               />
               {details.isLoading ? (
-                <p className="m-0 text-sm text-muted-foreground">Загрузка…</p>
+                <p className="m-0 text-sm text-muted-foreground">{t("common.loading")}</p>
               ) : null}
               {details.isError ? (
                 <ErrorState
                   message={
                     details.error instanceof Error
                       ? details.error.message
-                      : "Не удалось загрузить бизнес."
+                      : t("pages.settings.businessLoadError")
                   }
                   onRetry={() => void details.refetch()}
                 />
@@ -721,11 +806,13 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   }}
                 >
                   <ImageUploadField
-                    label="Логотип"
-                    hint="JPEG, PNG или WebP до 5 МБ. Показывается в боковой панели."
+                    label={t("pages.settings.logo")}
+                    hint={t("pages.settings.logoUploadHint")}
                     imageUrl={details.data.logoUrl}
                     initials={initialsFromLabel(
-                      businessForm.name || business.activeBusiness?.businessName || "Б",
+                      businessForm.name ||
+                        business.activeBusiness?.businessName ||
+                        t("pages.settings.appPreviewFallbackName").slice(0, 1),
                     )}
                     shape="square"
                     disabled={!canEditBusiness}
@@ -734,6 +821,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                         file,
                         presignPath: `/businesses/${businessId}/logo/presign`,
                         confirmPath: `/businesses/${businessId}/logo`,
+                        dimensionSpec: LOGO_IMAGE_SPEC,
                       });
                       await Promise.all([
                         qc.invalidateQueries({
@@ -761,18 +849,44 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                     }
                   />
 
-                  <p className="m-0 text-sm font-semibold text-foreground">Названия в приложении</p>
-                  {(
-                    [
-                      ["name", "Название (основное / RU)", "Как видят гости на русском"],
-                      ["nameZh", "Название (китайский / оригинал)", "Как на карте AMap"],
-                      ["nameEn", "Название (English)", "Для англоязычных гостей"],
-                      ["category", "Категория", null],
-                      ["priceRange", "Ценовой уровень", "Например ¥, ¥¥, ¥¥¥"],
-                    ] as const
-                  ).map(([key, label, hint]) => (
+                  <ImageUploadField
+                    label={t("pages.settings.banner")}
+                    hint={t("pages.settings.bannerUploadHint")}
+                    imageUrl={details.data.bannerUrl}
+                    initials=""
+                    shape="banner"
+                    disabled={!canEditBusiness}
+                    onUpload={async (file) => {
+                      await uploadViaPresign({
+                        file,
+                        presignPath: `/businesses/${businessId}/banner/presign`,
+                        confirmPath: `/businesses/${businessId}/banner`,
+                        dimensionSpec: BANNER_IMAGE_SPEC,
+                      });
+                      await qc.invalidateQueries({
+                        queryKey: ["business", businessId, "profile"],
+                      });
+                    }}
+                    onRemove={
+                      details.data.bannerUrl
+                        ? async () => {
+                            await apiFetch(`/businesses/${businessId}/banner`, {
+                              method: "DELETE",
+                            });
+                            await qc.invalidateQueries({
+                              queryKey: ["business", businessId, "profile"],
+                            });
+                          }
+                        : undefined
+                    }
+                  />
+
+                  <p className="m-0 text-sm font-semibold text-foreground">
+                    {t("pages.settings.appNamesSection")}
+                  </p>
+                  {appNameFields.map(({ key, labelKey, hintKey }) => (
                     <div key={key} className="space-y-2">
-                      <Label htmlFor={`biz-${key}`}>{label}</Label>
+                      <Label htmlFor={`biz-${key}`}>{t(labelKey)}</Label>
                       <Input
                         id={`biz-${key}`}
                         value={String(businessForm[key])}
@@ -785,24 +899,18 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                         }}
                         className="h-11 rounded-xl"
                       />
-                      {hint ? (
-                        <p className="m-0 text-xs text-muted-foreground">{hint}</p>
+                      {hintKey ? (
+                        <p className="m-0 text-xs text-muted-foreground">{t(hintKey)}</p>
                       ) : null}
                     </div>
                   ))}
 
-                  <p className="m-0 pt-2 text-sm font-semibold text-foreground">Адрес</p>
-                  {(
-                    [
-                      ["countryRegion", "Страна / регион"],
-                      ["city", "Город"],
-                      ["district", "Район"],
-                      ["addressZh", "Адрес (китайский)"],
-                      ["address", "Адрес (перевод)"],
-                    ] as const
-                  ).map(([key, label]) => (
+                  <p className="m-0 pt-2 text-sm font-semibold text-foreground">
+                    {t("pages.settings.addressSection")}
+                  </p>
+                  {addressFields.map(({ key, labelKey }) => (
                     <div key={key} className="space-y-2">
-                      <Label htmlFor={`biz-${key}`}>{label}</Label>
+                      <Label htmlFor={`biz-${key}`}>{t(labelKey)}</Label>
                       <Input
                         id={`biz-${key}`}
                         value={String(businessForm[key])}
@@ -819,7 +927,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   ))}
 
                   <div className="space-y-2">
-                    <Label htmlFor="biz-metro">Метро</Label>
+                    <Label htmlFor="biz-metro">{t("pages.settings.fieldMetro")}</Label>
                     <div className="flex gap-2">
                       <Input
                         id="biz-metro"
@@ -832,7 +940,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                           setBusinessMessage("");
                         }}
                         className="h-11 rounded-xl"
-                        placeholder="Например, 豫园"
+                        placeholder={t("pages.settings.metroPlaceholder")}
                       />
                       <Button
                         type="button"
@@ -846,27 +954,20 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                         }
                         onClick={() => resolveMetro.mutate()}
                       >
-                        {resolveMetro.isPending ? "…" : "По карте"}
+                        {resolveMetro.isPending ? "…" : t("pages.settings.metroFromMap")}
                       </Button>
                     </div>
                     <p className="m-0 text-xs text-muted-foreground">
-                      Ближайшая станция определяется по координатам заведения. Можно
-                      поправить вручную.
+                      {t("pages.settings.metroHint")}
                     </p>
                   </div>
 
-                  <p className="m-0 pt-2 text-sm font-semibold text-foreground">Контакты</p>
-                  {(
-                    [
-                      ["contactEmail", "Контактный email"],
-                      ["phone", "Телефон"],
-                      ["telegramHandle", "Telegram"],
-                      ["whatsappNumber", "WhatsApp"],
-                      ["wechatId", "WeChat"],
-                    ] as const
-                  ).map(([key, label]) => (
+                  <p className="m-0 pt-2 text-sm font-semibold text-foreground">
+                    {t("pages.settings.contactsSection")}
+                  </p>
+                  {contactFields.map(({ key, labelKey }) => (
                     <div key={key} className="space-y-2">
-                      <Label htmlFor={`biz-${key}`}>{label}</Label>
+                      <Label htmlFor={`biz-${key}`}>{t(labelKey)}</Label>
                       <Input
                         id={`biz-${key}`}
                         value={String(businessForm[key])}
@@ -880,9 +981,9 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                         className="h-11 rounded-xl"
                         placeholder={
                           key === "telegramHandle"
-                            ? "@username или t.me/…"
+                            ? t("pages.settings.telegramPlaceholder")
                             : key === "whatsappNumber"
-                              ? "+86…"
+                              ? t("pages.settings.whatsappPlaceholder")
                               : key === "wechatId"
                                 ? "WeChat ID"
                                 : undefined
@@ -892,7 +993,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   ))}
 
                   <div className="space-y-2">
-                    <Label htmlFor="biz-timezone">Часовой пояс</Label>
+                    <Label htmlFor="biz-timezone">{t("pages.settings.fieldTimezone")}</Label>
                     <select
                       id="biz-timezone"
                       className="input h-11 w-full rounded-xl border border-border bg-background px-3 text-sm"
@@ -913,7 +1014,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                     </select>
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="biz-description">Описание</Label>
+                    <Label htmlFor="biz-description">{t("pages.settings.fieldDescription")}</Label>
                     <textarea
                       id="biz-description"
                       className="input min-h-[120px] w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
@@ -930,19 +1031,10 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   </div>
 
                   <p className="m-0 pt-2 text-sm font-semibold text-foreground">
-                    Важно для посетителей
+                    {t("pages.settings.visitorInfoSection")}
                   </p>
                   <div className="grid gap-2 sm:grid-cols-2">
-                    {(
-                      [
-                        ["russianSpeaking", "Говорят по-русски"],
-                        ["englishSpeaking", "Говорят по-английски"],
-                        ["passportRequired", "Нужен паспорт"],
-                        ["chinesePhoneRequired", "Нужен китайский номер"],
-                        ["chineseIdRequired", "Нужен китайский ID"],
-                        ["reservationRequired", "Нужна бронь"],
-                      ] as const
-                    ).map(([key, label]) => (
+                    {visitorFlags.map(({ key, labelKey }) => (
                       <label
                         key={key}
                         className="flex cursor-pointer items-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm"
@@ -958,13 +1050,13 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                             setBusinessMessage("");
                           }}
                         />
-                        {label}
+                        {t(labelKey)}
                       </label>
                     ))}
                   </div>
 
                   <div className="space-y-2">
-                    <Label>Способы оплаты</Label>
+                    <Label>{t("pages.settings.fieldPaymentMethods")}</Label>
                     <div className="flex flex-wrap gap-2">
                       {PAYMENT_OPTIONS.map((method) => {
                         const active = businessForm.paymentMethods.includes(method);
@@ -999,12 +1091,14 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   </div>
 
                   <div className="rounded-xl border border-border bg-muted/30 px-4 py-3">
-                    <p className="m-0 text-sm text-foreground">Локации</p>
+                    <p className="m-0 text-sm text-foreground">
+                      {t("pages.settings.locationsSection")}
+                    </p>
                     <p className="m-0 mt-1 text-sm text-muted-foreground">
-                      Адреса и расписание точек обслуживания.
+                      {t("pages.settings.locationsHint")}
                     </p>
                     <Link href="/locations" className={cn(outlineLinkClass, "mt-3")}>
-                      Управлять локациями
+                      {t("pages.settings.manageLocations")}
                     </Link>
                   </div>
                   {businessMessage ? (
@@ -1024,7 +1118,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                     className="h-10 w-auto rounded-xl"
                     disabled={!businessDirty || saveBusiness.isPending || !canEditBusiness}
                   >
-                    {saveBusiness.isPending ? "Сохраняем…" : "Сохранить"}
+                    {saveBusiness.isPending ? t("common.saving") : t("common.saveShort")}
                   </Button>
                 </form>
               ) : null}
@@ -1038,13 +1132,13 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
           {section === "team" ? (
             <Card className="space-y-3 rounded-2xl border-border p-5 shadow-sm">
               <div>
-                <h2 className="m-0 text-lg font-semibold">Команда</h2>
+                <h2 className="m-0 text-lg font-semibold">{t("pages.settings.team")}</h2>
                 <p className="m-0 mt-1 text-sm text-muted-foreground">
-                  Приглашения, роли и доступ сотрудников к бизнесу.
+                  {t("pages.settings.teamHint")}
                 </p>
               </div>
               <Link href="/staff" className={cn(outlineLinkClass, "h-10")}>
-                Управлять командой
+                {t("pages.settings.manageTeam")}
               </Link>
             </Card>
           ) : null}
@@ -1052,9 +1146,11 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
           {section === "notifications" ? (
             <Card className="space-y-3 rounded-2xl border-border p-5 shadow-sm">
               <div>
-                <h2 className="m-0 text-lg font-semibold">Уведомления</h2>
+                <h2 className="m-0 text-lg font-semibold">
+                  {t("pages.settings.notifications")}
+                </h2>
                 <p className="m-0 mt-1 text-sm text-muted-foreground">
-                  Настройки уведомлений скоро будут доступны.
+                  {t("pages.settings.notificationsComingSoon")}
                 </p>
               </div>
             </Card>

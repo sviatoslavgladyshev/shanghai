@@ -16,9 +16,14 @@ import {
   Separator,
 } from "@/components/ui";
 import { useAuth } from "@/lib/auth-context";
-import { authErrorMessage, passwordError } from "@/lib/auth-utils";
+import {
+  authErrorMessageLocalized,
+  passwordValidationKey,
+} from "@/lib/auth-utils";
+import { useT } from "@/lib/i18n";
 
 export default function ResetPasswordPage() {
+  const t = useT();
   const auth = useAuth();
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
@@ -28,15 +33,15 @@ export default function ResetPasswordPage() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const problem = passwordError(password);
-    if (problem) return setError(problem);
-    if (password !== confirm) return setError("Пароли не совпадают.");
+    const passwordKey = passwordValidationKey(password);
+    if (passwordKey) return setError(t(passwordKey));
+    if (password !== confirm) return setError(t("auth.passwordField.mismatch"));
     setPending(true);
     setError("");
     try {
       await auth.confirmPasswordReset(code, password);
     } catch (caught) {
-      setError(authErrorMessage(caught));
+      setError(authErrorMessageLocalized(caught, t));
     } finally {
       setPending(false);
     }
@@ -44,14 +49,16 @@ export default function ResetPasswordPage() {
 
   return (
     <AuthCard
-      title="Новый пароль"
-      description="Введите код из письма и установите новый пароль."
+      title={t("auth.resetPasswordPage.title")}
+      description={t("auth.resetPasswordPage.description")}
       footer={
         <>
           <Separator />
           <div className="flex flex-col items-center gap-2">
-            <AuthBackLink href="/forgot-password">Запросить код снова</AuthBackLink>
-            <AuthBackLink href="/sign-in">Вернуться ко входу</AuthBackLink>
+            <AuthBackLink href="/forgot-password">
+              {t("auth.resetPasswordPage.requestCodeAgain")}
+            </AuthBackLink>
+            <AuthBackLink href="/sign-in">{t("auth.backToSignIn")}</AuthBackLink>
           </div>
         </>
       }
@@ -60,7 +67,7 @@ export default function ResetPasswordPage() {
         {error ? <Alert>{error}</Alert> : null}
         <FormField>
           <FormItem>
-            <FormLabel htmlFor="code">Код</FormLabel>
+            <FormLabel htmlFor="code">{t("auth.code")}</FormLabel>
             <FormControl>
               <InputOTP
                 id="code"
@@ -73,7 +80,7 @@ export default function ResetPasswordPage() {
         </FormField>
         <FormField>
           <FormItem>
-            <FormLabel htmlFor="password">Новый пароль</FormLabel>
+            <FormLabel htmlFor="password">{t("auth.passwordField.newPassword")}</FormLabel>
             <FormControl>
               <PasswordInput
                 id="password"
@@ -87,7 +94,7 @@ export default function ResetPasswordPage() {
         </FormField>
         <FormField>
           <FormItem>
-            <FormLabel htmlFor="confirm">Повторите пароль</FormLabel>
+            <FormLabel htmlFor="confirm">{t("auth.passwordField.confirmPassword")}</FormLabel>
             <FormControl>
               <PasswordInput
                 id="confirm"
@@ -100,7 +107,7 @@ export default function ResetPasswordPage() {
           </FormItem>
         </FormField>
         <Button type="submit" disabled={pending || code.length !== 6}>
-          {pending ? "Сохраняем…" : "Сохранить пароль"}
+          {pending ? t("auth.resetPasswordPage.saving") : t("auth.resetPasswordPage.savePassword")}
         </Button>
       </Form>
     </AuthCard>

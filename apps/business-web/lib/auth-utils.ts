@@ -5,11 +5,28 @@ export function validEmail(email: string) {
 }
 
 export function passwordError(password: string): string | undefined {
-  if (password.length < 10) return "Пароль должен содержать минимум 10 символов.";
-  if (!/[a-z]/.test(password)) return "Добавьте строчную латинскую букву.";
-  if (!/[A-Z]/.test(password)) return "Добавьте заглавную латинскую букву.";
-  if (!/\d/.test(password)) return "Добавьте хотя бы одну цифру.";
+  const key = passwordValidationKey(password);
+  if (!key) return undefined;
+  const fallbacks: Record<string, string> = {
+    "auth.passwordField.minLength": "Пароль должен содержать минимум 10 символов.",
+    "auth.passwordField.needLowercase": "Добавьте строчную латинскую букву.",
+    "auth.passwordField.needUppercase": "Добавьте заглавную латинскую букву.",
+    "auth.passwordField.needDigit": "Добавьте хотя бы одну цифру.",
+  };
+  return fallbacks[key];
 }
+
+export function passwordValidationKey(password: string): string | undefined {
+  if (password.length < 10) return "auth.passwordField.minLength";
+  if (!/[a-z]/.test(password)) return "auth.passwordField.needLowercase";
+  if (!/[A-Z]/.test(password)) return "auth.passwordField.needUppercase";
+  if (!/\d/.test(password)) return "auth.passwordField.needDigit";
+}
+
+export type TranslateFn = (
+  key: string,
+  vars?: Record<string, string | number>,
+) => string;
 
 const safeAccountMessage =
   "Не удалось продолжить. Проверьте введённые данные или восстановите пароль.";
@@ -114,6 +131,43 @@ export function isAlreadyConfirmedSignUpError(error: unknown): boolean {
 }
 
 export function authErrorMessage(error: unknown): string {
+  return authErrorMessageLocalized(error, (key) => {
+    const fallbacks: Record<string, string> = {
+      "auth.errors.generic": "Не удалось выполнить операцию. Попробуйте ещё раз.",
+      "auth.errors.safeAccount": safeAccountMessage,
+      "auth.errors.emailInUse":
+        "Аккаунт с этим email уже существует. Войдите по email и паролю или другим способом.",
+      "auth.errors.emailRequired":
+        "Apple не передал email. Сбросьте доступ приложения в настройках Apple ID и попробуйте снова.",
+      "auth.errors.invalidIdToken": "Не удалось проверить вход. Попробуйте ещё раз.",
+      "auth.errors.invalidClientId":
+        "Конфигурация входа устарела. Обновите страницу и попробуйте снова.",
+      "auth.errors.alreadyConfirmed":
+        "Email уже подтверждён. Войдите с паролем или восстановите его.",
+      "auth.errors.usernameExists":
+        "Аккаунт уже зарегистрирован. Попробуйте войти или восстановить пароль.",
+      "auth.errors.notConfirmed": "Сначала подтвердите адрес электронной почты.",
+      "auth.errors.codeMismatch": "Неверный код подтверждения.",
+      "auth.errors.expiredCode": "Срок действия кода истёк. Запросите новый код.",
+      "auth.errors.limitExceeded": "Слишком много попыток. Попробуйте позже.",
+      "auth.errors.tooManyRequests":
+        "Слишком много запросов. Подождите и попробуйте снова.",
+      "auth.errors.passwordResetRequired": "Необходимо установить новый пароль.",
+      "auth.errors.invalidPassword":
+        "Пароль не соответствует требованиям безопасности.",
+      "auth.errors.autoSignIn":
+        "Email подтверждён. Войдите вручную с паролем, который задали при регистрации.",
+      "auth.errors.sesSandbox":
+        "Сейчас нельзя отправить письмо на этот адрес. Попросите получателя подтвердить email или обратитесь в поддержку.",
+    };
+    return fallbacks[key] ?? key;
+  });
+}
+
+export function authErrorMessageLocalized(
+  error: unknown,
+  t: TranslateFn,
+): string {
   const name = error && typeof error === "object" && "name" in error
     ? String(error.name) : "";
   const code = error && typeof error === "object" && "code" in error
@@ -122,41 +176,56 @@ export function authErrorMessage(error: unknown): string {
   const rawMessage = error instanceof Error ? error.message.trim() : "";
 
   if (code === "EMAIL_IN_USE" || rawMessage.includes("already exists")) {
-    return "Аккаунт с этим email уже существует. Войдите по email и паролю или другим способом.";
+    return t("auth.errors.emailInUse");
   }
   if (code === "EMAIL_REQUIRED") {
-    return "Apple не передал email. Сбросьте доступ приложения в настройках Apple ID и попробуйте снова.";
+    return t("auth.errors.emailRequired");
   }
   if (code === "INVALID_ID_TOKEN") {
-    return "Не удалось проверить вход. Попробуйте ещё раз.";
+    return t("auth.errors.invalidIdToken");
   }
   if (code === "INVALID_CLIENT_ID") {
-    return "Конфигурация входа устарела. Обновите страницу и попробуйте снова.";
+    return t("auth.errors.invalidClientId");
   }
 
   if (isAlreadyConfirmedSignUpError(error)) {
-    return "Email уже подтверждён. Войдите с паролем или восстановите его.";
+    return t("auth.errors.alreadyConfirmed");
   }
 
   const messages: Record<string, string> = {
-    UsernameExistsException: "Аккаунт уже зарегистрирован. Попробуйте войти или восстановить пароль.",
-    UserNotFoundException: safeAccountMessage,
-    NotAuthorizedException: safeAccountMessage,
-    UserNotConfirmedException: "Сначала подтвердите адрес электронной почты.",
-    CodeMismatchException: "Неверный код подтверждения.",
-    ExpiredCodeException: "Срок действия кода истёк. Запросите новый код.",
-    LimitExceededException: "Слишком много попыток. Попробуйте позже.",
-    TooManyRequestsException: "Слишком много запросов. Подождите и попробуйте снова.",
-    PasswordResetRequiredException: "Необходимо установить новый пароль.",
-    InvalidPasswordException: "Пароль не соответствует требованиям безопасности.",
-    AutoSignInException:
-      "Email подтверждён. Войдите вручную с паролем, который задали при регистрации.",
+    UsernameExistsException: "auth.errors.usernameExists",
+    UserNotFoundException: "auth.errors.safeAccount",
+    NotAuthorizedException: "auth.errors.safeAccount",
+    UserNotConfirmedException: "auth.errors.notConfirmed",
+    CodeMismatchException: "auth.errors.codeMismatch",
+    ExpiredCodeException: "auth.errors.expiredCode",
+    LimitExceededException: "auth.errors.limitExceeded",
+    TooManyRequestsException: "auth.errors.tooManyRequests",
+    PasswordResetRequiredException: "auth.errors.passwordResetRequired",
+    InvalidPasswordException: "auth.errors.invalidPassword",
+    AutoSignInException: "auth.errors.autoSignIn",
   };
-  if (messages[name]) return messages[name];
+  if (messages[name]) return t(messages[name]);
   if (rawMessage && !rawMessage.startsWith("Social sign-in failed")) {
-    return authFacingMessage(rawMessage);
+    return authFacingMessageLocalized(rawMessage, t);
   }
-  return "Не удалось выполнить операцию. Попробуйте ещё раз.";
+  return t("auth.errors.generic");
+}
+
+function authFacingMessageLocalized(raw: string, t: TranslateFn): string {
+  const message = raw.trim();
+  if (!message) return t("auth.errors.generic");
+  const lower = message.toLowerCase();
+  if (
+    lower.includes("sandbox") &&
+    (lower.includes("ses") || lower.includes("recipient") || lower.includes("verified"))
+  ) {
+    return t("auth.errors.sesSandbox");
+  }
+  if (/\b(cognito|amazon\s+ses|aws|hosted ui)\b/i.test(message)) {
+    return t("auth.errors.generic");
+  }
+  return message;
 }
 
 export function safeReturnTo(value: string | null | undefined) {

@@ -521,6 +521,8 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       telegramHandle: _optionalString(row['telegramHandle']),
       whatsappNumber: _optionalString(row['whatsappNumber']),
       wechatId: _optionalString(row['wechatId']),
+      logoUrl: _optionalString(row['logoUrl']),
+      bannerUrl: _optionalString(row['bannerUrl']),
     );
   }
 

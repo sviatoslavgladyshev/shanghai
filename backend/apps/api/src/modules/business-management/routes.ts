@@ -142,19 +142,24 @@ export async function businessManagementRoutes(app: FastifyInstance) {
        reservation_required AS "reservationRequired",
        payment_methods AS "paymentMethods",
        logo_key AS "logoKey",
+       banner_key AS "bannerKey",
        latitude, longitude,
        trial_started_at AS "trialStartedAt",trial_ends_at AS "trialEndsAt",
        onboarding_required_completed_at AS "onboardingRequiredCompletedAt",
        created_at AS "createdAt" FROM businesses WHERE id=$1`,[businessId]
     )).rows[0];
     if(!business)throw new ApiError(404,"BUSINESS_NOT_FOUND","Business was not found.");
-    const logoUrl = business.logoKey ? await createDownload(business.logoKey) : null;
+    const [logoUrl, bannerUrl] = await Promise.all([
+      business.logoKey ? createDownload(business.logoKey) : Promise.resolve(null),
+      business.bannerKey ? createDownload(business.bannerKey) : Promise.resolve(null),
+    ]);
     return {
       data:{
         ...business,
         latitude: business.latitude == null ? null : Number(business.latitude),
         longitude: business.longitude == null ? null : Number(business.longitude),
         logoUrl,
+        bannerUrl,
         role:membership.businessRole,
       },
     };
@@ -241,6 +246,92 @@ export async function businessManagementRoutes(app: FastifyInstance) {
     await pool.query(
       `INSERT INTO platform_audit_events(actor_sub,actor_type,business_id,action,metadata,request_id)
        VALUES($1,'user',$2,'business.logo_removed',$3,$4)`,
+      [auth.sub, businessId, {}, request.id],
+    );
+    return reply.code(204).send();
+  });
+
+  app.post("/businesses/:businessId/banner/presign", async (request, reply) => {
+    const auth = requireUser(request);
+    const { businessId } = z.object({ businessId: uuid }).parse(request.params);
+    await requireBusinessPermission(pool, request, businessId, "business.update");
+    const body = z
+      .object({
+        contentType: z.string(),
+        sizeBytes: z.number().int().positive().max(maxLogoBytes),
+      })
+      .parse(request.body);
+    if (!allowedLogoTypes.has(body.contentType)) {
+      throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported image type.");
+    }
+    const upload = await createUpload(body.contentType, body.sizeBytes, auth.sub);
+    return reply.code(201).send({
+      data: {
+        key: upload.key,
+        uploadUrl: upload.url,
+        expiresIn: upload.expiresIn,
+      },
+    });
+  });
+
+  app.put("/businesses/:businessId/banner", async (request) => {
+    const auth = requireUser(request);
+    const { businessId } = z.object({ businessId: uuid }).parse(request.params);
+    await requireBusinessPermission(pool, request, businessId, "business.update");
+    const body = z
+      .object({
+        key: z.string().regex(PENDING_UPLOAD_KEY_PATTERN),
+        contentType: z.string(),
+      })
+      .parse(request.body);
+    assertOwnedPendingUploadKey(body.key, auth.sub);
+    if (!allowedLogoTypes.has(body.contentType)) {
+      throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported image type.");
+    }
+    const head = await verifyUpload(body.key);
+    if (!head.ContentLength || head.ContentLength > maxLogoBytes) {
+      throw new ApiError(400, "INVALID_UPLOAD", "Uploaded object failed validation.");
+    }
+    await pool.query(
+      `INSERT INTO media(owner_id,entity_type,entity_id,storage_key,mime_type,size_bytes,upload_completed_at)
+       VALUES($1,'BUSINESS_BANNER',$2,$3,$4,$5,now())`,
+      [
+        auth.sub,
+        businessId,
+        body.key,
+        head.ContentType ?? body.contentType,
+        head.ContentLength,
+      ],
+    );
+    const result = await pool.query(
+      `UPDATE businesses SET banner_key=$2,updated_at=now()
+       WHERE id=$1
+       RETURNING id,public_name AS name,banner_key AS "bannerKey"`,
+      [businessId, body.key],
+    );
+    if (!result.rows[0]) {
+      throw new ApiError(404, "BUSINESS_NOT_FOUND", "Business was not found.");
+    }
+    const bannerUrl = await createDownload(body.key);
+    await pool.query(
+      `INSERT INTO platform_audit_events(actor_sub,actor_type,business_id,action,metadata,request_id)
+       VALUES($1,'user',$2,'business.banner_updated',$3,$4)`,
+      [auth.sub, businessId, { bannerKey: body.key }, request.id],
+    );
+    return { data: { bannerKey: body.key, bannerUrl } };
+  });
+
+  app.delete("/businesses/:businessId/banner", async (request, reply) => {
+    const auth = requireUser(request);
+    const { businessId } = z.object({ businessId: uuid }).parse(request.params);
+    await requireBusinessPermission(pool, request, businessId, "business.update");
+    await pool.query(
+      `UPDATE businesses SET banner_key=NULL,updated_at=now() WHERE id=$1`,
+      [businessId],
+    );
+    await pool.query(
+      `INSERT INTO platform_audit_events(actor_sub,actor_type,business_id,action,metadata,request_id)
+       VALUES($1,'user',$2,'business.banner_removed',$3,$4)`,
       [auth.sub, businessId, {}, request.id],
     );
     return reply.code(204).send();

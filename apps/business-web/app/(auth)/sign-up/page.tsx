@@ -17,13 +17,15 @@ import {
 } from "@/components/ui";
 import { pendingAuthEmail, rememberAuthEmail, useAuth } from "@/lib/auth-context";
 import {
-  authErrorMessage,
+  authErrorMessageLocalized,
   normalizeEmail,
-  passwordError,
+  passwordValidationKey,
   validEmail,
 } from "@/lib/auth-utils";
+import { useT } from "@/lib/i18n";
 
 export default function SignUpPage() {
+  const t = useT();
   const auth = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -39,15 +41,15 @@ export default function SignUpPage() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
-    if (!validEmail(email)) return setError("Введите корректный email.");
-    const problem = passwordError(password);
-    if (problem) return setError(problem);
-    if (password !== confirm) return setError("Пароли не совпадают.");
+    if (!validEmail(email)) return setError(t("auth.signInPage.emailInvalid"));
+    const passwordKey = passwordValidationKey(password);
+    if (passwordKey) return setError(t(passwordKey));
+    if (password !== confirm) return setError(t("auth.passwordField.mismatch"));
     setPending(true);
     try {
       await auth.signUp(normalizeEmail(email), password);
     } catch (caught) {
-      setError(authErrorMessage(caught));
+      setError(authErrorMessageLocalized(caught, t));
     } finally {
       setPending(false);
     }
@@ -55,15 +57,15 @@ export default function SignUpPage() {
 
   return (
     <AuthCard
-      title="Создать аккаунт"
-      description="Зарегистрируйте рабочий аккаунт. Мы отправим код подтверждения на email."
+      title={t("auth.signUpPage.title")}
+      description={t("auth.signUpPage.description")}
       footer={
         <>
           <Separator />
           <p className="text-center text-sm text-muted-foreground">
-            Уже есть аккаунт?{" "}
+            {t("auth.signUpPage.alreadyHaveAccount")}{" "}
             <AuthBackLink href="/sign-in" className="align-middle">
-              Войти
+              {t("auth.signIn")}
             </AuthBackLink>
           </p>
         </>
@@ -73,7 +75,7 @@ export default function SignUpPage() {
         {error ? <Alert>{error}</Alert> : null}
         <FormField>
           <FormItem>
-            <FormLabel htmlFor="email">Email</FormLabel>
+            <FormLabel htmlFor="email">{t("auth.email")}</FormLabel>
             <FormControl>
               <Input
                 id="email"
@@ -93,7 +95,7 @@ export default function SignUpPage() {
         </FormField>
         <FormField>
           <FormItem>
-            <FormLabel htmlFor="password">Пароль</FormLabel>
+            <FormLabel htmlFor="password">{t("auth.password")}</FormLabel>
             <FormControl>
               <PasswordInput
                 id="password"
@@ -104,13 +106,13 @@ export default function SignUpPage() {
               />
             </FormControl>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Минимум 10 символов, A–Z, a–z и цифра.
+              {t("auth.passwordField.hint")}
             </p>
           </FormItem>
         </FormField>
         <FormField>
           <FormItem>
-            <FormLabel htmlFor="confirm">Повторите пароль</FormLabel>
+            <FormLabel htmlFor="confirm">{t("auth.passwordField.confirmPassword")}</FormLabel>
             <FormControl>
               <PasswordInput
                 id="confirm"
@@ -123,7 +125,7 @@ export default function SignUpPage() {
           </FormItem>
         </FormField>
         <Button type="submit" disabled={pending}>
-          {pending ? "Создаём…" : "Создать аккаунт"}
+          {pending ? t("auth.signUpPage.creating") : t("auth.signUpPage.createAccount")}
         </Button>
       </Form>
     </AuthCard>

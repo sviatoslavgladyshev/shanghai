@@ -9,7 +9,18 @@ import {
 import { COMMERCE_DEMO_BUSINESS_ID_SQL } from "../../lib/commerce-demo.js";
 import { expandInterestTokens } from "../../lib/discovery-interests.js";
 import { loadEngagementWindows } from "../../lib/discovery-engagement.js";
+import { createDownload } from "../../providers/storage.js";
 
+async function mediaUrlsForKeys(keys: {
+  logoKey?: string | null;
+  bannerKey?: string | null;
+}): Promise<{ logoUrl: string | null; bannerUrl: string | null }> {
+  const [logoUrl, bannerUrl] = await Promise.all([
+    keys.logoKey ? createDownload(keys.logoKey) : Promise.resolve(null),
+    keys.bannerKey ? createDownload(keys.bannerKey) : Promise.resolve(null),
+  ]);
+  return { logoUrl, bannerUrl };
+}
 /** Public directory: active businesses only, never migration/seed demo fixtures. */
 const PUBLIC_BUSINESS_FILTER = `
   b.status = 'ACTIVE'
@@ -144,6 +155,8 @@ export async function directoryRoutes(app: FastifyInstance) {
          b.created_at,
          b.latitude,
          b.longitude,
+         b.logo_key,
+         b.banner_key,
          loc.id AS location_id,
          loc.name AS location_name,
          loc.address AS location_address,
@@ -171,7 +184,8 @@ export async function directoryRoutes(app: FastifyInstance) {
       result.rows.map((row) => row.id as string),
     );
 
-    const mapped = result.rows.map((row) => {
+    const mapped = await Promise.all(
+      result.rows.map(async (row) => {
       const city = row.city || inferCity(row.address || row.location_address);
       const window = engagement.get(row.id) ?? {
         impressions7d: 0,
@@ -201,6 +215,10 @@ export async function directoryRoutes(app: FastifyInstance) {
       const score = hasQuery
         ? blendSearchScore(textScore, consumerScore)
         : consumerScore;
+      const { logoUrl, bannerUrl } = await mediaUrlsForKeys({
+        logoKey: row.logo_key,
+        bannerKey: row.banner_key,
+      });
       return {
         id: row.id,
         name: row.name,
@@ -255,8 +273,11 @@ export async function directoryRoutes(app: FastifyInstance) {
             ? Number(row.longitude)
             : approxLng(row.city || row.address || row.location_address),
         openNow: Boolean(row.open_now),
+        logoUrl,
+        bannerUrl,
       };
-    });
+    }),
+    );
 
     const ordered =
       query.sort === "newest" ? mapped : sortByScoreDesc(mapped);
@@ -278,6 +299,7 @@ export async function directoryRoutes(app: FastifyInstance) {
               b.peer_like_count, b.peer_rating, b.peer_review_count,
               b.velocity_7d, b.engagement_score,
               b.created_at, b.latitude, b.longitude,
+              b.logo_key, b.banner_key,
               (SELECT count(*)::int FROM services s WHERE s.business_id=b.id AND s.deleted_at IS NULL) AS services_count,
               (SELECT count(*)::int FROM business_catalogs c WHERE c.business_id=b.id AND c.status='PUBLISHED') AS catalogs_count,
               (SELECT count(*)::int FROM coupons cp WHERE cp.business_id=b.id AND cp.active=true AND cp.status='ACTIVE' AND cp.expires_at>now()) AS coupons_count,
@@ -319,6 +341,10 @@ export async function directoryRoutes(app: FastifyInstance) {
       clicks7d: window.clicks7d,
       converts7d: window.converts7d,
       velocity7d: window.velocity7d,
+    });
+    const { logoUrl, bannerUrl } = await mediaUrlsForKeys({
+      logoKey: row.logo_key,
+      bannerKey: row.banner_key,
     });
     return {
       data: {
@@ -373,6 +399,8 @@ export async function directoryRoutes(app: FastifyInstance) {
             ? Number(row.longitude)
             : approxLng(row.city || row.address),
         openNow: Boolean(row.open_now),
+        logoUrl,
+        bannerUrl,
       },
     };
   });
