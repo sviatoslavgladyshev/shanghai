@@ -95,6 +95,8 @@ class Business {
   final String? wechatId;
   final String? logoUrl;
   final String? bannerUrl;
+  final List<String> bannerUrls;
+  final List<int> metroLines;
 
   const Business({
     required this.id,
@@ -134,7 +136,17 @@ class Business {
     this.wechatId,
     this.logoUrl,
     this.bannerUrl,
+    this.bannerUrls = const [],
+    this.metroLines = const [],
   });
+
+  /// Prefer [bannerUrls]; fall back to a single-item list from [bannerUrl].
+  List<String> get resolvedBannerUrls {
+    if (bannerUrls.isNotEmpty) return bannerUrls;
+    final single = bannerUrl?.trim() ?? '';
+    if (single.isNotEmpty) return [single];
+    return const [];
+  }
 
   bool get hasExternalContacts =>
       (phone != null && phone!.trim().isNotEmpty) ||
@@ -161,6 +173,8 @@ class Business {
     String? wechatId,
     String? logoUrl,
     String? bannerUrl,
+    List<String>? bannerUrls,
+    List<int>? metroLines,
   }) {
     return Business(
       id: id,
@@ -200,6 +214,8 @@ class Business {
       wechatId: wechatId ?? this.wechatId,
       logoUrl: logoUrl ?? this.logoUrl,
       bannerUrl: bannerUrl ?? this.bannerUrl,
+      bannerUrls: bannerUrls ?? this.bannerUrls,
+      metroLines: metroLines ?? this.metroLines,
     );
   }
 }

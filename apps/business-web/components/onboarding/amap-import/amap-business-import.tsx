@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch, PortalApiError } from "@/lib/api";
 import {
   BUSINESS_CATEGORY_VALUES,
@@ -59,6 +59,8 @@ function emptyOptionalFields() {
 
 export function AmapBusinessImport({
   onComplete,
+  onBackToChooser,
+  initialResult,
 }: {
   onComplete: (
     businessId: string,
@@ -69,6 +71,8 @@ export function AmapBusinessImport({
       status: "active";
     },
   ) => void;
+  onBackToChooser?: () => void;
+  initialResult?: MapSearchResult | null;
 }) {
   const t = useT();
   const [step, setStep] = useState<Step>("search");
@@ -76,6 +80,7 @@ export function AmapBusinessImport({
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState("");
   const [accountEmail, setAccountEmail] = useState("");
+  const seededRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -179,46 +184,64 @@ export function AmapBusinessImport({
     }
   };
 
+  function draftFromSearchResult(
+    result: MapSearchResult,
+    email: string,
+    poi?: MapPoi,
+  ): ImportDraft {
+    const latitude = poi?.latitude ?? result.latitude;
+    const longitude = poi?.longitude ?? result.longitude;
+    const guessedCategory =
+      guessBusinessCategoryFromAmap(
+        poi?.categoryName ?? result.categoryName,
+        poi?.nameZh ?? result.nameZh ?? result.name,
+      ) ?? null;
+    const nameZh = poi?.nameZh || result.nameZh || result.name;
+    return {
+      poi: {
+        ...result,
+        ...(poi ?? {}),
+        id: poi?.amapPoiId || result.id,
+        amapPoiId: poi?.amapPoiId || result.id,
+        name: poi?.nameZh || result.name,
+        address: poi?.addressZh || result.address,
+        latitude,
+        longitude,
+        openingHours: poi?.openingHours ?? null,
+      },
+      latitude,
+      longitude,
+      locationAdjustedByOwner: false,
+      nameRu: nameZh,
+      nameZh,
+      category: guessedCategory ?? "",
+      contactEmail: email,
+      ...emptyOptionalFields(),
+    };
+  }
+
   const select = async (result: MapSearchResult) => {
     setError("");
+    // Show confirm immediately from search hit; enrich POI details in background.
+    setDraft(draftFromSearchResult(result, accountEmail));
+    setStep("confirm");
     try {
       const poi = await apiFetch<MapPoi>(
         `/business/amap/poi/${encodeURIComponent(result.id)}`,
       );
-      const latitude = poi.latitude ?? result.latitude;
-      const longitude = poi.longitude ?? result.longitude;
-      const guessedCategory =
-        guessBusinessCategoryFromAmap(
-          poi.categoryName ?? result.categoryName,
-          poi.nameZh ?? result.nameZh ?? result.name,
-        ) ?? null;
-      const nameZh = poi.nameZh || result.nameZh || result.name;
-      setDraft({
-        poi: {
-          ...result,
-          ...poi,
-          id: poi.amapPoiId || result.id,
-          amapPoiId: poi.amapPoiId || result.id,
-          name: poi.nameZh || result.name,
-          address: poi.addressZh || result.address,
-          latitude,
-          longitude,
-          openingHours: poi.openingHours ?? null,
-        },
-        latitude,
-        longitude,
-        locationAdjustedByOwner: false,
-        nameRu: nameZh,
-        nameZh,
-        category: guessedCategory ?? "",
-        contactEmail: accountEmail,
-        ...emptyOptionalFields(),
-      });
-      setStep("confirm");
+      setDraft(draftFromSearchResult(result, accountEmail, poi));
     } catch (err) {
       setError(errorMessage(err, t("onboarding.import.error")));
     }
   };
+
+  useEffect(() => {
+    if (!initialResult || seededRef.current) return;
+    seededRef.current = true;
+    void select(initialResult);
+    // Seed once when arriving from manual name suggestions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialResult]);
 
   const finish = async () => {
     if (!draft) return;
@@ -236,6 +259,7 @@ export function AmapBusinessImport({
         body: JSON.stringify({
           poiId: draft.poi.amapPoiId || draft.poi.id,
           nameRu: draft.nameRu.trim() || undefined,
+          nameZh: draft.nameZh.trim() || undefined,
           category: categoryValue,
           contactEmail: draft.contactEmail.trim(),
           countryRegion: "China",
@@ -266,10 +290,13 @@ export function AmapBusinessImport({
 
   if (step === "search") {
     return (
-      <>
-        <AmapBusinessSearch onSelect={select} />
-        {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
-      </>
+      <div className="grid gap-4">
+        <AmapBusinessSearch
+          onSelect={select}
+          onBack={onBackToChooser}
+        />
+        {error ? <p className="m-0 text-sm text-destructive">{error}</p> : null}
+      </div>
     );
   }
 

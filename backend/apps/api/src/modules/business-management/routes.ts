@@ -18,7 +18,14 @@ import {
   requireBusinessAccess, requireBusinessPermission, type BusinessRole
 } from "../commerce/support.js";
 import { buildBusinessAnalytics } from "../../lib/business-analytics.js";
-import { resolveNearestMetroName } from "../../lib/business-metro.js";
+import { resolveNearestMetro, resolveNearestMetroName } from "../../lib/business-metro.js";
+import { resolveMetroLines } from "../../lib/metro-lines.js";
+import {
+  hasCjk,
+  splitMetroFromChineseAddress,
+  translateChinesePlaceText,
+} from "../../lib/place-translate.js";
+import { amapProvider } from "../../providers/amap.js";
 import { teamInvitationMailer } from "./invitation-mailer.js";
 
 const uuid = z.string().uuid();
@@ -27,10 +34,49 @@ const invitibleRole = z.enum(["admin","manager","staff","viewer"]);
 const cognito = new CognitoIdentityProviderClient({ region: config.S3_REGION });
 const allowedLogoTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const maxLogoBytes = 5 * 1024 * 1024;
+const maxBannersPerBusiness = 8;
 const legacyRole: Record<BusinessRole, string> = {
   owner:"BUSINESS_OWNER",admin:"BUSINESS_MANAGER",manager:"BUSINESS_MANAGER",
   staff:"BUSINESS_MEMBER",viewer:"BUSINESS_MEMBER"
 };
+
+async function loadBusinessBanners(businessId: string) {
+  const rows = (
+    await pool.query(
+      `SELECT id, storage_key AS "storageKey", sort_order AS "sortOrder"
+         FROM business_banners
+        WHERE business_id=$1
+        ORDER BY sort_order ASC, created_at ASC`,
+      [businessId],
+    )
+  ).rows as Array<{ id: string; storageKey: string; sortOrder: number }>;
+  const banners = await Promise.all(
+    rows.map(async (row) => ({
+      id: row.id,
+      storageKey: row.storageKey,
+      sortOrder: row.sortOrder,
+      url: await createDownload(row.storageKey),
+    })),
+  );
+  return banners;
+}
+
+async function syncPrimaryBannerKey(businessId: string) {
+  const first = (
+    await pool.query(
+      `SELECT storage_key FROM business_banners
+        WHERE business_id=$1
+        ORDER BY sort_order ASC, created_at ASC
+        LIMIT 1`,
+      [businessId],
+    )
+  ).rows[0] as { storage_key: string } | undefined;
+  await pool.query(
+    `UPDATE businesses SET banner_key=$2, updated_at=now() WHERE id=$1`,
+    [businessId, first?.storage_key ?? null],
+  );
+  return first?.storage_key ?? null;
+}
 function assertGrantable(actor:BusinessRole,target:BusinessRole){
  const allowed:Record<BusinessRole,BusinessRole[]>={
   owner:["admin","manager","staff","viewer"],admin:["manager","staff","viewer"],
@@ -144,15 +190,51 @@ export async function businessManagementRoutes(app: FastifyInstance) {
        logo_key AS "logoKey",
        banner_key AS "bannerKey",
        latitude, longitude,
+       amap_poi_id AS "amapPoiId",
+       coalesce(metro_lines, '{}'::integer[]) AS "metroLines",
        trial_started_at AS "trialStartedAt",trial_ends_at AS "trialEndsAt",
        onboarding_required_completed_at AS "onboardingRequiredCompletedAt",
        created_at AS "createdAt" FROM businesses WHERE id=$1`,[businessId]
     )).rows[0];
     if(!business)throw new ApiError(404,"BUSINESS_NOT_FOUND","Business was not found.");
+
+    // Restore Chinese original name from AMap when the field was cleared / never saved.
+    if (
+      !(String(business.nameZh ?? "").trim()) &&
+      business.amapPoiId &&
+      config.AMAP_SERVER_KEY
+    ) {
+      try {
+        const detail = await amapProvider.placeDetails(String(business.amapPoiId));
+        const restored = String(detail.nameZh ?? "").trim();
+        if (restored) {
+          await pool.query(
+            `UPDATE businesses
+                SET name_zh=$2, updated_at=now()
+              WHERE id=$1
+                AND (name_zh IS NULL OR btrim(name_zh)='')`,
+            [businessId, restored],
+          );
+          business.nameZh = restored;
+        }
+      } catch {
+        // Best-effort — settings still loads without AMap.
+      }
+    }
+
+    const banners = await loadBusinessBanners(businessId);
     const [logoUrl, bannerUrl] = await Promise.all([
       business.logoKey ? createDownload(business.logoKey) : Promise.resolve(null),
-      business.bannerKey ? createDownload(business.bannerKey) : Promise.resolve(null),
+      banners[0]?.url ??
+        (business.bannerKey ? createDownload(business.bannerKey) : Promise.resolve(null)),
     ]);
+    const storedLines = Array.isArray(business.metroLines)
+      ? business.metroLines.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+      : [];
+    const metroLines =
+      storedLines.length > 0
+        ? storedLines
+        : resolveMetroLines(String(business.metro ?? ""));
     return {
       data:{
         ...business,
@@ -160,6 +242,9 @@ export async function businessManagementRoutes(app: FastifyInstance) {
         longitude: business.longitude == null ? null : Number(business.longitude),
         logoUrl,
         bannerUrl,
+        banners,
+        bannerUrls: banners.map((b) => b.url),
+        metroLines,
         role:membership.businessRole,
       },
     };
@@ -303,28 +388,175 @@ export async function businessManagementRoutes(app: FastifyInstance) {
         head.ContentLength,
       ],
     );
-    const result = await pool.query(
-      `UPDATE businesses SET banner_key=$2,updated_at=now()
-       WHERE id=$1
-       RETURNING id,public_name AS name,banner_key AS "bannerKey"`,
-      [businessId, body.key],
-    );
-    if (!result.rows[0]) {
-      throw new ApiError(404, "BUSINESS_NOT_FOUND", "Business was not found.");
+    const count = (
+      await pool.query(
+        `SELECT count(*)::int AS n FROM business_banners WHERE business_id=$1`,
+        [businessId],
+      )
+    ).rows[0]?.n as number;
+    if (count >= maxBannersPerBusiness) {
+      throw new ApiError(
+        422,
+        "BANNER_LIMIT",
+        `At most ${maxBannersPerBusiness} banner images are allowed.`,
+      );
     }
+    const sortOrder = count;
+    const inserted = (
+      await pool.query(
+        `INSERT INTO business_banners(business_id, storage_key, sort_order)
+         VALUES($1,$2,$3)
+         RETURNING id, storage_key AS "storageKey", sort_order AS "sortOrder"`,
+        [businessId, body.key, sortOrder],
+      )
+    ).rows[0];
+    await syncPrimaryBannerKey(businessId);
     const bannerUrl = await createDownload(body.key);
+    const banners = await loadBusinessBanners(businessId);
     await pool.query(
       `INSERT INTO platform_audit_events(actor_sub,actor_type,business_id,action,metadata,request_id)
        VALUES($1,'user',$2,'business.banner_updated',$3,$4)`,
-      [auth.sub, businessId, { bannerKey: body.key }, request.id],
+      [auth.sub, businessId, { bannerKey: body.key, bannerId: inserted.id }, request.id],
     );
-    return { data: { bannerKey: body.key, bannerUrl } };
+    return {
+      data: {
+        bannerKey: body.key,
+        bannerUrl,
+        banner: { ...inserted, url: bannerUrl },
+        banners,
+        bannerUrls: banners.map((b) => b.url),
+      },
+    };
+  });
+
+  app.post("/businesses/:businessId/banners/presign", async (request, reply) => {
+    const auth = requireUser(request);
+    const { businessId } = z.object({ businessId: uuid }).parse(request.params);
+    await requireBusinessPermission(pool, request, businessId, "business.update");
+    const body = z
+      .object({
+        contentType: z.string(),
+        sizeBytes: z.number().int().positive().max(maxLogoBytes),
+      })
+      .parse(request.body);
+    if (!allowedLogoTypes.has(body.contentType)) {
+      throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported image type.");
+    }
+    const count = (
+      await pool.query(
+        `SELECT count(*)::int AS n FROM business_banners WHERE business_id=$1`,
+        [businessId],
+      )
+    ).rows[0]?.n as number;
+    if (count >= maxBannersPerBusiness) {
+      throw new ApiError(
+        422,
+        "BANNER_LIMIT",
+        `At most ${maxBannersPerBusiness} banner images are allowed.`,
+      );
+    }
+    const upload = await createUpload(body.contentType, body.sizeBytes, auth.sub);
+    return reply.code(201).send({
+      data: {
+        key: upload.key,
+        uploadUrl: upload.url,
+        expiresIn: upload.expiresIn,
+      },
+    });
+  });
+
+  app.post("/businesses/:businessId/banners", async (request, reply) => {
+    const auth = requireUser(request);
+    const { businessId } = z.object({ businessId: uuid }).parse(request.params);
+    await requireBusinessPermission(pool, request, businessId, "business.update");
+    const body = z
+      .object({
+        key: z.string().regex(PENDING_UPLOAD_KEY_PATTERN),
+        contentType: z.string(),
+      })
+      .parse(request.body);
+    assertOwnedPendingUploadKey(body.key, auth.sub);
+    if (!allowedLogoTypes.has(body.contentType)) {
+      throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported image type.");
+    }
+    const head = await verifyUpload(body.key);
+    if (!head.ContentLength || head.ContentLength > maxLogoBytes) {
+      throw new ApiError(400, "INVALID_UPLOAD", "Uploaded object failed validation.");
+    }
+    const count = (
+      await pool.query(
+        `SELECT count(*)::int AS n FROM business_banners WHERE business_id=$1`,
+        [businessId],
+      )
+    ).rows[0]?.n as number;
+    if (count >= maxBannersPerBusiness) {
+      throw new ApiError(
+        422,
+        "BANNER_LIMIT",
+        `At most ${maxBannersPerBusiness} banner images are allowed.`,
+      );
+    }
+    await pool.query(
+      `INSERT INTO media(owner_id,entity_type,entity_id,storage_key,mime_type,size_bytes,upload_completed_at)
+       VALUES($1,'BUSINESS_BANNER',$2,$3,$4,$5,now())`,
+      [
+        auth.sub,
+        businessId,
+        body.key,
+        head.ContentType ?? body.contentType,
+        head.ContentLength,
+      ],
+    );
+    const inserted = (
+      await pool.query(
+        `INSERT INTO business_banners(business_id, storage_key, sort_order)
+         VALUES($1,$2,$3)
+         RETURNING id, storage_key AS "storageKey", sort_order AS "sortOrder"`,
+        [businessId, body.key, count],
+      )
+    ).rows[0];
+    await syncPrimaryBannerKey(businessId);
+    const url = await createDownload(body.key);
+    const banners = await loadBusinessBanners(businessId);
+    return reply.code(201).send({
+      data: {
+        banner: { ...inserted, url },
+        banners,
+        bannerUrls: banners.map((b) => b.url),
+        bannerUrl: banners[0]?.url ?? null,
+      },
+    });
+  });
+
+  app.delete("/businesses/:businessId/banners/:bannerId", async (request, reply) => {
+    const auth = requireUser(request);
+    const { businessId, bannerId } = z
+      .object({ businessId: uuid, bannerId: uuid })
+      .parse(request.params);
+    await requireBusinessPermission(pool, request, businessId, "business.update");
+    const deleted = await pool.query(
+      `DELETE FROM business_banners
+        WHERE id=$1 AND business_id=$2
+        RETURNING id`,
+      [bannerId, businessId],
+    );
+    if (!deleted.rowCount) {
+      throw new ApiError(404, "BANNER_NOT_FOUND", "Banner image was not found.");
+    }
+    await syncPrimaryBannerKey(businessId);
+    await pool.query(
+      `INSERT INTO platform_audit_events(actor_sub,actor_type,business_id,action,metadata,request_id)
+       VALUES($1,'user',$2,'business.banner_removed',$3,$4)`,
+      [auth.sub, businessId, { bannerId }, request.id],
+    );
+    return reply.code(204).send();
   });
 
   app.delete("/businesses/:businessId/banner", async (request, reply) => {
     const auth = requireUser(request);
     const { businessId } = z.object({ businessId: uuid }).parse(request.params);
     await requireBusinessPermission(pool, request, businessId, "business.update");
+    await pool.query(`DELETE FROM business_banners WHERE business_id=$1`, [businessId]);
     await pool.query(
       `UPDATE businesses SET banner_key=NULL,updated_at=now() WHERE id=$1`,
       [businessId],
@@ -477,29 +709,260 @@ export async function businessManagementRoutes(app: FastifyInstance) {
         "Add map coordinates before resolving the nearest metro station.",
       );
     }
-    const metro = await resolveNearestMetroName(latitude, longitude);
-    if (!metro) {
+    const metroZhHit = await resolveNearestMetro(latitude, longitude);
+    if (!metroZhHit) {
       throw new ApiError(
         404,
         "METRO_NOT_FOUND",
         "No subway station was found near this location.",
       );
     }
+    const metro =
+      (await translateChinesePlaceText(metroZhHit.nameZh, "metro")) ??
+      metroZhHit.nameZh;
+    const metroLines = metroZhHit.lines.length
+      ? metroZhHit.lines
+      : resolveMetroLines(metro, metroZhHit.address ?? metroZhHit.nameZh);
     const updated = (
       await pool.query(
-        `UPDATE businesses SET metro=$2, updated_at=now()
+        `UPDATE businesses SET metro=$2, metro_lines=$3::integer[], updated_at=now()
           WHERE id=$1
-          RETURNING metro`,
-        [businessId, metro],
+          RETURNING metro, metro_lines AS "metroLines"`,
+        [businessId, metro, metroLines],
       )
     ).rows[0];
     await pool.query(
       `INSERT INTO platform_audit_events(
          actor_sub,actor_type,business_id,action,metadata,request_id
        ) VALUES($1,'user',$2,'business.metro_resolved',$3,$4)`,
-      [auth.sub, businessId, { metro, previous: row.metro ?? null }, request.id],
+      [
+        auth.sub,
+        businessId,
+        {
+          metro,
+          metroZh: metroZhHit.nameZh,
+          metroLines,
+          previous: row.metro ?? null,
+        },
+        request.id,
+      ],
     );
-    return { data: { metro: updated.metro as string } };
+    return {
+      data: {
+        metro: updated.metro as string,
+        metroLines: Array.isArray(updated.metroLines)
+          ? updated.metroLines.map(Number)
+          : metroLines,
+      },
+    };
+  });
+
+  app.post("/businesses/:businessId/translate-place-fields", async (request) => {
+    const auth = requireUser(request);
+    const { businessId } = z.object({ businessId: uuid }).parse(request.params);
+    await requireBusinessPermission(pool, request, businessId, "business.update");
+    const body = z
+      .object({
+        addressZh: z.string().trim().max(500).optional(),
+        metro: z.string().trim().max(120).optional(),
+        persist: z.boolean().optional(),
+      })
+      .parse(request.body ?? {});
+
+    const row = (
+      await pool.query(
+        `SELECT address, address_zh AS "addressZh", metro
+           FROM businesses WHERE id=$1`,
+        [businessId],
+      )
+    ).rows[0] as
+      | { address: string | null; addressZh: string | null; metro: string | null }
+      | undefined;
+    if (!row) {
+      throw new ApiError(404, "BUSINESS_NOT_FOUND", "Business was not found.");
+    }
+
+    let addressZh = (body.addressZh ?? row.addressZh ?? "").trim();
+    let address = (row.address ?? "").trim();
+    let metro = (body.metro ?? row.metro ?? "").trim();
+
+    // Heal: Chinese accidentally stored in the translation column.
+    if (hasCjk(address)) {
+      if (!addressZh) addressZh = address;
+      address = "";
+    }
+
+    // Move AMap "…(…地铁站…)" walking note out of the address into metro.
+    if (addressZh) {
+      const split = splitMetroFromChineseAddress(addressZh);
+      addressZh = split.addressZh;
+      if (split.metroZh && (!metro || hasCjk(metro))) {
+        metro = split.metroZh;
+      }
+    }
+    if (address && hasCjk(address) === false) {
+      // Also strip any leftover English metro walking clause from prior bad translates.
+      address = address
+        .replace(/\([^)]*metro[^)]*\)/gi, "")
+        .replace(/\s{2,}/g, " ")
+        .replace(/,\s*,/g, ",")
+        .trim();
+    }
+
+    if (addressZh && (!address || hasCjk(address))) {
+      address = (await translateChinesePlaceText(addressZh, "address")) ?? "";
+    }
+    if (metro && hasCjk(metro)) {
+      metro = (await translateChinesePlaceText(metro, "metro")) ?? metro;
+    }
+
+    if (body.persist !== false) {
+      await pool.query(
+        `UPDATE businesses
+            SET address=$2,
+                address_zh=coalesce(nullif($3,''), address_zh),
+                metro=coalesce(nullif($4,''), metro),
+                updated_at=now()
+          WHERE id=$1`,
+        [businessId, address || null, addressZh || null, metro || null],
+      );
+      await pool.query(
+        `INSERT INTO platform_audit_events(
+           actor_sub,actor_type,business_id,action,metadata,request_id
+         ) VALUES($1,'user',$2,'business.place_fields_translated',$3,$4)`,
+        [
+          auth.sub,
+          businessId,
+          { address, addressZh, metro },
+          request.id,
+        ],
+      );
+    }
+
+    return {
+      data: {
+        address: address || null,
+        addressZh: addressZh || null,
+        metro: metro || null,
+      },
+    };
+  });
+
+  app.post("/businesses/:businessId/ensure-primary-location", async (request) => {
+    const auth = requireUser(request);
+    const { businessId } = z.object({ businessId: uuid }).parse(request.params);
+    await requireBusinessPermission(pool, request, businessId, "business.update");
+
+    const existing = await pool.query(
+      `SELECT id FROM business_locations
+        WHERE business_id=$1 AND deleted_at IS NULL
+        LIMIT 1`,
+      [businessId],
+    );
+    if (existing.rows[0]) {
+      const locations = await pool.query(
+        `SELECT * FROM business_locations
+          WHERE business_id=$1 AND deleted_at IS NULL
+          ORDER BY created_at DESC`,
+        [businessId],
+      );
+      return {
+        data: {
+          created: false,
+          locations: locations.rows.map((row) => ({
+            id: row.id,
+            businessId: row.business_id,
+            name: row.name,
+            address: row.address,
+            timezone: row.timezone,
+            active: row.active,
+            latitude: row.latitude == null ? null : Number(row.latitude),
+            longitude: row.longitude == null ? null : Number(row.longitude),
+            amapPlaceId: row.amap_place_id ?? null,
+          })),
+        },
+      };
+    }
+
+    const business = (
+      await pool.query(
+        `SELECT public_name, name_zh, address, address_zh, timezone,
+                latitude, longitude, amap_poi_id
+           FROM businesses WHERE id=$1`,
+        [businessId],
+      )
+    ).rows[0] as
+      | {
+          public_name: string;
+          name_zh: string | null;
+          address: string | null;
+          address_zh: string | null;
+          timezone: string | null;
+          latitude: unknown;
+          longitude: unknown;
+          amap_poi_id: string | null;
+        }
+      | undefined;
+    if (!business) {
+      throw new ApiError(404, "BUSINESS_NOT_FOUND", "Business was not found.");
+    }
+
+    const address =
+      (business.address_zh || business.address || "").trim() ||
+      business.public_name;
+    const name =
+      (business.name_zh || business.public_name || "Primary location").trim();
+    const latitude =
+      business.latitude == null ? null : Number(business.latitude);
+    const longitude =
+      business.longitude == null ? null : Number(business.longitude);
+
+    const created = (
+      await pool.query(
+        `INSERT INTO business_locations(
+           business_id, name, address, timezone, active,
+           latitude, longitude, amap_place_id
+         ) VALUES ($1,$2,$3,$4,true,$5,$6,$7)
+         RETURNING *`,
+        [
+          businessId,
+          name,
+          address,
+          business.timezone || "Asia/Shanghai",
+          latitude != null && Number.isFinite(latitude) ? latitude : null,
+          longitude != null && Number.isFinite(longitude) ? longitude : null,
+          business.amap_poi_id,
+        ],
+      )
+    ).rows[0];
+
+    await pool.query(
+      `INSERT INTO platform_audit_events(
+         actor_sub,actor_type,business_id,action,metadata,request_id
+       ) VALUES($1,'user',$2,'business.primary_location_ensured',$3,$4)`,
+      [auth.sub, businessId, { locationId: created.id }, request.id],
+    );
+
+    return {
+      data: {
+        created: true,
+        locations: [
+          {
+            id: created.id,
+            businessId: created.business_id,
+            name: created.name,
+            address: created.address,
+            timezone: created.timezone,
+            active: created.active,
+            latitude:
+              created.latitude == null ? null : Number(created.latitude),
+            longitude:
+              created.longitude == null ? null : Number(created.longitude),
+            amapPlaceId: created.amap_place_id ?? null,
+          },
+        ],
+      },
+    };
   });
 
   app.get("/businesses/:businessId/customers", async request => {
@@ -546,21 +1009,42 @@ export async function businessManagementRoutes(app: FastifyInstance) {
       countryRegion:z.string().trim().min(2).max(80),
       city:z.string().trim().min(1).max(100),
       address:z.string().trim().max(300).optional(),
-      contactEmail:z.string().email(),
+      contactEmail: z.preprocess(
+        (value) =>
+          typeof value === "string" && value.trim() === "" ? undefined : value,
+        z.string().trim().email().optional(),
+      ),
       phone:z.string().trim().max(40).optional(),
+      telegramHandle:z.string().trim().max(120).optional(),
+      whatsappNumber:z.string().trim().max(40).optional(),
+      wechatId:z.string().trim().max(80).optional(),
       timezone:z.string().trim().min(1).max(80),
       description:z.string().trim().max(2000).optional()
     }).strict().parse(request.body);
+    const contactEmail = body.contactEmail?.trim()
+      ? body.contactEmail.trim().toLowerCase()
+      : null;
+    const phone = body.phone?.trim() || null;
+    const telegramHandle = body.telegramHandle?.trim() || null;
+    const whatsappNumber = body.whatsappNumber?.trim() || null;
+    const wechatId = body.wechatId?.trim() || null;
+    if (!contactEmail && !phone && !telegramHandle && !whatsappNumber && !wechatId) {
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "Provide at least one contact method (phone, WeChat, Telegram, WhatsApp, or email).",
+      );
+    }
     const created = await inTransaction(async client => {
       const business = (await client.query(
         `INSERT INTO businesses(
           legal_name,public_name,category,country_region,city,address,contact_email,
-          phone,timezone,description
-        ) VALUES($1,$1,$2,$3,$4,$5,$6,$7,$8,$9)
+          phone,timezone,description,telegram_handle,whatsapp_number,wechat_id
+        ) VALUES($1,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
         RETURNING id,public_name AS "businessName",status,created_at AS "createdAt"`,
         [body.name,body.category,body.countryRegion,body.city,body.address??null,
-          body.contactEmail.toLowerCase(),body.phone??null,body.timezone,
-          body.description??null]
+          contactEmail,phone,body.timezone,body.description??null,
+          telegramHandle,whatsappNumber,wechatId]
       )).rows[0];
       await client.query(
         `INSERT INTO business_memberships(

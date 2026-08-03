@@ -1,4 +1,8 @@
 import { config } from "../config.js";
+import {
+  expandAmapSearchQueries,
+  looksLikeLatinAddress,
+} from "../lib/amap-search-queries.js";
 
 export type AmapPlaceHit = {
   id: string;
@@ -122,6 +126,20 @@ type AmapDetailResponse = {
   info?: string;
   infocode?: string;
   pois?: AmapPoiRaw[];
+};
+
+type AmapGeocodeResponse = {
+  status?: string;
+  info?: string;
+  infocode?: string;
+  geocodes?: Array<{
+    formatted_address?: string;
+    province?: string;
+    city?: string | string[];
+    district?: string;
+    location?: string;
+    level?: string;
+  }>;
 };
 
 export const AMAP_IMPORT_RAW_VERSION = "place/detail@extensions=all;v1";
@@ -349,49 +367,138 @@ export class HttpAmapProvider implements AmapProvider {
       ? `${options.longitude},${options.latitude}`
       : undefined;
 
-    const textQuery: Record<string, string> = {
-      keywords: query,
-      offset: String(pageSize),
-      page: String(page),
-      extensions: "all",
-    };
-    if (options.city) {
-      textQuery.city = options.city;
-      textQuery.citylimit = "true";
-    }
-    if (location) {
-      textQuery.location = location;
-      textQuery.sortrule = "distance";
-    }
+    const variants = expandAmapSearchQueries(query);
+    const searchVariants =
+      variants.length > 0 ? variants : [query.trim()].filter(Boolean);
 
-    const textPayload = (await this.get(
-      "/v3/place/text",
-      textQuery,
-    )) as AmapSearchResponse;
-
-    const textHits = collectHits(textPayload.pois);
-
-    // place/text is weak on short Latin prefixes (e.g. "kirill" vs KIRILLITSA).
-    // Input tips is AMap's autocomplete API and fills those gaps.
-    let tipHits: AmapPlaceHit[] = [];
-    try {
-      const tipsQuery: Record<string, string> = {
-        keywords: query,
-        datatype: "poi",
+    const runVariant = async (
+      keywords: string,
+      cityLimited: boolean,
+    ): Promise<AmapPlaceHit[]> => {
+      const textQuery: Record<string, string> = {
+        keywords,
+        offset: String(pageSize),
+        page: String(page),
+        extensions: "all",
       };
-      // inputtips accepts `city` but not always `citylimit`.
-      if (options.city) tipsQuery.city = options.city;
-      if (location) tipsQuery.location = location;
-      const tipsPayload = (await this.get(
-        "/v3/assistant/inputtips",
-        tipsQuery,
-      )) as AmapTipsResponse;
-      tipHits = collectTipHits(tipsPayload.tips);
-    } catch {
-      // Tips are best-effort — text results alone still work.
+      if (options.city) {
+        textQuery.city = options.city;
+        if (cityLimited) textQuery.citylimit = "true";
+      }
+      if (location) {
+        textQuery.location = location;
+        textQuery.sortrule = "distance";
+      }
+
+      const textPayload = (await this.get(
+        "/v3/place/text",
+        textQuery,
+      )) as AmapSearchResponse;
+      const textHits = collectHits(textPayload.pois);
+
+      // place/text is weak on short Latin prefixes and foreign-script names.
+      // Input tips is AMap's autocomplete API and fills those gaps.
+      let tipHits: AmapPlaceHit[] = [];
+      try {
+        const tipsQuery: Record<string, string> = {
+          keywords,
+          // "all" includes address tips — important for English/Latin streets.
+          datatype: looksLikeLatinAddress(keywords) ? "all" : "poi",
+        };
+        if (options.city) tipsQuery.city = options.city;
+        if (location) tipsQuery.location = location;
+        const tipsPayload = (await this.get(
+          "/v3/assistant/inputtips",
+          tipsQuery,
+        )) as AmapTipsResponse;
+        tipHits = collectTipHits(tipsPayload.tips);
+      } catch {
+        // Tips are best-effort — text results alone still work.
+      }
+
+      return mergeHits(textHits, tipHits, pageSize);
+    };
+
+    const cityLimitedBatches = await Promise.all(
+      searchVariants.map(async (keywords) => {
+        try {
+          return await runVariant(keywords, Boolean(options.city));
+        } catch {
+          return [] as AmapPlaceHit[];
+        }
+      }),
+    );
+
+    let merged = mergeManyHits(cityLimitedBatches, pageSize);
+
+    // City lock often hides Latin/Cyrillic restaurant names; loosen once if empty.
+    if (merged.length === 0 && options.city) {
+      const looseBatches = await Promise.all(
+        searchVariants.map(async (keywords) => {
+          try {
+            return await runVariant(keywords, false);
+          } catch {
+            return [] as AmapPlaceHit[];
+          }
+        }),
+      );
+      merged = mergeManyHits(looseBatches, pageSize);
     }
 
-    return mergeHits(textHits, tipHits, pageSize);
+    // English street addresses often miss place/text but resolve via geocode.
+    // Keep the original Latin query as the display name so users still see English.
+    if (looksLikeLatinAddress(query) || merged.length === 0) {
+      const geocodeQueries = [
+        query.trim(),
+        ...searchVariants.filter((v) => v !== query.trim()).slice(0, 2),
+      ];
+      const geoBatches = await Promise.all(
+        geocodeQueries.map(async (address) => {
+          try {
+            return await this.geocodeAsHits(address, options.city, query.trim());
+          } catch {
+            return [] as AmapPlaceHit[];
+          }
+        }),
+      );
+      merged = mergeManyHits([merged, ...geoBatches], pageSize);
+    }
+
+    return merged;
+  }
+
+  private async geocodeAsHits(
+    address: string,
+    city: string | undefined,
+    displayName: string,
+  ): Promise<AmapPlaceHit[]> {
+    const trimmed = address.trim();
+    if (!trimmed) return [];
+    const payload = (await this.geocode(
+      trimmed,
+      city,
+    )) as AmapGeocodeResponse;
+    const hits: AmapPlaceHit[] = [];
+    for (const geo of payload.geocodes ?? []) {
+      const coords = parseLocation(geo.location);
+      if (!coords) continue;
+      const formatted = nullIfEmpty(geo.formatted_address) ?? trimmed;
+      const cityName = Array.isArray(geo.city)
+        ? geo.city.find((part) => typeof part === "string" && part.trim())
+        : geo.city;
+      hits.push({
+        id: `geo:${coords.longitude},${coords.latitude}`,
+        name: displayName || formatted,
+        nameZh: formatted,
+        address: formatted,
+        district: nullIfEmpty(geo.district) ?? undefined,
+        city: nullIfEmpty(cityName) ?? undefined,
+        categoryName: "Address",
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+      });
+    }
+    return hits;
   }
 
   async searchNearby(options: AmapNearbyOptions): Promise<AmapPlaceHit[]> {
@@ -485,13 +592,19 @@ function mergeHits(
   secondary: AmapPlaceHit[],
   limit: number,
 ): AmapPlaceHit[] {
+  return mergeManyHits([primary, secondary], limit);
+}
+
+function mergeManyHits(batches: AmapPlaceHit[][], limit: number): AmapPlaceHit[] {
   const seen = new Set<string>();
   const out: AmapPlaceHit[] = [];
-  for (const hit of [...primary, ...secondary]) {
-    if (seen.has(hit.id)) continue;
-    seen.add(hit.id);
-    out.push(hit);
-    if (out.length >= limit) break;
+  for (const batch of batches) {
+    for (const hit of batch) {
+      if (seen.has(hit.id)) continue;
+      seen.add(hit.id);
+      out.push(hit);
+      if (out.length >= limit) return out;
+    }
   }
   return out;
 }

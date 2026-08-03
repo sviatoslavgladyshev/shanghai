@@ -16,6 +16,7 @@ import '../../../core/auth/cognito_auth_service.dart';
 import '../../../core/theme/theme.dart';
 import '../../../core/utils/status_bar.dart';
 import '../../../services/push_notification_service.dart';
+import '../../widgets/misc/auth_animated_background.dart';
 import '../../widgets/misc/logo_ateno_full.dart';
 import '../../widgets/misc/slide_route.dart';
 import '../shared/privacy_policy_screen.dart';
@@ -594,20 +595,14 @@ class _AuthIntroScreenState extends State<AuthIntroScreen>
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: dismissKeyboard,
-              child: const DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    stops: [0.0, 0.45, 1.0],
-                    colors: [
-                      Color(0xFF111111),
-                      Color(0xFF000000),
-                      Color(0xFF1C1C1E),
-                    ],
-                  ),
+              child: const SizedBox.expand(
+                child: AtenoAuthAnimatedBackground(
+                  // Auth chrome is always dark; don't follow light app theme.
+                  forceDark: true,
+                  // Play once — looping recomposites large embedded bitmaps
+                  // under the frosted sheet every frame.
+                  repeat: false,
                 ),
-                child: SizedBox.expand(),
               ),
             ),
             Positioned(

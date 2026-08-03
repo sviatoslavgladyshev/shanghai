@@ -7,6 +7,10 @@ import { ApiError } from "../../lib/errors.js";
 import { requireUser } from "../../plugins/auth.js";
 import { resolveNearestMetroName } from "../../lib/business-metro.js";
 import {
+  splitMetroFromChineseAddress,
+  translateChinesePlaceText,
+} from "../../lib/place-translate.js";
+import {
   amapProvider,
   AmapProviderError,
 } from "../../providers/amap.js";
@@ -221,6 +225,7 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
       .object({
         poiId: z.string().trim().min(1).max(64),
         nameRu: z.string().trim().max(160).optional(),
+        nameZh: z.string().trim().max(160).optional(),
         category: z.string().trim().min(2).max(80),
         contactEmail: z.string().email(),
         countryRegion: z.string().trim().min(2).max(80).default("China"),
@@ -265,9 +270,16 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
       Math.abs(latitude - detail.latitude) > 1e-7 ||
       Math.abs(longitude - detail.longitude) > 1e-7;
     const city = detail.city ?? "上海市";
-    const address =
+    const rawAddressZh =
       detail.addressZh ??
       [detail.province, detail.city, detail.district].filter(Boolean).join(" ");
+    const splitAddress = splitMetroFromChineseAddress(rawAddressZh || "");
+    const addressZh = splitAddress.addressZh;
+    // Never store Chinese in the traveler-facing `address` (translation) column.
+    const addressEn =
+      (addressZh
+        ? await translateChinesePlaceText(addressZh, "address")
+        : null) ?? null;
 
     const duplicate = await pool.query(
       `SELECT id FROM businesses
@@ -287,6 +299,7 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
       (body.nameRu?.trim() && body.nameRu.trim().length >= 2
         ? body.nameRu.trim()
         : null) ??
+      body.nameZh?.trim() ??
       detail.nameZh ??
       "Business";
     if (displayName.trim().length < 2) {
@@ -297,9 +310,21 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
       );
     }
 
+    const nameZh =
+      (body.nameZh?.trim() && body.nameZh.trim().length >= 1
+        ? body.nameZh.trim()
+        : null) ??
+      detail.nameZh;
+
     const claimStatus = body.submitClaim ? "claim_pending" : "unclaimed";
     const claimEvidence = body.claimEvidence ?? {};
-    const metro = await resolveNearestMetroName(latitude, longitude);
+    const metroZh =
+      splitAddress.metroZh ??
+      (await resolveNearestMetroName(latitude, longitude));
+    const metro =
+      (metroZh
+        ? (await translateChinesePlaceText(metroZh, "metro")) ?? metroZh
+        : null) ?? null;
     const schedules = parseAmapOpeningHours(detail.openingHours);
     const telegramHandle = normalizeMessengerHandle(body.telegramHandle);
     const whatsappNumber = normalizeMessengerHandle(body.whatsappNumber);
@@ -338,16 +363,16 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
               body.category,
               body.countryRegion,
               city,
-              address || null,
+              addressEn,
               body.contactEmail.toLowerCase(),
               detail.telephone,
               body.timezone,
               body.descriptionRu ?? null,
               detail.amapPoiId,
               claimStatus,
-              detail.nameZh,
+              nameZh,
               body.nameEn ?? detail.nameEn,
-              detail.addressZh,
+              addressZh || null,
               detail.province,
               detail.district,
               detail.township,
@@ -390,8 +415,8 @@ export async function businessAmapImportRoutes(app: FastifyInstance) {
             RETURNING id`,
             [
               business.id,
-              detail.nameZh || displayName,
-              address || displayName,
+              nameZh || displayName,
+              addressZh || addressEn || displayName,
               body.timezone,
               latitude,
               longitude,

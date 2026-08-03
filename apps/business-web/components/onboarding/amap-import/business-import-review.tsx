@@ -1,11 +1,12 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { ArrowLeft, Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { Button, FormMessage, Input, Label } from "@/components/ui";
 import { BUSINESS_CATEGORY_IDS, type BusinessCategoryId } from "@/lib/china-business-options";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
+import { OnboardingBackTitle } from "@/components/onboarding/onboarding-back-title";
 import { ImportedFieldBadge } from "./imported-field-badge";
 import type { ImportDraft } from "./types";
 import { guessBusinessCategoryFromAmap } from "./amap-category";
@@ -73,10 +74,11 @@ export function BusinessImportReview({
 
   return (
     <form className="grid gap-4" onSubmit={submit} noValidate>
-      <div>
-        <h1 className="m-0 text-2xl font-semibold">{t("onboarding.import.reviewTitle")}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{t("onboarding.import.reviewBody")}</p>
-      </div>
+      <OnboardingBackTitle
+        title={t("onboarding.import.reviewTitle")}
+        hint={t("onboarding.import.reviewBody")}
+        onBack={importing ? undefined : onBack}
+      />
 
       <div className="rounded-xl border border-border bg-muted/30 p-3 text-sm">
         <p className="m-0 font-medium">{importedNameZh || draft.nameRu}</p>
@@ -306,11 +308,7 @@ export function BusinessImportReview({
         {t("onboarding.import.claimPendingNote")}
       </p>
 
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between">
-        <Button type="button" variant="outline" disabled={importing} onClick={onBack}>
-          <ArrowLeft className="h-4 w-4" />
-          {t("common.back")}
-        </Button>
+      <div className="flex justify-end">
         <Button type="submit" disabled={importing}>
           <span className="inline-flex items-center gap-2">
             {importing ? t("onboarding.import.importing") : t("onboarding.import.finishImport")}

@@ -87,6 +87,11 @@ class AppStrings {
   );
   String get metroLabel => _t('Метро', 'Metro', '地铁');
   String get contactSection => _t('Связаться', 'Contact', '联系');
+  String get noContactChannelsHint => _t(
+    'Контакты пока не указаны',
+    'No contact channels yet',
+    '暂无联系方式',
+  );
   String get callAction => _t('Позвонить', 'Call', '电话');
   String get messageAction => _t('Написать', 'Message', '发消息');
   String get openNowLabel => _t('Открыто', 'Open', '营业中');

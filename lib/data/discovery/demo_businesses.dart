@@ -49,6 +49,8 @@ const List<Business> kDemoBusinesses = [
     telegramHandle: 'yuyuan_tea',
     whatsappNumber: '+8613800138000',
     wechatId: 'yuyuan_tea_sh',
+    bannerUrls: [],
+    metroLines: [],
   ),
   Business(
     id: kDemoWellnessId,
@@ -89,6 +91,8 @@ const List<Business> kDemoBusinesses = [
       passportRequired: true,
     ),
     verification: VerificationStatus.verified,
+    bannerUrls: [],
+    metroLines: [],
   ),
   Business(
     id: kDemoCafeId,
@@ -123,5 +127,7 @@ const List<Business> kDemoBusinesses = [
     tags: ['Есть меню / каталог'],
     requirements: BusinessRequirement(foreignersAccepted: true),
     verification: VerificationStatus.pending,
+    bannerUrls: [],
+    metroLines: [],
   ),
 ];

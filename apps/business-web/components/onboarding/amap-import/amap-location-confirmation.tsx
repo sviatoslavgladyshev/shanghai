@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, MapPin } from "lucide-react";
+import { Check, MapPin } from "lucide-react";
 import { Button } from "@/components/ui";
 import { apiFetch } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { loadAmapJs } from "@/lib/amap-js";
 import type { MapConfig } from "./types";
+import { OnboardingBackTitle } from "@/components/onboarding/onboarding-back-title";
 
 export function AmapLocationConfirmation({
   latitude,
@@ -58,7 +59,12 @@ export function AmapLocationConfirmation({
     poi?.city,
   ].filter(Boolean).join(" · ");
 
-  return <div className="grid gap-5"><div><h1 className="m-0 text-2xl font-semibold">{t("onboarding.import.confirmTitle")}</h1><p className="mt-2 text-sm text-muted-foreground">{t("onboarding.import.confirmBody")}</p></div>
+  return <div className="grid gap-5">
+    <OnboardingBackTitle
+      title={t("onboarding.import.confirmTitle")}
+      hint={t("onboarding.import.confirmBody")}
+      onBack={onSearchAgain}
+    />
     <div className="overflow-hidden rounded-xl border border-border bg-muted/30">{sdkFailed ? <div className="flex h-56 flex-col items-center justify-center gap-2 text-sm text-muted-foreground"><MapPin className="h-6 w-6" />{t("onboarding.import.moveMarker")}</div> : <div ref={ref} className="h-56 w-full" />}</div>
     {poi ? (
       <div className="grid gap-1 text-sm">
@@ -75,6 +81,13 @@ export function AmapLocationConfirmation({
     ) : null}
     {/* Coordinates are intentionally not shown: they are confusing for owners.
         The UI focuses on address/name/category while still storing adjusted coords. */}
-    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between"><Button type="button" variant="outline" onClick={onSearchAgain}><ArrowLeft className="h-4 w-4" />{t("onboarding.import.searchAgain")}</Button><Button type="button" onClick={() => onConfirm(point.latitude, point.longitude, adjusted)}><span className="inline-flex items-center gap-2">{t("onboarding.import.confirmLocation")}<Check className="h-4 w-4" /></span></Button></div>
+    <div className="flex justify-end">
+      <Button type="button" onClick={() => onConfirm(point.latitude, point.longitude, adjusted)}>
+        <span className="inline-flex items-center gap-2">
+          {t("onboarding.import.confirmLocation")}
+          <Check className="h-4 w-4" />
+        </span>
+      </Button>
+    </div>
   </div>;
 }

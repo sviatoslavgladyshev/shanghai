@@ -4,7 +4,13 @@ import { z } from "zod";
 import { inTransaction, pool } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
 import { requireUser } from "../../plugins/auth.js";
-import { createDownload } from "../../providers/storage.js";
+import {
+  assertOwnedPendingUploadKey,
+  createDownload,
+  createUpload,
+  PENDING_UPLOAD_KEY_PATTERN,
+  verifyUpload,
+} from "../../providers/storage.js";
 import { requireBusinessAccess } from "../commerce/support.js";
 
 type Queryable = Pick<pg.Pool | pg.PoolClient, "query">;
@@ -15,6 +21,21 @@ const reviewBody = z.object({
   body: z.string().max(5000).optional(),
   language: z.enum(["ru", "zh-Hans", "en"]).default("ru"),
 });
+const allowedReviewPhotoTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+const maxReviewPhotoBytes = 5 * 1024 * 1024;
+const maxReviewPhotos = 6;
+
+async function loadReviewPhotoUrls(reviewId: string): Promise<string[]> {
+  const rows = (
+    await pool.query(
+      `SELECT storage_key FROM business_review_photos
+        WHERE review_id=$1
+        ORDER BY sort_order ASC, created_at ASC`,
+      [reviewId],
+    )
+  ).rows as Array<{ storage_key: string }>;
+  return Promise.all(rows.map((row) => createDownload(row.storage_key)));
+}
 
 async function refreshConsumerAggregates(db: Queryable, businessId: string) {
   await db.query(
@@ -199,6 +220,7 @@ export async function businessSocialRoutes(app: FastifyInstance): Promise<void> 
       result.rows.map(async (row) => ({
         ...row,
         avatar_url: row.avatar_key ? await createDownload(row.avatar_key) : null,
+        photo_urls: await loadReviewPhotoUrls(row.id),
       })),
     );
     return { data };
@@ -283,6 +305,137 @@ export async function businessSocialRoutes(app: FastifyInstance): Promise<void> 
       }
       await refreshConsumerAggregates(client, old.rows[0].business_id);
     });
+    return reply.code(204).send();
+  });
+
+  app.post("/business-reviews/:reviewId/photos/presign", async (request, reply) => {
+    const auth = requireUser(request);
+    const { reviewId } = z.object({ reviewId: uuid }).parse(request.params);
+    const body = z
+      .object({
+        contentType: z.string(),
+        sizeBytes: z.number().int().positive().max(maxReviewPhotoBytes),
+      })
+      .parse(request.body);
+    if (!allowedReviewPhotoTypes.has(body.contentType)) {
+      throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported image type.");
+    }
+    const owned = await pool.query(
+      `SELECT id FROM business_reviews WHERE id=$1 AND user_id=$2`,
+      [reviewId, auth.sub],
+    );
+    if (!owned.rows[0]) {
+      throw new ApiError(404, "REVIEW_NOT_FOUND", "Review was not found.");
+    }
+    const count = (
+      await pool.query(
+        `SELECT count(*)::int AS n FROM business_review_photos WHERE review_id=$1`,
+        [reviewId],
+      )
+    ).rows[0]?.n as number;
+    if (count >= maxReviewPhotos) {
+      throw new ApiError(
+        422,
+        "PHOTO_LIMIT",
+        `At most ${maxReviewPhotos} photos per review.`,
+      );
+    }
+    const upload = await createUpload(body.contentType, body.sizeBytes, auth.sub);
+    return reply.code(201).send({
+      data: {
+        key: upload.key,
+        uploadUrl: upload.url,
+        expiresIn: upload.expiresIn,
+      },
+    });
+  });
+
+  app.post("/business-reviews/:reviewId/photos", async (request, reply) => {
+    const auth = requireUser(request);
+    const { reviewId } = z.object({ reviewId: uuid }).parse(request.params);
+    const body = z
+      .object({
+        key: z.string().regex(PENDING_UPLOAD_KEY_PATTERN),
+        contentType: z.string(),
+      })
+      .parse(request.body);
+    assertOwnedPendingUploadKey(body.key, auth.sub);
+    if (!allowedReviewPhotoTypes.has(body.contentType)) {
+      throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Unsupported image type.");
+    }
+    const owned = await pool.query(
+      `SELECT id FROM business_reviews WHERE id=$1 AND user_id=$2`,
+      [reviewId, auth.sub],
+    );
+    if (!owned.rows[0]) {
+      throw new ApiError(404, "REVIEW_NOT_FOUND", "Review was not found.");
+    }
+    const head = await verifyUpload(body.key);
+    if (!head.ContentLength || head.ContentLength > maxReviewPhotoBytes) {
+      throw new ApiError(400, "INVALID_UPLOAD", "Uploaded object failed validation.");
+    }
+    const count = (
+      await pool.query(
+        `SELECT count(*)::int AS n FROM business_review_photos WHERE review_id=$1`,
+        [reviewId],
+      )
+    ).rows[0]?.n as number;
+    if (count >= maxReviewPhotos) {
+      throw new ApiError(
+        422,
+        "PHOTO_LIMIT",
+        `At most ${maxReviewPhotos} photos per review.`,
+      );
+    }
+    await pool.query(
+      `INSERT INTO media(owner_id,entity_type,entity_id,storage_key,mime_type,size_bytes,upload_completed_at)
+       VALUES($1,'BUSINESS_REVIEW',$2,$3,$4,$5,now())`,
+      [
+        auth.sub,
+        reviewId,
+        body.key,
+        head.ContentType ?? body.contentType,
+        head.ContentLength,
+      ],
+    );
+    const inserted = (
+      await pool.query(
+        `INSERT INTO business_review_photos(review_id, storage_key, sort_order)
+         VALUES($1,$2,$3)
+         RETURNING id, storage_key AS "storageKey", sort_order AS "sortOrder"`,
+        [reviewId, body.key, count],
+      )
+    ).rows[0];
+    const url = await createDownload(body.key);
+    return reply.code(201).send({
+      data: {
+        photo: { ...inserted, url },
+        photoUrls: await loadReviewPhotoUrls(reviewId),
+      },
+    });
+  });
+
+  app.delete("/business-reviews/:reviewId/photos/:photoId", async (request, reply) => {
+    const auth = requireUser(request);
+    const { reviewId, photoId } = z
+      .object({ reviewId: uuid, photoId: uuid })
+      .parse(request.params);
+    const owned = await pool.query(
+      `SELECT id FROM business_reviews WHERE id=$1 AND user_id=$2`,
+      [reviewId, auth.sub],
+    );
+    if (!owned.rows[0]) {
+      throw new ApiError(404, "REVIEW_NOT_FOUND", "Review was not found.");
+    }
+    const deleted = await pool.query(
+      `DELETE FROM business_review_photos
+        WHERE id=$1 AND review_id=$2
+        RETURNING id`,
+      [photoId, reviewId],
+    );
+    if (!deleted.rowCount) {
+      throw new ApiError(404, "PHOTO_NOT_FOUND", "Review photo was not found.");
+    }
     return reply.code(204).send();
   });
 

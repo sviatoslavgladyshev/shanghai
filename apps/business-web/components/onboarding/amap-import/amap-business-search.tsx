@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ChevronDown, Loader2, LocateFixed, Search } from "lucide-react";
+import { ChevronDown, LocateFixed, Search } from "lucide-react";
 import { AmapSearchResultCard } from "./amap-search-result-card";
 import type { MapSearchResult } from "./types";
-import { Button, Input, Label, Skeleton } from "@/components/ui";
+import { Button, Input, Label } from "@/components/ui";
 import {
   AMAP_CITY_LABELS,
   CHINA_CITY_IDS,
@@ -14,10 +14,18 @@ import {
 } from "@/lib/china-business-options";
 import { useT } from "@/lib/i18n";
 import { apiFetch } from "@/lib/api";
+import { OnboardingBackTitle } from "@/components/onboarding/onboarding-back-title";
+import { cn } from "@/lib/utils";
 
 const NEARBY_KEYWORDS = "附近"; // Used only for initial suggestions when the user hasn't typed yet.
 
-export function AmapBusinessSearch({ onSelect }: { onSelect: (result: MapSearchResult) => void }) {
+export function AmapBusinessSearch({
+  onSelect,
+  onBack,
+}: {
+  onSelect: (result: MapSearchResult) => void;
+  onBack?: () => void;
+}) {
   const t = useT();
   const [query, setQuery] = useState("");
   // Default to Shanghai so Latin prefixes like "kirill" resolve via city-scoped AMap tips.
@@ -157,10 +165,11 @@ export function AmapBusinessSearch({ onSelect }: { onSelect: (result: MapSearchR
 
   return (
     <div className="grid gap-4">
-      <div>
-        <h1 className="m-0 text-2xl font-semibold">{t("onboarding.import.findTitle")}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">{t("onboarding.import.findBody")}</p>
-      </div>
+      <OnboardingBackTitle
+        title={t("onboarding.import.findTitle")}
+        hint={t("onboarding.import.findBody")}
+        onBack={onBack}
+      />
       <div className="grid gap-2">
         <Label htmlFor="map-search">{t("onboarding.import.searchPlaceholder")}</Label>
         <div className="flex gap-2">
@@ -219,13 +228,6 @@ export function AmapBusinessSearch({ onSelect }: { onSelect: (result: MapSearchR
           {t("onboarding.import.useLocation")}
         </Button>
       </div>
-      {loading ? (
-        <div className="grid gap-3">
-          {[1, 2, 3].map((n) => (
-            <Skeleton key={n} className="h-28" />
-          ))}
-        </div>
-      ) : null}
       {error ? (
         <div className="text-sm text-destructive">
           {error}{" "}
@@ -241,8 +243,14 @@ export function AmapBusinessSearch({ onSelect }: { onSelect: (result: MapSearchR
         (searchMode === "nearby" && nearbyAttempted)) ? (
         <p className="text-sm text-muted-foreground">{t("onboarding.import.empty")}</p>
       ) : null}
-      {!loading ? (
-        <div className="grid gap-3">
+      {results.length > 0 ? (
+        <div
+          className={cn(
+            "grid gap-3 transition-opacity",
+            loading ? "opacity-60" : "opacity-100",
+          )}
+          aria-busy={loading}
+        >
           {results.map((result) => (
             <AmapSearchResultCard
               key={result.id}
@@ -253,7 +261,6 @@ export function AmapBusinessSearch({ onSelect }: { onSelect: (result: MapSearchR
           ))}
         </div>
       ) : null}
-      {loading ? <Loader2 className="sr-only animate-spin" /> : null}
     </div>
   );
 }

@@ -71,6 +71,9 @@ String _metroFromAddress(String address) {
   return match?.group(1)?.trim() ?? '';
 }
 
+bool _looksChinese(String value) =>
+    RegExp(r'[\u4e00-\u9fff]').hasMatch(value);
+
 /// Fixed demo UUIDs from backend seed migrations — never treat as real listings.
 bool _isCommerceDemoBusinessId(String? id) =>
     id == kDemoTeaHouseId || id == kDemoWellnessId || id == kDemoCafeId;
@@ -433,8 +436,14 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
         _optionalString(row['locationName']);
     final nameEn = _optionalString(row['nameEn']);
     final description = (row['description'] ?? '').toString();
-    final address = (row['address'] ?? '').toString();
-    final addressZh = _optionalString(row['addressZh']) ?? address;
+    final addressRaw = (row['address'] ?? '').toString().trim();
+    final addressZhRaw = (_optionalString(row['addressZh']) ?? '').trim();
+    final addressLooksChinese = _looksChinese(addressRaw);
+    final addressZh = addressZhRaw.isNotEmpty
+        ? addressZhRaw
+        : (addressLooksChinese ? addressRaw : addressRaw);
+    // Never treat Chinese AMap text as the traveler translation.
+    final address = addressLooksChinese ? '' : addressRaw;
     final cityRaw = (row['city'] ?? 'Шанхай').toString();
     final canonicalCity = canonicalizeDiscoveryCity(cityRaw);
     final city = canonicalCity.isEmpty ? cityRaw : canonicalCity;
@@ -473,6 +482,25 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
         ? metroStored
         : _metroFromAddress(addressZh);
     final priceRange = _optionalString(row['priceRange']) ?? '¥¥';
+    final bannerUrl = _optionalString(row['bannerUrl']);
+    final bannerUrlsRaw = row['bannerUrls'];
+    var bannerUrls = bannerUrlsRaw is List
+        ? bannerUrlsRaw
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+    if (bannerUrls.isEmpty && bannerUrl != null) {
+      bannerUrls = [bannerUrl];
+    }
+    final metroLinesRaw = row['metroLines'];
+    final metroLines = metroLinesRaw is List
+        ? metroLinesRaw
+              .map((e) => e is num ? e.toInt() : int.tryParse(e.toString()))
+              .whereType<int>()
+              .where((n) => n >= 1 && n <= 30)
+              .toList(growable: false)
+        : const <int>[];
     return Business(
       id: row['id'].toString(),
       name: LocalizedText(ru: publicName, zhHans: zh, en: en),
@@ -522,7 +550,9 @@ class LiveDiscoveryRepository implements DiscoveryRepository {
       whatsappNumber: _optionalString(row['whatsappNumber']),
       wechatId: _optionalString(row['wechatId']),
       logoUrl: _optionalString(row['logoUrl']),
-      bannerUrl: _optionalString(row['bannerUrl']),
+      bannerUrl: bannerUrl,
+      bannerUrls: bannerUrls,
+      metroLines: metroLines,
     );
   }
 

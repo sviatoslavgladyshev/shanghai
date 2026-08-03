@@ -3,6 +3,7 @@ import { z } from "zod";
 import { pool, inTransaction } from "../../database/pool.js";
 import { ApiError } from "../../lib/errors.js";
 import { resolveNearestMetroName } from "../../lib/business-metro.js";
+import { translateChinesePlaceText } from "../../lib/place-translate.js";
 import { config } from "../../config.js";
 import {
   requireBusinessPermission,
@@ -25,8 +26,10 @@ async function syncBusinessMetroFromCoords(
   ) {
     return;
   }
-  const metro = await resolveNearestMetroName(latitude, longitude);
-  if (!metro) return;
+  const metroZh = await resolveNearestMetroName(latitude, longitude);
+  if (!metroZh) return;
+  const metro =
+    (await translateChinesePlaceText(metroZh, "metro")) ?? metroZh;
   await pool.query(
     `UPDATE businesses SET
        metro=$2,

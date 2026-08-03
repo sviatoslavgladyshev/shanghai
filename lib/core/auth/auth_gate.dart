@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../../core/theme/theme.dart';
@@ -24,6 +26,9 @@ class _AuthGateState extends State<AuthGate> {
   @override
   void initState() {
     super.initState();
+    // Warm the 4.6MB auth Lottie while the session check runs so the intro
+    // screen does not sit on a solid fallback waiting for first decode.
+    unawaited(AtenoAuthAnimatedBackground.precache(dark: true));
     CognitoAuthService.instance.checkStoredSession();
   }
 
@@ -125,7 +130,7 @@ class _AuthErrorScreen extends StatelessWidget {
     final text = context.appText;
     return Stack(
       children: [
-        const AtenoAuthAnimatedBackground(repeat: false),
+        const AtenoAuthAnimatedBackground(forceDark: true, repeat: false),
         Center(
           child: Padding(
             padding: const EdgeInsets.all(24),

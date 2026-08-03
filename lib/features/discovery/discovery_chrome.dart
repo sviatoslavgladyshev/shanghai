@@ -579,10 +579,12 @@ class DiscoveryGlassListRow extends StatelessWidget {
 class DiscoveryGlassHeader extends StatelessWidget {
   final String title;
   final VoidCallback onBack;
+  final Widget? trailing;
   const DiscoveryGlassHeader({
     super.key,
     required this.title,
     required this.onBack,
+    this.trailing,
   });
 
   @override
@@ -600,6 +602,7 @@ class DiscoveryGlassHeader extends StatelessWidget {
             style: context.appTheme.text.navTitle,
           ),
         ),
+        if (trailing != null) ...[const SizedBox(width: 8), trailing!],
       ],
     ),
   );

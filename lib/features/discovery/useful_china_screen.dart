@@ -357,25 +357,22 @@ class _PaymentMethods extends StatelessWidget {
     runSpacing: 8,
     children: methods
         .map(
-          (method) => DecoratedBox(
-            decoration: BoxDecoration(
-              color: context.appTheme.surfaceAlt.withValues(
-                alpha: context.appTheme.isDark ? 0.72 : 0.92,
+          (method) => Semantics(
+            label: method,
+            button: false,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: context.appTheme.surfaceAlt.withValues(
+                  alpha: context.appTheme.isDark ? 0.72 : 0.92,
+                ),
+                borderRadius: BorderRadius.circular(AppDimens.radiusFull),
+                border: Border.all(
+                  color: context.appTheme.border.withValues(alpha: 0.65),
+                ),
               ),
-              borderRadius: BorderRadius.circular(AppDimens.radiusFull),
-              border: Border.all(
-                color: context.appTheme.border.withValues(alpha: 0.65),
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _PaymentIcon(method: method),
-                  const SizedBox(width: 7),
-                  Text(method, style: context.appTheme.text.caption),
-                ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                child: _PaymentIcon(method: method),
               ),
             ),
           ),
@@ -406,6 +403,44 @@ class _PaymentIcon extends StatelessWidget {
         width: 21,
         height: 21,
         semanticsLabel: 'WeChat Pay',
+      );
+    }
+    if (normalized.contains('visa')) {
+      return SvgPicture.asset(
+        'assets/icon/visa.svg',
+        width: 28,
+        height: 18,
+        fit: BoxFit.contain,
+        semanticsLabel: 'Visa',
+      );
+    }
+    if (normalized.contains('master')) {
+      return SvgPicture.asset(
+        'assets/icon/mastercard.svg',
+        width: 28,
+        height: 18,
+        fit: BoxFit.contain,
+        semanticsLabel: 'Mastercard',
+      );
+    }
+    if (normalized.contains('union') || normalized.contains('银联')) {
+      return SvgPicture.asset(
+        'assets/icon/unionpay.svg',
+        width: 28,
+        height: 18,
+        fit: BoxFit.contain,
+        semanticsLabel: 'UnionPay',
+      );
+    }
+    if (normalized.contains('amex') ||
+        normalized.contains('american express') ||
+        normalized.contains('american')) {
+      return SvgPicture.asset(
+        'assets/icon/amex.svg',
+        width: 28,
+        height: 18,
+        fit: BoxFit.contain,
+        semanticsLabel: 'American Express',
       );
     }
     if (normalized.contains('налич') || normalized.contains('cash')) {

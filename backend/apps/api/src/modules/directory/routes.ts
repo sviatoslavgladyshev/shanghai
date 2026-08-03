@@ -21,6 +21,23 @@ async function mediaUrlsForKeys(keys: {
   ]);
   return { logoUrl, bannerUrl };
 }
+
+async function loadBannerUrls(businessId: string, fallbackKey?: string | null) {
+  const rows = (
+    await pool.query(
+      `SELECT storage_key FROM business_banners
+        WHERE business_id=$1
+        ORDER BY sort_order ASC, created_at ASC`,
+      [businessId],
+    )
+  ).rows as Array<{ storage_key: string }>;
+  if (rows.length > 0) {
+    return Promise.all(rows.map((row) => createDownload(row.storage_key)));
+  }
+  if (fallbackKey) return [await createDownload(fallbackKey)];
+  return [] as string[];
+}
+
 /** Public directory: active businesses only, never migration/seed demo fixtures. */
 const PUBLIC_BUSINESS_FILTER = `
   b.status = 'ACTIVE'
@@ -300,6 +317,7 @@ export async function directoryRoutes(app: FastifyInstance) {
               b.velocity_7d, b.engagement_score,
               b.created_at, b.latitude, b.longitude,
               b.logo_key, b.banner_key,
+              coalesce(b.metro_lines, '{}'::integer[]) AS metro_lines,
               (SELECT count(*)::int FROM services s WHERE s.business_id=b.id AND s.deleted_at IS NULL) AS services_count,
               (SELECT count(*)::int FROM business_catalogs c WHERE c.business_id=b.id AND c.status='PUBLISHED') AS catalogs_count,
               (SELECT count(*)::int FROM coupons cp WHERE cp.business_id=b.id AND cp.active=true AND cp.status='ACTIVE' AND cp.expires_at>now()) AS coupons_count,
@@ -346,6 +364,10 @@ export async function directoryRoutes(app: FastifyInstance) {
       logoKey: row.logo_key,
       bannerKey: row.banner_key,
     });
+    const bannerUrls = await loadBannerUrls(businessId, row.banner_key);
+    const metroLines = Array.isArray(row.metro_lines)
+      ? row.metro_lines.map(Number).filter((n: number) => Number.isFinite(n) && n > 0)
+      : [];
     return {
       data: {
         id: row.id,
@@ -359,6 +381,7 @@ export async function directoryRoutes(app: FastifyInstance) {
         addressZh: row.address_zh || null,
         description: row.description || "",
         metro: row.metro || null,
+        metroLines,
         priceRange: row.price_range || "¥¥",
         phone: row.phone || null,
         telegramHandle: row.telegram_handle || null,
@@ -401,6 +424,7 @@ export async function directoryRoutes(app: FastifyInstance) {
         openNow: Boolean(row.open_now),
         logoUrl,
         bannerUrl,
+        bannerUrls: bannerUrls.length ? bannerUrls : bannerUrl ? [bannerUrl] : [],
       },
     };
   });

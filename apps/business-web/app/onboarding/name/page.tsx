@@ -2,8 +2,8 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AppBootLoader } from "@/components/loading/app-boot-loader";
 import { OwnerNameStep } from "@/components/onboarding/owner-name-step";
+import { OnboardingQuietShell } from "@/components/onboarding/onboarding-quiet-shell";
 import { apiFetch, PortalApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { isUnrecoverableAuthError, safeReturnTo } from "@/lib/auth-utils";
@@ -12,7 +12,6 @@ import {
   needsOwnerPersonName,
   splitPersonName,
 } from "@/lib/display-name";
-import { useT } from "@/lib/i18n";
 
 type MeResponse = {
   user: { email: string; displayName: string; lastName?: string | null };
@@ -32,7 +31,6 @@ function destinationAfterName(
 }
 
 function OwnerNameOnboardingInner() {
-  const t = useT();
   const auth = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -77,7 +75,6 @@ function OwnerNameOnboardingInner() {
       })
       .catch((error) => {
         if (cancelled) return;
-        // Dead Cognito session (deleted user, revoked token) — don't fake onboarding.
         if (
           isUnrecoverableAuthError(error) ||
           (error instanceof PortalApiError &&
@@ -110,18 +107,11 @@ function OwnerNameOnboardingInner() {
   }
 
   if (auth.isLoading || !auth.isAuthenticated || state === "loading") {
-    return (
-      <AppBootLoader
-        active
-        label={
-          auth.isLoading ? t("shell.checkingSession") : t("shell.loadingBusiness")
-        }
-      />
-    );
+    return <OnboardingQuietShell />;
   }
 
   if (state === "ready") {
-    return <AppBootLoader active label={t("shell.loadingBusiness")} />;
+    return <OnboardingQuietShell />;
   }
 
   return (
@@ -137,13 +127,7 @@ function OwnerNameOnboardingInner() {
 
 export default function OwnerNameOnboardingPage() {
   return (
-    <Suspense
-      fallback={
-        <main className="flex min-h-svh items-center justify-center bg-background">
-          <p className="m-0 text-sm text-muted-foreground">…</p>
-        </main>
-      }
-    >
+    <Suspense fallback={<OnboardingQuietShell />}>
       <OwnerNameOnboardingInner />
     </Suspense>
   );

@@ -22,6 +22,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { ConfirmActionDialog } from "@/components/shared/form-dialog";
 import { ErrorState } from "@/components/shared/empty-state";
 import { ImageUploadField } from "@/components/shared/image-upload-field";
+import { BusinessBrandUpload } from "@/components/settings/business-brand-upload";
 import { roleLabel } from "@/components/workspace/role-labels";
 import { LocaleFlag } from "@/components/i18n/locale-flag";
 import { Button, Card, Input, Label } from "@/components/ui";
@@ -41,9 +42,33 @@ import {
   AppBusinessPreview,
   type AppBusinessPreviewModel,
 } from "@/components/settings/app-business-preview";
+import { PAYMENT_OPTIONS } from "@/lib/payment-methods";
+import {
+  hasCjkClient,
+  offlineTranslateAddressClient,
+  offlineTranslateMetroClient,
+  sanitizeMetroClient,
+} from "@/lib/place-translate-client";
+import {
+  metroLineColor,
+  resolveMetroLines,
+} from "@/lib/metro-lines";
 
 const outlineLinkClass =
   "inline-flex h-9 w-auto items-center justify-center rounded-xl border border-border bg-background px-4 text-sm font-medium text-foreground no-underline transition-colors hover:bg-muted";
+
+function hasCjk(value: string) {
+  return hasCjkClient(value);
+}
+
+type SettingsLocation = {
+  id: string;
+  name: string;
+  address: string;
+  active: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
+};
 
 type SettingsSection =
   | "profile"
@@ -97,11 +122,12 @@ type BusinessProfile = {
   verificationState?: string | null;
   logoUrl?: string | null;
   bannerUrl?: string | null;
+  banners?: Array<{ id: string; url: string }>;
+  bannerUrls?: string[];
+  metroLines?: number[];
   latitude?: number | null;
   longitude?: number | null;
 };
-
-const PAYMENT_OPTIONS = ["Alipay", "WeChat Pay", "Card", "Cash", "UnionPay"] as const;
 
 type Identity = {
   user: {
@@ -192,6 +218,35 @@ const emptyBusinessForm: BusinessFormState = {
 
 function profileFromData(data?: BusinessProfile): BusinessFormState {
   if (!data) return { ...emptyBusinessForm, paymentMethods: [...emptyBusinessForm.paymentMethods] };
+  let address = String(data.address ?? "");
+  let addressZh = String(data.addressZh ?? "");
+  let metro = String(data.metro ?? "");
+  // Heal legacy imports that put Chinese into the translation field.
+  if (hasCjk(address)) {
+    if (!addressZh.trim()) addressZh = address;
+    address = "";
+  }
+  // Pull metro walking notes out of Chinese address when missing.
+  if (!metro.trim() && /地铁站/.test(addressZh)) {
+    const extracted =
+      addressZh.match(/[（(]([^）)]*?地铁站[^）)]*)[）)]/u)?.[1] ?? "";
+    if (extracted) metro = offlineTranslateMetroClient(extracted);
+  }
+  addressZh = addressZh
+    .replace(/[（(][^）)]*?地铁站[^）)]*[）)]/gu, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  // Always show an English street address in settings when Chinese is present.
+  if (addressZh.trim() && (!address.trim() || hasCjk(address))) {
+    address = offlineTranslateAddressClient(addressZh) || address;
+  }
+  metro = sanitizeMetroClient(
+    hasCjk(metro) ? offlineTranslateMetroClient(metro) || metro : metro,
+  );
+  const methods =
+    Array.isArray(data.paymentMethods) && data.paymentMethods.length
+      ? data.paymentMethods.map(String)
+      : ["Alipay", "WeChat Pay"];
   return {
     name: String(data.name ?? ""),
     nameZh: String(data.nameZh ?? ""),
@@ -200,9 +255,9 @@ function profileFromData(data?: BusinessProfile): BusinessFormState {
     countryRegion: String(data.countryRegion ?? ""),
     city: String(data.city ?? ""),
     district: String(data.district ?? ""),
-    address: String(data.address ?? ""),
-    addressZh: String(data.addressZh ?? ""),
-    metro: String(data.metro ?? ""),
+    address,
+    addressZh,
+    metro,
     contactEmail: String(data.contactEmail ?? ""),
     phone: String(data.phone ?? ""),
     telegramHandle: String(data.telegramHandle ?? ""),
@@ -217,9 +272,7 @@ function profileFromData(data?: BusinessProfile): BusinessFormState {
     chinesePhoneRequired: Boolean(data.chinesePhoneRequired),
     chineseIdRequired: Boolean(data.chineseIdRequired),
     reservationRequired: Boolean(data.reservationRequired),
-    paymentMethods: Array.isArray(data.paymentMethods) && data.paymentMethods.length
-      ? data.paymentMethods.map(String)
-      : ["Alipay", "WeChat Pay"],
+    paymentMethods: methods,
   };
 }
 
@@ -281,6 +334,30 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
     enabled: enabled && !!businessId,
   });
 
+  const locationsQuery = useQuery({
+    queryKey: ["business", businessId, "locations", "settings"],
+    queryFn: () =>
+      apiFetch<SettingsLocation[]>(
+        `/business/locations?businessId=${businessId}&includeInactive=true`,
+      ),
+    enabled: enabled && !!businessId && canEditBusiness,
+  });
+
+  const ensurePrimaryLocation = useMutation({
+    mutationFn: () =>
+      apiFetch<{ created: boolean; locations: SettingsLocation[] }>(
+        `/businesses/${businessId}/ensure-primary-location`,
+        { method: "POST", body: JSON.stringify({}) },
+      ),
+    onSuccess: async () => {
+      await qc.invalidateQueries({
+        queryKey: ["business", businessId, "locations"],
+      });
+    },
+  });
+  const ensureLocationMutate = ensurePrimaryLocation.mutate;
+  const autoLocationTried = useRef(false);
+
   useEffect(() => {
     if (identity.data?.user.displayName != null) {
       setDisplayName(identity.data.user.displayName);
@@ -336,7 +413,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
         body: JSON.stringify({}),
       }),
     onSuccess: async (data) => {
-      const metro = String(data.metro ?? "").trim();
+      const metro = sanitizeMetroClient(String(data.metro ?? "").trim());
       if (!metro) return;
       setBusinessForm((prev) => ({ ...prev, metro }));
       setBusinessBaseline((prev) => ({ ...prev, metro }));
@@ -349,8 +426,50 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
       ),
   });
 
+  const translatePlaceFields = useMutation({
+    mutationFn: (body?: { addressZh?: string; metro?: string }) =>
+      apiFetch<{
+        address: string | null;
+        addressZh: string | null;
+        metro: string | null;
+      }>(`/businesses/${businessId}/translate-place-fields`, {
+        method: "POST",
+        body: JSON.stringify({ persist: true, ...body }),
+      }),
+    onSuccess: async (data) => {
+      const address = String(data.address ?? "");
+      const addressZh = String(data.addressZh ?? "");
+      const metro = sanitizeMetroClient(String(data.metro ?? ""));
+      setBusinessForm((prev) => ({
+        ...prev,
+        address: address || prev.address,
+        addressZh: addressZh || prev.addressZh,
+        metro: metro || prev.metro,
+      }));
+      setBusinessBaseline((prev) => ({
+        ...prev,
+        address: address || prev.address,
+        addressZh: addressZh || prev.addressZh,
+        metro: metro || prev.metro,
+      }));
+      setBusinessMessage(t("pages.settings.addressTranslated"));
+      await qc.invalidateQueries({ queryKey: ["business", businessId, "profile"] });
+    },
+    onError: (error) =>
+      setBusinessMessage(
+        error instanceof Error ? error.message : String(error),
+      ),
+  });
+
   const autoMetroTried = useRef(false);
+  const autoTranslateTried = useRef(false);
+  useEffect(() => {
+    autoMetroTried.current = false;
+    autoTranslateTried.current = false;
+    autoLocationTried.current = false;
+  }, [businessId]);
   const resolveMetroMutate = resolveMetro.mutate;
+  const translateMutate = translatePlaceFields.mutate;
   useEffect(() => {
     if (!details.data || !canEditBusiness || autoMetroTried.current) return;
     if (String(details.data.metro ?? "").trim()) return;
@@ -359,16 +478,151 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
     resolveMetroMutate();
   }, [details.data, canEditBusiness, resolveMetroMutate]);
 
+  useEffect(() => {
+    if (!details.data || !canEditBusiness || autoTranslateTried.current) return;
+    const address = String(details.data.address ?? "");
+    const addressZh = String(details.data.addressZh ?? "");
+    const metro = String(details.data.metro ?? "");
+    const needsAddress =
+      (Boolean(addressZh.trim()) && (!address.trim() || hasCjk(address))) ||
+      hasCjk(address) ||
+      /地铁站/.test(addressZh);
+    const needsMetro =
+      hasCjk(metro) ||
+      (!metro.trim() && /地铁站/.test(addressZh)) ||
+      /地铁站|Exit walk|walk \d+m/i.test(metro);
+    if (!needsAddress && !needsMetro) return;
+    autoTranslateTried.current = true;
+
+    // Optimistic local fill so the English fields are never blank while API runs.
+    if (addressZh.trim() && (!address.trim() || hasCjk(address))) {
+      const local = offlineTranslateAddressClient(addressZh);
+      if (local) {
+        setBusinessForm((prev) => ({
+          ...prev,
+          addressZh: addressZh.replace(/[（(][^）)]*?地铁站[^）)]*[）)]/gu, "").replace(/\s{2,}/g, " ").trim() || prev.addressZh,
+          address: local,
+          metro:
+            hasCjk(metro) || !metro.trim()
+              ? offlineTranslateMetroClient(
+                  metro ||
+                    (addressZh.match(/[（(]([^）)]*?地铁站[^）)]*)[）)]/u)?.[1] ??
+                      ""),
+                ) || prev.metro
+              : prev.metro,
+        }));
+      }
+    }
+
+    translateMutate({
+      addressZh: addressZh.trim() || (hasCjk(address) ? address : undefined),
+      metro: needsMetro ? metro || undefined : undefined,
+    });
+  }, [details.data, canEditBusiness, translateMutate]);
+
+  useEffect(() => {
+    if (!canEditBusiness) return;
+    if (businessForm.nameZh.trim()) return;
+    const candidate = (locationsQuery.data ?? []).find((loc) => {
+      const name = String(loc.name ?? "").trim();
+      return (
+        name.length > 0 &&
+        hasCjk(name) &&
+        name !== businessForm.name.trim()
+      );
+    });
+    if (!candidate) return;
+    const restored = String(candidate.name).trim();
+    setBusinessForm((prev) =>
+      prev.nameZh.trim() ? prev : { ...prev, nameZh: restored },
+    );
+    setBusinessBaseline((prev) =>
+      prev.nameZh.trim() ? prev : { ...prev, nameZh: restored },
+    );
+  }, [
+    canEditBusiness,
+    businessForm.nameZh,
+    businessForm.name,
+    locationsQuery.data,
+  ]);
+
+  useEffect(() => {
+    if (!canEditBusiness || autoLocationTried.current) return;
+    if (locationsQuery.isLoading || locationsQuery.isFetching) return;
+    if ((locationsQuery.data ?? []).length > 0) return;
+    const hasAddress =
+      Boolean(businessForm.addressZh.trim()) ||
+      Boolean(businessForm.address.trim()) ||
+      details.data?.latitude != null;
+    if (!hasAddress) return;
+    autoLocationTried.current = true;
+    ensureLocationMutate();
+  }, [
+    canEditBusiness,
+    locationsQuery.isLoading,
+    locationsQuery.isFetching,
+    locationsQuery.data,
+    businessForm.addressZh,
+    businessForm.address,
+    details.data?.latitude,
+    ensureLocationMutate,
+  ]);
+
   const businessDirty = useMemo(
     () => JSON.stringify(businessForm) !== JSON.stringify(businessBaseline),
     [businessForm, businessBaseline],
   );
 
+  const activeLocations = useMemo(
+    () => (locationsQuery.data ?? []).filter((loc) => loc.active !== false),
+    [locationsQuery.data],
+  );
+  const fallbackLocation = useMemo(() => {
+    if (activeLocations.length > 0) return null;
+    const address =
+      businessForm.addressZh.trim() ||
+      businessForm.address.trim() ||
+      "";
+    if (!address) return null;
+    return {
+      id: "profile-fallback",
+      name: businessForm.nameZh.trim() || businessForm.name.trim() || "Primary",
+      address,
+      active: true,
+    } satisfies SettingsLocation;
+  }, [activeLocations.length, businessForm]);
+  const displayedLocations = activeLocations.length
+    ? activeLocations
+    : fallbackLocation
+      ? [fallbackLocation]
+      : [];
+  const primaryLocation = displayedLocations[0] ?? null;
+
+  const profileBanners = useMemo(() => {
+    const fromApi = details.data?.banners?.filter((b) => b?.id && b?.url) ?? [];
+    if (fromApi.length > 0) return fromApi;
+    const urls = details.data?.bannerUrls?.filter(Boolean) ?? [];
+    if (urls.length > 0) {
+      return urls.map((url, index) => ({
+        id: index === 0 ? "primary" : `banner-${index}`,
+        url,
+      }));
+    }
+    if (details.data?.bannerUrl) {
+      return [{ id: "primary", url: details.data.bannerUrl }];
+    }
+    return [] as Array<{ id: string; url: string }>;
+  }, [details.data?.banners, details.data?.bannerUrls, details.data?.bannerUrl]);
+
   const previewModel: AppBusinessPreviewModel = {
     ...businessForm,
     logoUrl: details.data?.logoUrl ?? null,
-    bannerUrl: details.data?.bannerUrl ?? null,
+    bannerUrl: profileBanners[0]?.url ?? details.data?.bannerUrl ?? null,
+    bannerUrls: profileBanners.map((b) => b.url),
+    metroLines: details.data?.metroLines,
     locale: locale === "zh-Hans" ? "zh" : locale === "en" ? "en" : "ru",
+    locationName: primaryLocation?.name ?? null,
+    locationAddress: primaryLocation?.address ?? null,
   };
 
   const profileDirty =
@@ -544,7 +798,7 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
           </select>
         </div>
 
-        <div className="min-w-0 flex-1 space-y-4 lg:max-w-3xl">
+        <div className="min-w-0 flex-1 space-y-4">
           {section === "profile" ? (
             <Card className="space-y-4 rounded-2xl border-border p-5 shadow-sm">
               <div>
@@ -805,18 +1059,16 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                     });
                   }}
                 >
-                  <ImageUploadField
-                    label={t("pages.settings.logo")}
-                    hint={t("pages.settings.logoUploadHint")}
-                    imageUrl={details.data.logoUrl}
+                  <BusinessBrandUpload
+                    logoUrl={details.data.logoUrl}
+                    banners={profileBanners}
                     initials={initialsFromLabel(
                       businessForm.name ||
                         business.activeBusiness?.businessName ||
                         t("pages.settings.appPreviewFallbackName").slice(0, 1),
                     )}
-                    shape="square"
                     disabled={!canEditBusiness}
-                    onUpload={async (file) => {
+                    onUploadLogo={async (file) => {
                       await uploadViaPresign({
                         file,
                         presignPath: `/businesses/${businessId}/logo/presign`,
@@ -831,7 +1083,19 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                         business.refreshBusinesses(),
                       ]);
                     }}
-                    onRemove={
+                    onUploadBanner={async (file) => {
+                      await uploadViaPresign({
+                        file,
+                        presignPath: `/businesses/${businessId}/banners/presign`,
+                        confirmPath: `/businesses/${businessId}/banners`,
+                        confirmMethod: "POST",
+                        dimensionSpec: BANNER_IMAGE_SPEC,
+                      });
+                      await qc.invalidateQueries({
+                        queryKey: ["business", businessId, "profile"],
+                      });
+                    }}
+                    onRemoveLogo={
                       details.data.logoUrl
                         ? async () => {
                             await apiFetch(`/businesses/${businessId}/logo`, {
@@ -847,38 +1111,21 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                           }
                         : undefined
                     }
-                  />
-
-                  <ImageUploadField
-                    label={t("pages.settings.banner")}
-                    hint={t("pages.settings.bannerUploadHint")}
-                    imageUrl={details.data.bannerUrl}
-                    initials=""
-                    shape="banner"
-                    disabled={!canEditBusiness}
-                    onUpload={async (file) => {
-                      await uploadViaPresign({
-                        file,
-                        presignPath: `/businesses/${businessId}/banner/presign`,
-                        confirmPath: `/businesses/${businessId}/banner`,
-                        dimensionSpec: BANNER_IMAGE_SPEC,
-                      });
+                    onRemoveBanner={async (bannerId) => {
+                      if (bannerId === "primary" && profileBanners.length <= 1) {
+                        await apiFetch(`/businesses/${businessId}/banner`, {
+                          method: "DELETE",
+                        });
+                      } else {
+                        await apiFetch(
+                          `/businesses/${businessId}/banners/${bannerId}`,
+                          { method: "DELETE" },
+                        );
+                      }
                       await qc.invalidateQueries({
                         queryKey: ["business", businessId, "profile"],
                       });
                     }}
-                    onRemove={
-                      details.data.bannerUrl
-                        ? async () => {
-                            await apiFetch(`/businesses/${businessId}/banner`, {
-                              method: "DELETE",
-                            });
-                            await qc.invalidateQueries({
-                              queryKey: ["business", businessId, "profile"],
-                            });
-                          }
-                        : undefined
-                    }
                   />
 
                   <p className="m-0 text-sm font-semibold text-foreground">
@@ -911,52 +1158,134 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   {addressFields.map(({ key, labelKey }) => (
                     <div key={key} className="space-y-2">
                       <Label htmlFor={`biz-${key}`}>{t(labelKey)}</Label>
-                      <Input
-                        id={`biz-${key}`}
-                        value={String(businessForm[key])}
-                        onChange={(event) => {
-                          setBusinessForm((prev) => ({
-                            ...prev,
-                            [key]: event.target.value,
-                          }));
-                          setBusinessMessage("");
-                        }}
-                        className="h-11 rounded-xl"
-                      />
+                      {key === "address" ? (
+                        <div className="space-y-2">
+                          <Input
+                            id={`biz-${key}`}
+                            value={String(businessForm[key])}
+                            onChange={(event) => {
+                              setBusinessForm((prev) => ({
+                                ...prev,
+                                [key]: event.target.value,
+                              }));
+                              setBusinessMessage("");
+                            }}
+                            className="h-11 w-full min-w-0 rounded-xl"
+                            placeholder={t("pages.settings.addressTranslatePlaceholder")}
+                            lang="en"
+                            autoComplete="street-address"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="h-10 w-full rounded-xl sm:w-auto"
+                            disabled={
+                              !canEditBusiness ||
+                              translatePlaceFields.isPending ||
+                              !businessForm.addressZh.trim()
+                            }
+                            onClick={() => {
+                              const zh = businessForm.addressZh.trim();
+                              const local = offlineTranslateAddressClient(zh);
+                              if (local) {
+                                setBusinessForm((prev) => ({
+                                  ...prev,
+                                  address: local,
+                                }));
+                              }
+                              translatePlaceFields.mutate({
+                                addressZh: zh,
+                                metro: hasCjk(businessForm.metro)
+                                  ? businessForm.metro
+                                  : undefined,
+                              });
+                            }}
+                          >
+                            {translatePlaceFields.isPending
+                              ? "…"
+                              : t("pages.settings.translateToEnglish")}
+                          </Button>
+                          <p className="m-0 text-xs text-muted-foreground">
+                            {t("pages.settings.fieldAddressHint")}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <Input
+                            id={`biz-${key}`}
+                            value={String(businessForm[key])}
+                            onChange={(event) => {
+                              setBusinessForm((prev) => ({
+                                ...prev,
+                                [key]: event.target.value,
+                              }));
+                              setBusinessMessage("");
+                            }}
+                            className="h-11 w-full min-w-0 rounded-xl"
+                            lang={key === "addressZh" ? "zh-CN" : undefined}
+                            autoComplete={key === "city" ? "address-level2" : "off"}
+                          />
+                          {key === "addressZh" ? (
+                            <p className="m-0 text-xs text-muted-foreground">
+                              {t("pages.settings.fieldAddressZhHint")}
+                            </p>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
                   ))}
 
                   <div className="space-y-2">
                     <Label htmlFor="biz-metro">{t("pages.settings.fieldMetro")}</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="biz-metro"
-                        value={businessForm.metro}
-                        onChange={(event) => {
-                          setBusinessForm((prev) => ({
-                            ...prev,
-                            metro: event.target.value,
-                          }));
-                          setBusinessMessage("");
-                        }}
-                        className="h-11 rounded-xl"
-                        placeholder={t("pages.settings.metroPlaceholder")}
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-11 shrink-0 rounded-xl"
-                        disabled={
-                          !canEditBusiness ||
-                          resolveMetro.isPending ||
-                          details.data.latitude == null ||
-                          details.data.longitude == null
-                        }
-                        onClick={() => resolveMetro.mutate()}
-                      >
-                        {resolveMetro.isPending ? "…" : t("pages.settings.metroFromMap")}
-                      </Button>
-                    </div>
+                    <Input
+                      id="biz-metro"
+                      value={businessForm.metro}
+                      onChange={(event) => {
+                        setBusinessForm((prev) => ({
+                          ...prev,
+                          metro: event.target.value,
+                        }));
+                        setBusinessMessage("");
+                      }}
+                      className="h-11 w-full min-w-0 rounded-xl"
+                      placeholder={t("pages.settings.metroPlaceholder")}
+                      lang="en"
+                      autoComplete="off"
+                    />
+                    {businessForm.metro.trim() ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {resolveMetroLines(businessForm.metro).map((line) => {
+                          const darkText = line === 3 || line === 10 || line === 16;
+                          return (
+                            <span
+                              key={line}
+                              title={`Line ${line}`}
+                              className={cn(
+                                "inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[11px] font-bold shadow-sm",
+                                darkText ? "text-neutral-900" : "text-white",
+                              )}
+                              style={{ backgroundColor: metroLineColor(line) }}
+                            >
+                              {line}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-10 w-full rounded-xl sm:w-auto"
+                      disabled={
+                        !canEditBusiness ||
+                        resolveMetro.isPending ||
+                        details.data.latitude == null ||
+                        details.data.longitude == null
+                      }
+                      onClick={() => resolveMetro.mutate()}
+                    >
+                      {resolveMetro.isPending ? "…" : t("pages.settings.metroFromMap")}
+                    </Button>
                     <p className="m-0 text-xs text-muted-foreground">
                       {t("pages.settings.metroHint")}
                     </p>
@@ -1058,14 +1387,14 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                   <div className="space-y-2">
                     <Label>{t("pages.settings.fieldPaymentMethods")}</Label>
                     <div className="flex flex-wrap gap-2">
-                      {PAYMENT_OPTIONS.map((method) => {
+                      {PAYMENT_OPTIONS.map(({ id: method, iconSrc }) => {
                         const active = businessForm.paymentMethods.includes(method);
                         return (
                           <button
                             key={method}
                             type="button"
                             className={cn(
-                              "rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+                              "inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
                               active
                                 ? "border-foreground bg-foreground text-background"
                                 : "border-border bg-background text-foreground hover:bg-muted",
@@ -1083,7 +1412,24 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                               setBusinessMessage("");
                             }}
                           >
-                            {method}
+                        {method === "Cash" ? (
+                          <span
+                            aria-hidden
+                            className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md bg-white text-[11px] font-semibold text-emerald-700 shadow-sm"
+                          >
+                            ¥
+                          </span>
+                        ) : iconSrc ? (
+                          <span className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md bg-white px-1 shadow-sm ring-1 ring-black/5">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={iconSrc}
+                              alt=""
+                              className="h-4 w-auto max-w-[28px] object-contain"
+                            />
+                          </span>
+                        ) : null}
+                        {method}
                           </button>
                         );
                       })}
@@ -1097,6 +1443,31 @@ export function SettingsPanel({ enabled }: { enabled: boolean }) {
                     <p className="m-0 mt-1 text-sm text-muted-foreground">
                       {t("pages.settings.locationsHint")}
                     </p>
+                    {locationsQuery.isLoading || ensurePrimaryLocation.isPending ? (
+                      <p className="m-0 mt-3 text-sm text-muted-foreground">
+                        {t("common.loading")}
+                      </p>
+                    ) : displayedLocations.length === 0 ? (
+                      <p className="m-0 mt-3 text-sm text-muted-foreground">
+                        {t("pages.settings.locationsEmpty")}
+                      </p>
+                    ) : (
+                      <ul className="m-0 mt-3 list-none space-y-2 p-0">
+                        {displayedLocations.map((loc) => (
+                          <li
+                            key={loc.id}
+                            className="rounded-lg border border-border bg-background px-3 py-2"
+                          >
+                            <p className="m-0 text-sm font-medium text-foreground">
+                              {loc.name}
+                            </p>
+                            <p className="m-0 mt-0.5 text-xs text-muted-foreground">
+                              {loc.address || t("pages.settings.locationsNoAddress")}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                     <Link href="/locations" className={cn(outlineLinkClass, "mt-3")}>
                       {t("pages.settings.manageLocations")}
                     </Link>
