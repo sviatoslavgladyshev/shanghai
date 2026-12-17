@@ -69,3 +69,12 @@ client_secret_*.json
 client_*.apps.googleusercontent.com.json
 client_*.apps.googleusercontent.com.plist
 GoogleService-Info.plist
+
+# Generated build output (never commit)
+cdk.out*/
+.next/
+apps/*/out/
+node_modules/
+.env
+.env.*
+!.env.example
